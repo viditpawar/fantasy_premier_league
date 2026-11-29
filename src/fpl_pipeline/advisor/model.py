@@ -4,7 +4,9 @@ All inputs must be known before the target deadline. Parameters are conservative
 policy choices, not fitted or calibrated probabilities.
 """
 
+import re
 from collections import Counter
+from datetime import date, datetime
 from itertools import combinations, product
 from statistics import median
 
@@ -15,6 +17,12 @@ HORIZON = 4
 MIN_GAIN = 1.5
 LINEUP_TIE_MARGIN = 0.75
 TRANSFER_TIE_MARGIN = MIN_GAIN
+# Differential (rank-gain) suggestions sit beside the main decision and never
+# replace it. A player is a differential at or below this ownership (percent).
+DIFFERENTIAL_OWNERSHIP = 15.0
+# Largest predicted-score shortfall a differential captain may carry against
+# the default captain for the target gameweek.
+CAPTAIN_DIFFERENTIAL_MARGIN = 1.0
 GOAL_POINTS = {"GKP": 6, "DEF": 6, "MID": 5, "FWD": 4}
 PRIOR = {"GKP": 2.5, "DEF": 2.5, "MID": 3.0, "FWD": 3.0}
 FORMATIONS = [
@@ -109,6 +117,72 @@ def performance_profile(player: dict) -> dict:
     }
 
 
+RETURN_DATE = re.compile(
+    r"(?:until|expected back|back on)\s+(\d{1,2})\s+([A-Za-z]{3})", re.IGNORECASE
+)
+MONTHS = {m: i for i, m in enumerate(
+    ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+)}
+
+
+def return_date(player: dict) -> date | None:
+    """The date FPL news says an unavailable player returns, if it gives one.
+
+    FPL writes "Suspended until 5 Dec" or "Expected back 13 Dec" with no
+    year, so the year is taken from the first fixture on or before which the
+    date can fall; without fixtures, no date is inferred.
+    """
+    match = RETURN_DATE.search(player.get("news") or "")
+    kickoffs = [
+        _kickoff(f) for f in player.get("upcoming_fixtures", []) if _kickoff(f) is not None
+    ]
+    if not match or not kickoffs or match.group(2).lower() not in MONTHS:
+        return None
+    day, month = int(match.group(1)), MONTHS[match.group(2).lower()]
+    first = min(kickoffs)
+    for year in (first.year, first.year + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            return None
+        # A return more than ~10 months before the next fixture is next year's date.
+        if (first - candidate).days < 300:
+            return candidate
+    return None
+
+
+def _kickoff(fixture: dict) -> date | None:
+    value = fixture.get("kickoff_time")
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    try:
+        return datetime.fromisoformat(str(value)).date()
+    except ValueError:
+        return None
+
+
+def weekly_availability(player: dict, gameweek: int) -> float:
+    """Availability for one gameweek, honouring a stated return date.
+
+    Without a return date the current status applies to every week, as before.
+    With one, fixtures before it count as missed and later ones as available,
+    so a one-match ban no longer zeroes the following weeks.
+    """
+    current = availability_risk(player)
+    if available(player):
+        return current
+    back = return_date(player)
+    if back is None:
+        return current
+    week = [f for f in player.get("upcoming_fixtures", []) if f["gameweek"] == gameweek]
+    kickoffs = [_kickoff(f) for f in week]
+    if not week or any(k is None for k in kickoffs):
+        return current
+    return sum(k >= back for k in kickoffs) / len(week)
+
+
 def availability_risk(player: dict) -> float:
     """Current availability multiplier; doubtful without a percentage is 0.75."""
     if not available(player):
@@ -140,9 +214,8 @@ def apply_ranking_policy(
     if policy["selected"] == "experimental":
         return profile
     if policy["selected"] == "learned" and prediction is not None:
-        risk = availability_risk(player)
         points = {
-            gw: round(max(0.0, value) * risk, 4)
+            gw: round(max(0.0, value) * weekly_availability(player, gw), 4)
             for gw, value in prediction["points"].items()
         }
         profile["predicted_points"] = points
@@ -366,6 +439,110 @@ def lineup_evidence(
     return lineup
 
 
+def captain_order(squad: list[dict], starters: set[int], target: int) -> list[dict]:
+    """Available starters by target-week score; prefer established minutes."""
+    captains = sorted(
+        (
+            p
+            for p in squad
+            if p["player_id"] in starters and available(p) and week_score(p, target) > 0
+        ),
+        key=lambda p: (-week_score(p, target), p["player_id"]),
+    )
+    reliable = [
+        p
+        for p in captains
+        if p["performance"]["sample_matches"] >= 3
+        and (p["performance"]["recent_minutes"] or 0) >= 60
+    ]
+    return reliable if len(reliable) >= 2 else captains
+
+
+def differential_picks(
+    squad: list[dict], incoming: dict[int, dict], options: list[dict], target: int
+) -> dict:
+    """Opt-in rank-gain alternatives that cost little predicted score.
+
+    Ownership moves rank, not points: a widely owned player's return barely
+    changes a manager's rank. These picks never replace the main decision.
+    They only name low-owned options within the existing tie margins, with
+    their cost stated, so the manager can choose a calculated risk.
+    """
+
+    def owned_pct(player: dict) -> float | None:
+        value = player.get("ownership")
+        return float(value) if value is not None else None
+
+    eligible = [o for o in options if o["eligible"]]
+    transfer = None
+    if eligible:
+        top = eligible[0]
+        close = [
+            o
+            for o in eligible
+            if o["horizon_gain"] >= top["horizon_gain"] - TRANSFER_TIE_MARGIN
+            and o.get("ownership") is not None
+            and o["ownership"] <= DIFFERENTIAL_OWNERSHIP
+        ]
+        if close:
+            pick = min(close, key=lambda o: (o["ownership"], -o["horizon_gain"]))
+            transfer = {
+                "player_out": pick["player_out"],
+                "player_in": pick["player_in"],
+                "ownership": pick["ownership"],
+                "horizon_gain": pick["horizon_gain"],
+                "cost_vs_top": round(top["horizon_gain"] - pick["horizon_gain"], 3),
+                "same_as_top": pick is top,
+            }
+    # The armband applies after the main recommended move, when there is one.
+    if eligible:
+        top = eligible[0]
+        players = [
+            incoming[top["in_id"]] if p["player_id"] == top["out_id"] else p
+            for p in squad
+        ]
+        order = top["captain_candidates"]
+    else:
+        players = squad
+        order = [p["player_id"] for p in captain_order(squad, set(best_lineup(squad, target)["starters"]), target)]
+    by_id = {p["player_id"]: p for p in players}
+    captain = None
+    if order:
+        default = by_id[order[0]]
+        default_score = week_score(default, target)
+        default_owned = owned_pct(default)
+        choices = [
+            by_id[i]
+            for i in order[1:]
+            if owned_pct(by_id[i]) is not None
+            and owned_pct(by_id[i]) <= DIFFERENTIAL_OWNERSHIP
+            and (default_owned is None or owned_pct(by_id[i]) < default_owned)
+            and default_score - week_score(by_id[i], target) <= CAPTAIN_DIFFERENTIAL_MARGIN
+        ]
+        if choices:
+            pick = choices[0]
+            captain = {
+                "player": pick["player"],
+                "player_id": pick["player_id"],
+                "ownership": owned_pct(pick),
+                "predicted": round(week_score(pick, target), 3),
+                "default": default["player"],
+                "default_ownership": default_owned,
+                "default_predicted": round(default_score, 3),
+                "expected_cost": round(default_score - week_score(pick, target), 3),
+                "requires_transfer": pick["player_id"] not in {p["player_id"] for p in squad},
+            }
+    return {
+        "transfer": transfer,
+        "captain": captain,
+        "ownership_threshold": DIFFERENTIAL_OWNERSHIP,
+        "captain_margin": CAPTAIN_DIFFERENTIAL_MARGIN,
+        "policy": "Opt-in rank-gain alternatives. Ownership is the share of FPL managers who own the player (percent). "
+        "A differential must be within the transfer tie margin or the captain margin of the main pick; "
+        "expected_cost and cost_vs_top are the predicted shortfall it accepts. Never a replacement for the main decision.",
+    }
+
+
 def decision_context(
     squad: list[dict], candidates: dict, target: int, bank: int | None
 ) -> dict:
@@ -448,25 +625,18 @@ def decision_context(
         best = next((o for o in options if o["out_id"] == outgoing["player_id"]), None)
         if best is not None and best not in retained:
             retained.append(best)
-    starters = {
-        p["player_id"] for p in squad if p["player_id"] in baseline[0]["starters"]
-    }
-    captains = sorted(
-        (
-            p
-            for p in squad
-            if p["player_id"] in starters and available(p) and week_score(p, target) > 0
-        ),
-        key=lambda p: (-week_score(p, target), p["player_id"]),
-    )
-    reliable = [
-        p
-        for p in captains
-        if p["performance"]["sample_matches"] >= 3
-        and (p["performance"]["recent_minutes"] or 0) >= 60
-    ]
-    if len(reliable) >= 2:
-        captains = reliable
+    in_players = {p["player_id"]: p for pool in candidates.values() for p in pool}
+    for option in retained:
+        incoming = in_players[option["in_id"]]
+        option["ownership"] = incoming.get("ownership")
+        changed = [
+            incoming if p["player_id"] == option["out_id"] else p for p in squad
+        ]
+        option["captain_candidates"] = [
+            p["player_id"]
+            for p in captain_order(changed, set(option["lineup"]["starters"]), target)
+        ]
+    captains = captain_order(squad, set(baseline[0]["starters"]), target)
     learned = any("predicted_points" in p.get("performance", {}) for p in squad)
     return {
         "model_version": MODEL_VERSION,
@@ -479,6 +649,7 @@ def decision_context(
         "lineup": lineup_evidence(squad, target, baseline[0]),
         "captain_candidates": [p["player_id"] for p in captains],
         "transfer_options": retained,
+        "differential": differential_picks(squad, in_players, retained, target),
         "compared_candidates": compared_candidates,
         "compared_options": compared_options,
         "lineup_tie_margin": LINEUP_TIE_MARGIN,

@@ -9,14 +9,17 @@ from psycopg.rows import dict_row
 from fpl_pipeline.config import FPL_TEAM_ID
 
 from .evaluation import evaluate_warehouse, ranking_policy
+from .gameweeks import COMPLETED, LATEST_COMPLETED
 from .learned import LEARNED_VERSION, load_active, load_published, predict_upcoming
 from .model import (
     MODEL_VERSION,
     apply_ranking_policy,
     best_lineup,
     decision_context,
+    differential_picks,
     week_score,
 )
+from .optimizer import squad_plans
 from .rules import (
     CHIPS,
     POSITIONS,
@@ -31,6 +34,9 @@ from .rules import (
 )
 
 POSITION_NAMES = POSITIONS
+# "differential" asks the advice to prefer the opt-in low-ownership picks in
+# decision.differential; "standard" keeps the main decision only.
+STRATEGIES = {"standard", "differential"}
 
 
 def get_team_id(conn: psycopg.Connection) -> int:
@@ -51,8 +57,16 @@ def _players(conn, season: str) -> list[dict]:
             select p.id as player_id, p.web_name as player, p.element_type,
                 t.short_name as team, t.code as team_code, p.team_id,
                 p.code as player_code, p.now_cost, p.status, p.news,
-                p.chance_of_playing_next_round
+                p.chance_of_playing_next_round, own.selected as ownership
             from players p join teams t on t.season = p.season and t.id = p.team_id
+            left join lateral (
+                -- selected_by_percent from the latest gameweek that has it,
+                -- captured just after that gameweek's deadline.
+                select s.selected from player_gameweek_stats s
+                where s.season = p.season and s.player_code = p.code
+                    and s.selected is not null
+                order by s.gameweek desc limit 1
+            ) own on true
             where p.season = %s order by p.id
         """,
             (season,),
@@ -61,6 +75,8 @@ def _players(conn, season: str) -> list[dict]:
     for p in players:
         p["position"] = POSITIONS[p["element_type"]]
         p["price"] = p["market_price"] = p["now_cost"] / 10
+        if p["ownership"] is not None:
+            p["ownership"] = float(p["ownership"])
     return players
 
 
@@ -78,8 +94,10 @@ def get_recent_form(
                 )) as fixture_count
             from player_gameweek_stats s
             where season = %s and player_code = any(%s) and gameweek in (
-                select id from gameweeks where season = %s and finished = true
-                order by id desc limit %s
+                select g.id from gameweeks g where g.season = %s and """
+            + COMPLETED
+            + """
+                order by g.id desc limit %s
             ) order by player_code, gameweek desc
         """,
             (season, player_codes, season, last_n),
@@ -216,6 +234,10 @@ def confirmed_state(
         raise ValueError(
             "available_chips must list distinct unused, currently playable chip names."
         )
+    strategy = state.get("strategy", "standard")
+    if strategy not in STRATEGIES:
+        raise ValueError(f"strategy must be one of {sorted(STRATEGIES)}.")
+    result["strategy"] = strategy
     return squad, result
 
 
@@ -306,6 +328,7 @@ def compute_chip_advice(
     active_chip: str | None = None,
     lineup: dict | None = None,
     after_transfer: list[dict] | None = None,
+    plans: list[dict] | None = None,
 ) -> dict:
     """Conservative planning signals, gated on confirmed chip availability.
 
@@ -365,6 +388,8 @@ def compute_chip_advice(
         lambda gw: captain_strength(squad, gw, starter_ids), target, weeks_left, unused
     )
 
+    wildcard_plan = next((p for p in plans or [] if p["kind"] == "wildcard"), None)
+
     def wait_note(wait, what):
         return (
             f" Hold: GW{wait[0]}'s {what} scores {wait[2]} against {wait[1]} now, and it can"
@@ -375,8 +400,15 @@ def compute_chip_advice(
 
     definitions = {
         "wildcard": (
-            unavailable >= 4,
-            f"{unavailable} unavailable players; assess lasting squad problems and ordinary transfers before a Wildcard.",
+            unavailable >= 4 or bool(wildcard_plan and wildcard_plan["eligible"]),
+            f"{unavailable} unavailable players; assess lasting squad problems and ordinary transfers before a Wildcard."
+            + (
+                f" The optimized Wildcard squad scores {wildcard_plan['horizon_gain']} over the horizon against"
+                f" keeping this squad, {wildcard_plan['gain_over_best_free_plan']} more than the best"
+                " free-transfer plan (see decision.squad_plans)."
+                if wildcard_plan
+                else ""
+            ),
         ),
         "free_hit": (
             playable < 9,
@@ -476,6 +508,7 @@ def build_context(
             )
         squad, transfers = confirmed_state(state, players, team_id, target, now)
         bank = transfers.pop("bank")
+        strategy = transfers.pop("strategy")
     else:
         if latest is None:
             raise ValueError(
@@ -495,17 +528,14 @@ def build_context(
         ]
         validate_squad(squad)
         # Historical bank/sell values cannot establish this week's funds.
-        bank, transfers = None, None
+        bank, transfers, strategy = None, None, "standard"
         warnings.append(
             f"Research only: squad is the locked GW{latest} snapshot. Current transfers, bank, selling prices and free transfers are unknown. Supply --state for verified advice."
         )
     all_codes = [p["player_code"] for p in players]
     form = get_recent_form(conn, season, all_codes)
     policy = ranking_policy(evaluate_warehouse(conn))
-    latest_finished = conn.execute(
-        "select max(id) from gameweeks where season = %s and finished = true",
-        (season,),
-    ).fetchone()[0]
+    latest_finished = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     horizon = min(4, 39 - target)
     # A local artifact must not override a newer weekly deployment decision.
     bundle, learned_status = load_active(season, latest_finished)
@@ -569,7 +599,7 @@ def build_context(
     )
     matches = Counter()
     for home, away in conn.execute(
-        "select team_h, team_a from fixtures where season = %s and finished = true",
+        "select team_h, team_a from fixtures where season = %s and (finished or finished_provisional)",
         (season,),
     ).fetchall():
         matches.update((home, away))
@@ -633,6 +663,16 @@ def build_context(
     # Compare every legal candidate with the full squad before reducing the
     # prompt. A raw form shortlist can hide the best cover or positional swap.
     decision = decision_context(squad, candidates, target, bank)
+    chips_now = state.get("available_chips") or [] if state else []
+    decision["squad_plans"] = squad_plans(
+        squad,
+        players,
+        target,
+        min(4, 39 - target),
+        bank,
+        transfers["remaining"] if transfers else None,
+        "wildcard" in chips_now and not (state or {}).get("active_chip"),
+    )
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
         candidates[position] = [p for index, p in enumerate(pool) if index < 12 or p["player_id"] in selected_ids]
@@ -652,6 +692,7 @@ def build_context(
         state.get("active_chip") if state else None,
         decision["lineup"],
         after_transfer,
+        decision["squad_plans"]["plans"],
     )
     warnings.append(
         "Form and fixtures are warehouse snapshots; refresh ingestion and team news before using advice. "
@@ -677,6 +718,7 @@ def build_context(
         "free_transfers": transfers["remaining"] if transfers else None,
         "transfer_state": transfers,
         "budget": {"bank": bank, "units": "tenths of a million GBP"},
+        "strategy": strategy,
         "squad": squad,
         "transfer_candidates": candidates,
         "chip_advice": chip_advice,
@@ -688,5 +730,6 @@ def build_context(
         context["decision"]["reason"] = "No free transfers remain. Use the best existing XI; paid hits are disabled."
         for option in context["decision"]["transfer_options"]:
             option["eligible"] = False
+        context["decision"]["differential"] = differential_picks(squad, {}, [], target)
     context["context_id"] = context_fingerprint(context)
     return context

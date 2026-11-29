@@ -189,6 +189,26 @@ python -m fpl_pipeline.advisor --state current-state.json --apply reply.txt
 
 Without `--state`, the prompt is **research only**. Public locked picks cannot establish transfers since the deadline, today's bank or your real selling prices.
 
+### Multi-transfer plans and the Wildcard
+
+Single moves can't show combinations where one sale funds another purchase, or where two problems are fixed together. The context therefore also includes `decision.squad_plans`. An integer program picks the best legal 15 (budget, three per club, squad shape and a legal XI in each of the next four gameweeks), under two limits:
+
+- **Free-transfer plans** (`ft-1` is the best) use at most your remaining free transfers.
+- **The Wildcard plan** has no limit. It is only eligible when it beats the best free-transfer plan by `wildcard_margin`.
+
+Plans are re-scored with the same weekly best-XI scoring as single moves. To adopt one, a reply sets `"transfer_plan": {"plan_id": "ft-1", "reasoning": "..."}` and leaves `recommended_transfers` empty. The Transfers page then shows every move to make together.
+
+A gameweek counts as completed once all of its fixtures are provisionally finished (`fixtures.finished_provisional`), so advice can use a weekend's results before FPL's final data check. The current gameweek's manager points come from the live entry summary. The next ingest after FPL's check replaces both with the final values.
+
+### Differential strategy (optional)
+
+Add `"strategy": "differential"` to `current-state.json` to ask for calculated risks. The context always includes `decision.differential`, which holds up to two low-ownership picks (at most 15% owned, using ownership captured at the last deadline):
+
+- **Transfer:** the least-owned eligible move within the normal transfer tie margin of the top move.
+- **Captain:** a less-owned starter within 1.0 predicted point of the default captain. This can be the incoming player when every recommended alternative buys him.
+
+Each pick states its predicted cost. The main ranking, the eligibility rules and the no-hits rule do not change. With the default `"standard"` strategy, differentials are only mentioned in passing.
+
 ### Important boundaries
 
 - The current-state confirmation must be within **24 hours**, and warehouse data must be within **six hours** before advice can be saved.

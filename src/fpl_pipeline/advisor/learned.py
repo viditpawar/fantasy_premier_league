@@ -38,6 +38,7 @@ from .features import (
     load_season,
     previous_summaries,
 )
+from .gameweeks import LATEST_COMPLETED
 from .rules import POSITIONS
 
 LEARNED_VERSION = "learned-hgb-v3"
@@ -583,9 +584,7 @@ def published_is_current(conn) -> tuple[bool, str]:
     """Whether the published run already covers the latest finished gameweek
     and the next deadline, so a scheduled retrain can be skipped."""
     season = conn.execute("select max(season) from gameweeks").fetchone()[0]
-    latest = conn.execute(
-        "select max(id) from gameweeks where season = %s and finished", (season,)
-    ).fetchone()[0]
+    latest = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     target = next_gameweek(conn, season)
     run = conn.execute(
         "select model_version, trained_through, from_gameweek, generated_at from prediction_runs"

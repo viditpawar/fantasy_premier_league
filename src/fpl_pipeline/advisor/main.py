@@ -13,7 +13,7 @@ from fpl_pipeline.db.connection import get_connection
 
 from .context import build_context
 from .evaluation import evaluate_warehouse
-from .rules import context_fingerprint, validate_suggestion
+from .rules import chosen_plan, context_fingerprint, validate_suggestion
 
 SYSTEM_PROMPT = """\
 You are a careful Fantasy Premier League advisor using only the supplied data.
@@ -70,7 +70,9 @@ points. Autosubs require zero minutes across the whole GW; a cameo blocks them.
 Small ranking differences are resolved in favour of regular minutes and usable
 bench cover, as recorded in the decision policy. Explain any bench tradeoff.
 Captain and vice must be different, available proposed starters with a target
-fixture, retained and starting under EVERY transfer alternative. Rank captain_score with
+fixture, retained and starting under EVERY transfer alternative (the one
+exception is an incoming player whom every recommended alternative buys;
+check each option's captain_candidates). Rank captain_score with
 minutes and availability; price and position do not determine the armband.
 Default to the first eligible player in the ordered decision.captain_candidates
 who starts under each proposed alternative. A different pick requires current
@@ -78,10 +80,35 @@ team or minutes news in the supplied context. Explicitly name the default,
 the override and the evidence. Reputation and inactive models cannot justify
 an override. Use active rankings for the main recommendation. If discussing a
 failed model, label its numbers diagnostic and avoid team-total forecasts.
+
+Ownership is the percent of FPL managers who own a player; it moves rank,
+not points. decision.differential lists opt-in low-ownership alternatives
+that sit within the tie margins of the main picks. If strategy is
+"standard", mention them at most as a one-line aside. If strategy is
+"differential", the manager has asked for calculated risks: you may use
+differential.transfer as the first alternative and differential.captain as
+captain, even without team news. Label each one a differential, cite its
+ownership against the default's and state its expected_cost or cost_vs_top
+as the predicted score it gives up. A differential captain that requires a
+transfer is only valid when every recommended alternative buys that player.
+Never go beyond the listed differentials, never use hits for them, and keep
+the default captain as vice when he still starts.
 Discuss useful bench coverage and legal formation-preserving swaps in
 lineup_watch. Bench points can count via autosubs or Bench Boost. Do not treat
 one missed match as proof a player is permanently dropped. A player with no
 history is unknown, not a confirmed zero-minute appearance.
+
+decision.squad_plans holds complete plans selected over the whole squad:
+free-transfer plans (ft-1 is best; several moves made together, never more
+than the free transfers) and, if available, a Wildcard squad. Single moves
+in transfer_options cannot show combinations where one sale funds another
+purchase or two problems are fixed at once, so compare them with the plans.
+To adopt a plan, set transfer_plan to its plan_id with a reason and leave
+recommended_transfers empty; captain and vice must then start in that plan's
+lineup and appear in its captain_candidates. Only eligible plans may be
+chosen. Name every move, the bank_after and the post-plan XI. Recommend the
+Wildcard plan only when it is eligible and chip advice agrees; explain what
+the remaining chips are for.
 
 Chip advice in context is a conservative planning signal, not a guarantee of
 optimal timing. Availability/expiry must be confirmed in My Team; never
@@ -105,13 +132,16 @@ SUGGESTION_JSON_INSTRUCTIONS = """\
     {"player_out": "exact web name", "player_in": "exact web name",
      "position": "GKP, DEF, MID or FWD", "reasoning": "why this legal alternative helps"}
   ],
+  "transfer_plan": null or {"plan_id": "plan_id from decision.squad_plans",
+     "reasoning": "why these moves together beat single moves or rolling"},
   "hit_transfers": [],
-  "captain": "exact retained starter web name",
-  "vice_captain": "different retained starter web name",
+  "captain": "exact starter web name (retained, or the one incoming player every alternative buys)",
+  "vice_captain": "different starter web name, same rule",
   "captaincy_reasoning": "reason based on fixtures, minutes and availability",
   "lineup_watch": ["specific bench/formation considerations, or an empty list"],
   "summary": "one or two sentences"
 }
+transfer_plan is optional; when it is set, recommended_transfers must be [].
 Use [] when no transfer or lineup note applies. Do not add chip_advice;
 the validated context supplies that field when the response is saved.
 """
@@ -183,6 +213,20 @@ def write_suggestion(context: dict, suggestion: dict) -> None:
         raise ValueError("The target deadline has passed. Generate a new prompt.")
     # Only persist whitelisted validated fields, never arbitrary LLM metadata.
     payload = {key: suggestion[key] for key in REQUIRED_SUGGESTION_KEYS}
+    plan = chosen_plan(context, suggestion)
+    if plan is not None:
+        payload["transfer_plan"] = {
+            "plan_id": plan["plan_id"],
+            "kind": plan["kind"],
+            "reasoning": suggestion["transfer_plan"]["reasoning"],
+            "moves": [
+                {key: move[key] for key in ("player_out", "player_in", "position")}
+                for move in plan["moves"]
+            ],
+            "bank_after": plan["bank_after"],
+            "horizon_gain": plan["horizon_gain"],
+            "next_gameweek_gain": plan["next_gameweek_gain"],
+        }
     payload.update(
         {
             "chip_advice": context["chip_advice"],

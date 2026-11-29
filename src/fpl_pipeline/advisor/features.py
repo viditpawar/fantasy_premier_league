@@ -16,6 +16,7 @@ from math import isnan, nan
 
 from psycopg.rows import dict_row
 
+from .gameweeks import COMPLETED
 from .rules import POSITIONS
 
 POSITION_CODES = {"GKP": 0, "DEF": 1, "MID": 2, "FWD": 3}
@@ -391,13 +392,14 @@ STATS_QUERY = """
     from player_gameweek_stats s
     join gameweeks g on g.season = s.season and g.id = s.gameweek
     join players p on p.season = s.season and p.code = s.player_code
-    where s.season = %s and g.finished = true
+    where s.season = %s and """ + COMPLETED + """
         and p.element_type between 1 and 4  -- excludes 2024-25 manager cards
     order by s.player_code, s.gameweek
 """
 
 FIXTURES_QUERY = """
-    select f.id, f.gameweek, f.team_h, f.team_a, f.team_h_score, f.team_a_score, f.finished,
+    select f.id, f.gameweek, f.team_h, f.team_a, f.team_h_score, f.team_a_score,
+        (f.finished or f.finished_provisional) as finished,
         f.team_h_difficulty, f.team_a_difficulty, f.kickoff_time, g.deadline_time
     from fixtures f left join gameweeks g on g.season = f.season and g.id = f.gameweek
     where f.season = %s

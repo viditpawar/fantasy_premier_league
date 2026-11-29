@@ -412,3 +412,83 @@ def test_invalid_post_transfer_lineup_is_rejected(change):
     change(xi)
     with pytest.raises(ValueError):
         validate_lineup(owned, xi)
+
+
+def rated(p, rating, ownership):
+    p["performance"] = {"rating": rating, "recent_minutes": 90, "sample_matches": 5}
+    p["ownership"] = ownership
+    return p
+
+
+def test_differential_captain_is_low_owned_and_within_margin():
+    owned = [rated(p, 5, 30.0) for p in squad()]
+    rated(owned[14], 8, 78.0)  # template captain
+    rated(owned[13], 7.5, 9.0)  # low-owned, close behind
+    decision = decision_context(owned, {}, 6, 0)
+    assert decision["captain_candidates"][0] == 15  # main pick unchanged
+    pick = decision["differential"]["captain"]
+    assert pick["player_id"] == 14 and pick["default"] == "P15"
+    assert pick["expected_cost"] == pytest.approx(0.5)
+    assert not pick["requires_transfer"]
+
+
+def test_no_differential_captain_beyond_the_margin_or_without_ownership():
+    owned = [rated(p, 5, 30.0) for p in squad()]
+    rated(owned[14], 8, 78.0)
+    rated(owned[13], 6.5, 9.0)  # 1.5 behind: too costly
+    assert decision_context(owned, {}, 6, 0)["differential"]["captain"] is None
+    rated(owned[13], 7.5, None)  # unknown ownership is never a differential
+    assert decision_context(owned, {}, 6, 0)["differential"]["captain"] is None
+
+
+def test_differential_transfer_stays_within_tie_margin_and_keeps_main_order():
+    owned = [rated(p, 5, 30.0) for p in squad()]
+    popular = rated(player(100), 9, 40.0)
+    rare = rated(player(101), 8.8, 3.0)
+    weak = rated(player(102), 6.5, 1.0)  # low-owned but far behind
+    decision = decision_context(owned, {"MID": [popular, rare, weak]}, 6, 0)
+    assert decision["transfer_options"][0]["in_id"] == 100
+    assert decision["transfer_options"][0]["ownership"] == 40.0
+    pick = decision["differential"]["transfer"]
+    assert pick["player_in"] == "P101" and not pick["same_as_top"]
+    assert 0 < pick["cost_vs_top"] <= 1.5
+
+
+def test_incoming_player_can_be_the_differential_captain():
+    owned = [rated(p, 5, 30.0) for p in squad()]
+    rated(owned[14], 8, 78.0)
+    incoming = rated(player(100), 7.6, 10.0)
+    decision = decision_context(owned, {"MID": [incoming]}, 6, 0)
+    top = decision["transfer_options"][0]
+    assert top["in_id"] == 100 and 100 in top["captain_candidates"]
+    pick = decision["differential"]["captain"]
+    assert pick["player_id"] == 100 and pick["requires_transfer"]
+
+
+def suspended(news, kickoffs):
+    p = player(1)
+    p.update(status="s", chance_of_playing_next_round=0, news=news)
+    p["upcoming_fixtures"] = [
+        {"gameweek": gw, "difficulty": 3, "kickoff_time": f"2026-12-{day:02d}T15:00:00+00:00"}
+        for gw, day in kickoffs
+    ]
+    return p
+
+
+def test_one_match_ban_only_zeroes_fixtures_before_the_return_date():
+    from fpl_pipeline.advisor.model import weekly_availability
+
+    p = suspended("Suspended until 5 Dec", [(13, 2), (14, 6), (15, 13)])
+    assert [weekly_availability(p, gw) for gw in (13, 14, 15)] == [0.0, 1.0, 1.0]
+    policy = {"selected": "learned"}
+    profile = apply_ranking_policy(p, policy, {"points": {13: 4.0, 14: 4.0, 15: 4.0}})
+    assert profile["predicted_points"] == {13: 0.0, 14: 4.0, 15: 4.0}
+
+
+def test_no_return_date_keeps_the_player_out_every_week():
+    from fpl_pipeline.advisor.model import weekly_availability
+
+    p = suspended("Knee injury - Unknown return date", [(13, 2), (14, 6)])
+    assert [weekly_availability(p, gw) for gw in (13, 14)] == [0.0, 0.0]
+    p = suspended("Expected back 13 Dec", [(14, 6), (15, 13)])
+    assert [weekly_availability(p, gw) for gw in (14, 15)] == [0.0, 1.0]

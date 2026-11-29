@@ -94,6 +94,18 @@ export interface AdvisorSuggestion {
   chipAdvice: ChipAdvice | null;
   summary: string;
   decision: AdvisorDecision | null;
+  /** A complete set of moves made together (free transfers or a Wildcard). */
+  transferPlan: TransferPlan | null;
+}
+
+export interface TransferPlan {
+  planId: string;
+  kind: "free_transfers" | "wildcard";
+  reasoning: string;
+  moves: { player_out: string; player_in: string; position: string }[];
+  bankAfter: number;
+  horizonGain: number;
+  nextGameweekGain: number;
 }
 
 export interface AdvisorDecision {

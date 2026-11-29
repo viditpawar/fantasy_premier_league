@@ -71,6 +71,10 @@ CREATE TABLE IF NOT EXISTS fixtures (
     FOREIGN KEY (season, team_a) REFERENCES teams (season, id)
 );
 
+-- True once the match has ended, before FPL's final data check sets
+-- `finished`. Lets the advisor use a gameweek's results the same day.
+ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS finished_provisional BOOLEAN NOT NULL DEFAULT FALSE;
+
 ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS team_h_difficulty INT;
 ALTER TABLE fixtures ADD COLUMN IF NOT EXISTS team_a_difficulty INT;
 

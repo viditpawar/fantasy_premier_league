@@ -131,6 +131,7 @@ def ingest_fixtures(conn: psycopg.Connection, season: str, fixtures: list[dict])
             f["team_a_score"],
             f["kickoff_time"],
             f["finished"],
+            f.get("finished_provisional", f["finished"]),
             f["team_h_difficulty"],
             f["team_a_difficulty"],
         )
@@ -139,8 +140,9 @@ def ingest_fixtures(conn: psycopg.Connection, season: str, fixtures: list[dict])
     conn.cursor().executemany(
         """
         INSERT INTO fixtures (season, id, gameweek, team_h, team_a, team_h_score,
-            team_a_score, kickoff_time, finished, team_h_difficulty, team_a_difficulty)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            team_a_score, kickoff_time, finished, finished_provisional,
+            team_h_difficulty, team_a_difficulty)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (season, id) DO UPDATE SET
             gameweek = EXCLUDED.gameweek,
             team_h = EXCLUDED.team_h,
@@ -149,6 +151,7 @@ def ingest_fixtures(conn: psycopg.Connection, season: str, fixtures: list[dict])
             team_a_score = EXCLUDED.team_a_score,
             kickoff_time = EXCLUDED.kickoff_time,
             finished = EXCLUDED.finished,
+            finished_provisional = EXCLUDED.finished_provisional,
             team_h_difficulty = EXCLUDED.team_h_difficulty,
             team_a_difficulty = EXCLUDED.team_a_difficulty
         """,
@@ -332,6 +335,22 @@ def backfill_gameweek_prices(
     return len(missing)
 
 
+def live_entry_totals(row: tuple, entry: dict) -> tuple:
+    """Use the entry summary's live totals for the current gameweek.
+
+    FPL's history endpoint keeps a gameweek's early points until its final
+    data check, while the entry summary follows live scoring. Finished
+    gameweeks are unchanged, and the next ingest replaces provisional values.
+    """
+    if row[2] != entry.get("current_event") or entry.get("summary_event_points") is None:
+        return row
+    live = list(row)
+    live[3] = entry["summary_event_points"]
+    live[4] = entry.get("summary_overall_points", row[4])
+    live[5] = entry.get("summary_overall_rank", row[5])
+    return tuple(live)
+
+
 def ingest_manager(conn: psycopg.Connection, season: str, client: FPLClient, team_id: int, entry: dict) -> None:
     conn.cursor().execute(
         """
@@ -362,6 +381,7 @@ def ingest_manager(conn: psycopg.Connection, season: str, client: FPLClient, tea
         )
         for h in history["current"]
     ]
+    rows = [live_entry_totals(row, entry) for row in rows]
     conn.cursor().executemany(
         """
         INSERT INTO manager_gameweek_history (team_id, season, gameweek, points,

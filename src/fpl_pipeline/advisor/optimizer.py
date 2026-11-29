@@ -1,0 +1,295 @@
+"""Whole-squad transfer plans: several free transfers together, or a Wildcard.
+
+Single-move options cannot show combinations whose value depends on each
+other (one sale funding another purchase, two suspended defenders replaced
+together). This module selects the best legal 15 under a limit on incoming
+players with an integer program over the same weekly scores, then re-scores
+each plan with ``best_lineup`` so plans and single moves stay comparable.
+Scores are the active ranking's units, never guaranteed points.
+"""
+
+from collections import Counter
+
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+from scipy.sparse import coo_matrix
+
+from .model import MIN_GAIN, best_lineup, captain_order, lineup_evidence, week_score
+from .rules import available
+
+SQUAD_SHAPE = {"GKP": 2, "DEF": 5, "MID": 5, "FWD": 3}
+START_LIMITS = {"GKP": (1, 1), "DEF": (3, 5), "MID": (2, 5), "FWD": (1, 3)}
+CLUB_LIMIT = 3
+# Reserves score only through autosubs; a small weight prefers usable cover.
+BENCH_WEIGHT = 0.1
+# Candidate pool per position: best by score, plus cheap regulars that make
+# a squad affordable.
+POOL_BY_SCORE = 60
+POOL_CHEAPEST = 10
+PLAN_ALTERNATIVES = 3
+# Keep a current player unless a replacement gains at least this much over
+# the horizon. Picking the best of many noisy forecasts flatters new names,
+# so near-ties go to the incumbent rather than to churn.
+RETAIN_BONUS = 0.5
+# A Wildcard must beat the best free-transfer plan by this much over the
+# horizon before chip advice recommends it this week.
+WILDCARD_MARGIN = 5.0
+
+
+def buyable(player: dict, target: int) -> bool:
+    """Same safety bar as single moves: available, a fixture, real minutes."""
+    profile = player.get("performance") or {}
+    return (
+        available(player)
+        and player.get("chance_of_playing_next_round") in (None, 100)
+        and player.get("next_gameweek_fixture_count", 0) > 0
+        and (profile.get("sample_matches") or 0) >= 3
+        and (profile.get("recent_minutes") or 0) >= 60
+    )
+
+
+def candidate_pool(players: list[dict], owned: set[int], target: int, weeks: list[int]) -> list[dict]:
+    pool = []
+    for position in SQUAD_SHAPE:
+        group = [
+            p
+            for p in players
+            if p["position"] == position and p["player_id"] not in owned and buyable(p, target)
+        ]
+        by_score = sorted(group, key=lambda p: (-sum(week_score(p, gw) for gw in weeks), p["player_id"]))
+        cheapest = sorted(group, key=lambda p: (p["now_cost"], p["player_id"]))
+        chosen = {p["player_id"]: p for p in by_score[:POOL_BY_SCORE] + cheapest[:POOL_CHEAPEST]}
+        pool.extend(chosen.values())
+    return pool
+
+
+def solve_squad(
+    squad: list[dict],
+    pool: list[dict],
+    weeks: list[int],
+    bank: int,
+    max_new: int | None,
+    exclude: list[set[int]] = (),
+) -> list[dict] | None:
+    """Best 15 by weekly best-XI score; ``max_new=None`` means a Wildcard."""
+    players = squad + pool
+    n, g = len(players), len(weeks)
+    scores = np.array([[week_score(p, gw) for gw in weeks] for p in players])
+    owned = {p["player_id"] for p in squad}
+    price = np.array(
+        [p["selling_price"] if p["player_id"] in owned else p["now_cost"] for p in players],
+        dtype=float,
+    )
+    budget = bank + sum(p["selling_price"] for p in squad)
+    # Variables: x[i] in squad; s[i, w] starter in week w at n + w*n + i;
+    # c[i, w] captain in week w at n + g*n + w*n + i (the armband doubles).
+    size = n + 2 * n * g
+    cost = np.zeros(size)
+    cost[:n] = -BENCH_WEIGHT * scores.sum(axis=1)
+    cost[: len(squad)] -= RETAIN_BONUS
+    for w in range(g):
+        cost[n + w * n : n + (w + 1) * n] = -(1 - BENCH_WEIGHT) * scores[:, w]
+        cost[n + g * n + w * n : n + g * n + (w + 1) * n] = -scores[:, w]
+
+    rows, cols, vals, lower, upper = [], [], [], [], []
+
+    def add(entries, lo, hi):
+        row = len(lower)
+        for col, val in entries:
+            rows.append(row)
+            cols.append(col)
+            vals.append(val)
+        lower.append(lo)
+        upper.append(hi)
+
+    for position, count in SQUAD_SHAPE.items():
+        add([(i, 1) for i, p in enumerate(players) if p["position"] == position], count, count)
+    for club in {p["team_id"] for p in players}:
+        add([(i, 1) for i, p in enumerate(players) if p["team_id"] == club], 0, CLUB_LIMIT)
+    add([(i, price[i]) for i in range(n)], 0, budget)
+    if max_new is not None:
+        add([(i, 1) for i in range(len(squad), n)], 0, max_new)
+    for incoming in exclude:
+        ids = [i for i, p in enumerate(players) if p["player_id"] in incoming]
+        add([(i, 1) for i in ids], 0, len(ids) - 1)
+    for w in range(g):
+        base = n + w * n
+        add([(base + i, 1) for i in range(n)], 11, 11)
+        for position, (lo, hi) in START_LIMITS.items():
+            add([(base + i, 1) for i, p in enumerate(players) if p["position"] == position], lo, hi)
+        for i in range(n):
+            add([(base + i, 1), (i, -1)], -np.inf, 0)
+        armband = n + g * n + w * n
+        add([(armband + i, 1) for i in range(n)], 1, 1)
+        for i in range(n):
+            add([(armband + i, 1), (base + i, -1)], -np.inf, 0)
+
+    matrix = coo_matrix((vals, (rows, cols)), shape=(len(lower), size)).tocsr()
+    result = milp(
+        cost,
+        constraints=LinearConstraint(matrix, lower, upper),
+        integrality=np.ones(size),
+        bounds=Bounds(0, 1),
+        options={"time_limit": 60},
+    )
+    if result.x is None:
+        return None
+    chosen = [players[i] for i in range(n) if result.x[i] > 0.5]
+    return chosen if len(chosen) == 15 else None
+
+
+def plan_moves(squad: list[dict], new_squad: list[dict]) -> list[dict]:
+    """Pair sales and purchases by position, most expensive first."""
+    kept = {p["player_id"] for p in new_squad}
+    owned = {p["player_id"] for p in squad}
+    moves = []
+    for position in SQUAD_SHAPE:
+        out = sorted(
+            (p for p in squad if p["position"] == position and p["player_id"] not in kept),
+            key=lambda p: -p["selling_price"],
+        )
+        inc = sorted(
+            (p for p in new_squad if p["position"] == position and p["player_id"] not in owned),
+            key=lambda p: -p["now_cost"],
+        )
+        for o, i in zip(out, inc):
+            moves.append(
+                {
+                    "player_out": o["player"],
+                    "player_in": i["player"],
+                    "out_id": o["player_id"],
+                    "in_id": i["player_id"],
+                    "position": position,
+                    "in_ownership": i.get("ownership"),
+                }
+            )
+    return moves
+
+
+def armband(by_id: dict[int, dict], lineup: dict, gameweek: int) -> float:
+    """The captain's second score: the best available starter that week."""
+    return max(
+        (week_score(by_id[i], gameweek) for i in lineup["starters"] if available(by_id[i])),
+        default=0.0,
+    )
+
+
+def describe_plan(
+    plan_id: str,
+    kind: str,
+    squad: list[dict],
+    new_squad: list[dict],
+    weeks: list[int],
+    baseline: list[dict],
+    bank: int,
+) -> dict:
+    target = weeks[0]
+    # Keep squad order: retained players stay in place, buys take the sold slots.
+    by_out = {m["out_id"]: m["in_id"] for m in plan_moves(squad, new_squad)}
+    lookup = {p["player_id"]: p for p in new_squad}
+    ordered = [lookup[by_out.get(p["player_id"], p["player_id"])] for p in squad]
+    lineups = [best_lineup(ordered, gw) for gw in weeks]
+    moves = plan_moves(squad, new_squad)
+    by_id = {p["player_id"]: p for p in ordered}
+    old = {p["player_id"]: p for p in squad}
+    totals = [l["score"] + armband(by_id, l, gw) for l, gw in zip(lineups, weeks)]
+    before = [b["score"] + armband(old, b, gw) for b, gw in zip(baseline, weeks)]
+    gain = sum(totals) - sum(before)
+    immediate = totals[0] - before[0]
+    spent = sum(lookup[m["in_id"]]["now_cost"] for m in moves)
+    sold = sum(p["selling_price"] for p in squad if p["player_id"] in {m["out_id"] for m in moves})
+    return {
+        "plan_id": plan_id,
+        "kind": kind,
+        "transfers": len(moves),
+        "moves": moves,
+        "horizon_gain": round(gain, 3),
+        "next_gameweek_gain": round(immediate, 3),
+        "weekly_scores": [round(t, 3) for t in totals],
+        "bank_after": bank + sold - spent,
+        "club_counts": dict(Counter(p["team_id"] for p in ordered).most_common(3)),
+        "lineup": lineup_evidence(ordered, target, lineups[0]),
+        "captain_candidates": [
+            p["player_id"] for p in captain_order(ordered, set(lineups[0]["starters"]), target)
+        ],
+        "squad_ids": [p["player_id"] for p in ordered],
+        # Purchases may fall outside the truncated candidate lists; describe
+        # them here so a reply can cite real values for every new player.
+        "incoming": [incoming_detail(lookup[m["in_id"]], weeks) for m in moves],
+    }
+
+
+def incoming_detail(player: dict, weeks: list[int]) -> dict:
+    profile = player.get("performance") or {}
+    return {
+        "player_id": player["player_id"],
+        "player": player["player"],
+        "team": player.get("team"),
+        "position": player["position"],
+        "price": player["now_cost"],
+        "ownership": player.get("ownership"),
+        "scores": [round(week_score(player, gw), 3) for gw in weeks],
+        "p60": profile.get("p60"),
+        "minutes_per_fixture": profile.get("minutes_per_fixture"),
+        "recent_minutes": profile.get("recent_minutes"),
+        "recent_points": [r["total_points"] for r in player.get("recent_form", [])[:5]],
+        "fixtures": [
+            {k: f.get(k) for k in ("gameweek", "opponent", "was_home", "difficulty")}
+            for f in player.get("upcoming_fixtures", [])
+            if f["gameweek"] in weeks
+        ],
+    }
+
+
+def squad_plans(
+    squad: list[dict],
+    players: list[dict],
+    target: int,
+    horizon: int,
+    bank: int | None,
+    free_transfers: int | None,
+    wildcard_available: bool,
+) -> dict:
+    """Best free-transfer plans (up to the free allowance) and a Wildcard squad."""
+    if bank is None:
+        return {"plans": [], "note": "Unknown bank: plans need a confirmed state."}
+    weeks = list(range(target, target + horizon))
+    owned = {p["player_id"] for p in squad}
+    pool = candidate_pool(players, owned, target, weeks)
+    baseline = [best_lineup(squad, gw) for gw in weeks]
+    plans = []
+    if free_transfers:
+        found = []
+        for index in range(PLAN_ALTERNATIVES):
+            new_squad = solve_squad(squad, pool, weeks, bank, free_transfers, found)
+            if new_squad is None:
+                break
+            incoming = {p["player_id"] for p in new_squad} - owned
+            if not incoming:
+                break
+            found.append(incoming)
+            plan = describe_plan(f"ft-{index + 1}", "free_transfers", squad, new_squad, weeks, baseline, bank)
+            plan["eligible"] = (
+                plan["horizon_gain"] >= MIN_GAIN * plan["transfers"]
+                and plan["next_gameweek_gain"] >= 0.25
+            )
+            plans.append(plan)
+    if wildcard_available:
+        new_squad = solve_squad(squad, pool, weeks, bank, None)
+        if new_squad is not None:
+            plan = describe_plan("wildcard", "wildcard", squad, new_squad, weeks, baseline, bank)
+            best_ft = max(
+                (p["horizon_gain"] for p in plans if p["eligible"]), default=0.0
+            )
+            plan["gain_over_best_free_plan"] = round(plan["horizon_gain"] - best_ft, 3)
+            plan["eligible"] = plan["gain_over_best_free_plan"] >= WILDCARD_MARGIN
+            plans.append(plan)
+    return {
+        "plans": plans,
+        "pool_size": len(pool),
+        "wildcard_margin": WILDCARD_MARGIN,
+        "note": "Each plan is one complete set of moves made together. weekly_scores are the best XI plus the "
+        "captain's second score (unlike single transfer_options, which exclude the armband); horizon_gain "
+        "compares the same totals with keeping the current squad. A Wildcard plan is eligible only when it "
+        "beats the best eligible free-transfer plan by wildcard_margin.",
+    }

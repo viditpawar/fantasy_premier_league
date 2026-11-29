@@ -270,6 +270,15 @@ export async function getAdvisorSuggestion(
     };
     summary: string;
     decision?: AdvisorSuggestion["decision"];
+    transfer_plan?: {
+      plan_id: string;
+      kind: "free_transfers" | "wildcard";
+      reasoning: string;
+      moves: { player_out: string; player_in: string; position: string }[];
+      bank_after: number;
+      horizon_gain: number;
+      next_gameweek_gain: number;
+    };
   };
 
   const chipAdvice: ChipAdvice | null = suggestion.chip_advice
@@ -302,6 +311,17 @@ export async function getAdvisorSuggestion(
     chipAdvice,
     summary: suggestion.summary,
     decision: suggestion.decision ?? null,
+    transferPlan: suggestion.transfer_plan
+      ? {
+          planId: suggestion.transfer_plan.plan_id,
+          kind: suggestion.transfer_plan.kind,
+          reasoning: suggestion.transfer_plan.reasoning,
+          moves: suggestion.transfer_plan.moves,
+          bankAfter: suggestion.transfer_plan.bank_after,
+          horizonGain: suggestion.transfer_plan.horizon_gain,
+          nextGameweekGain: suggestion.transfer_plan.next_gameweek_gain,
+        }
+      : null,
   };
 }
 

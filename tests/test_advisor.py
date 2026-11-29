@@ -197,7 +197,7 @@ def test_recent_form_query_excludes_unfinished_gameweeks():
     ]
     assert get_recent_form(conn, "2026-27", [1001])[1001][0]["minutes"] == 90
     sql, params = cursor.execute.call_args.args
-    assert "finished = true" in sql and "order by id desc limit" in sql
+    assert "finished_provisional" in sql and "order by g.id desc limit" in sql
     assert params == ("2026-27", [1001], "2026-27", 8)
 
 
@@ -531,7 +531,7 @@ def warehouse(context, monkeypatch):
             result.fetchone.return_value = (9, NOW + timedelta(days=2))
         elif "max(gameweek)" in sql:
             result.fetchone.return_value = (6,)  # target must NOT become 7
-        elif "max(id)" in sql:
+        elif "max(id)" in sql or "max(g.id)" in sql:
             result.fetchone.return_value = (8,)
         elif "from data_refresh_status" in sql:
             result.fetchone.return_value = (NOW,)
@@ -735,3 +735,47 @@ def test_triple_captain_waits_for_a_stronger_captain_week(context):
     # Without the stronger GW16 the easy home fixture triggers under expiry pressure.
     forward["upcoming_fixtures"] = forward["upcoming_fixtures"][:2]
     assert compute_chip_advice(squad, 15, ["3xc", "freehit"], lineup=lineup)["triple_captain"]["recommended"]
+
+
+def test_incoming_player_can_captain_when_every_alternative_buys_him(context, suggestion):
+    option = context["decision"]["transfer_options"][0]
+    option["lineup"] = {
+        "formation": "4-3-3",
+        "starters": [1, 100, 3, 4, 13, 6, 7, 8, 9, 10, 11],
+        "bench": [5, 14, 15, 12],
+    }
+    option["captain_candidates"] = [100, 6, 7]
+    suggestion["captain"] = "New defender"
+    suggestion["vice_captain"] = "Player 6"
+    assert validate_suggestion(context, suggestion)
+    option["captain_candidates"] = [6, 7]
+    with pytest.raises(ValueError, match="Captain"):
+        validate_suggestion(context, suggestion)
+
+
+def test_incoming_captain_rejected_when_another_alternative_does_not_buy_him(context, suggestion):
+    other = {**context["transfer_candidates"]["DEF"][0], "player_id": 101, "player": "Other defender"}
+    context["transfer_candidates"]["DEF"].append(other)
+    lineup = {"formation": "4-3-3", "starters": [1, 100, 3, 4, 13, 6, 7, 8, 9, 10, 11], "bench": [5, 14, 15, 12]}
+    context["decision"]["transfer_options"] = [
+        {"out_id": 2, "in_id": 100, "eligible": True, "lineup": lineup},
+        {"out_id": 3, "in_id": 101, "eligible": True,
+         "lineup": {**lineup, "starters": [1, 2, 101, 4, 13, 6, 7, 8, 9, 10, 11]}},
+    ]
+    suggestion["recommended_transfers"].append(
+        {"player_out": "Player 3", "player_in": "Other defender", "position": "DEF", "reasoning": "Cover."}
+    )
+    suggestion["captain"] = "New defender"
+    with pytest.raises(ValueError, match="Captain"):
+        validate_suggestion(context, suggestion)
+
+
+@pytest.mark.parametrize("strategy,ok", [("differential", True), ("standard", True), ("yolo", False)])
+def test_state_strategy_is_validated(context, state, strategy, ok):
+    state["strategy"] = strategy
+    players = [dict(p) for p in context["squad"]]
+    if ok:
+        assert confirmed_state(state, players, 123, 9, NOW)[1]["strategy"] == strategy
+    else:
+        with pytest.raises(ValueError, match="strategy"):
+            confirmed_state(state, players, 123, 9, NOW)

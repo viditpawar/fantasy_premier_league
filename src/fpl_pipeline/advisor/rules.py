@@ -182,6 +182,38 @@ def validate_lineup(squad: list[dict], lineup: dict) -> None:
         )
 
 
+def chosen_plan(context: dict, suggestion: dict) -> dict | None:
+    """The complete squad plan a reply adopts, checked against the context."""
+    choice = suggestion.get("transfer_plan")
+    if choice is None:
+        return None
+    plans = {
+        p["plan_id"]: p
+        for p in context.get("decision", {}).get("squad_plans", {}).get("plans", [])
+    }
+    if (
+        not isinstance(choice, dict)
+        or choice.get("plan_id") not in plans
+        or not isinstance(choice.get("reasoning"), str)
+        or not choice["reasoning"].strip()
+    ):
+        raise ValueError(
+            "transfer_plan must name a plan_id from decision.squad_plans and give a written reason."
+        )
+    plan = plans[choice["plan_id"]]
+    if not plan["eligible"]:
+        raise ValueError("The chosen plan is not eligible; keep the squad or choose an eligible plan.")
+    if suggestion.get("recommended_transfers"):
+        raise ValueError("Use either transfer_plan or independent recommended_transfers, not both.")
+    if (
+        plan["kind"] == "free_transfers"
+        and context.get("free_transfers") is not None
+        and plan["transfers"] > context["free_transfers"]
+    ):
+        raise ValueError("The plan needs more transfers than remain free; hits are disabled.")
+    return plan
+
+
 def validate_suggestion(context: dict, suggestion: dict) -> dict:
     """Validate independent one-player alternatives before persisting advice."""
     if not isinstance(suggestion, dict):
@@ -201,6 +233,8 @@ def validate_suggestion(context: dict, suggestion: dict) -> dict:
         raise ValueError(
             "Warehouse data is stale or unconfirmed. Refresh ingestion before saving advice."
         )
+    if suggestion.get("transfer_plan") is not None and suggestion.get("recommended_transfers"):
+        raise ValueError("Use either transfer_plan or independent recommended_transfers, not both.")
     squad = context["squad"]
     validate_squad(squad)
     names = [p["player"] for p in squad]
@@ -213,7 +247,9 @@ def validate_suggestion(context: dict, suggestion: dict) -> dict:
     seen = set()
     sold = set()
     post_transfer_lineups = []
-    baseline = context.get("decision", {}).get("lineup")
+    incoming_ids = set()
+    chosen_options = []
+    baseline =context.get("decision", {}).get("lineup")
     if baseline and "bench" in baseline:
         validate_lineup(squad, baseline)
     for key in ("recommended_transfers", "hit_transfers"):
@@ -289,6 +325,9 @@ def validate_suggestion(context: dict, suggestion: dict) -> dict:
                 ]
                 validate_lineup(changed, option["lineup"])
                 post_transfer_lineups.append(set(option["lineup"]["starters"]))
+            if key == "recommended_transfers":
+                incoming_ids.add(incoming["player_id"])
+                chosen_options.append(option)
     for key in ("summary", "captaincy_reasoning"):
         if not isinstance(suggestion.get(key), str) or not suggestion[key].strip():
             raise ValueError(f"{key} must be a non-empty string.")
@@ -297,18 +336,63 @@ def validate_suggestion(context: dict, suggestion: dict) -> dict:
         for note in suggestion["lineup_watch"]
     ):
         raise ValueError("lineup_watch must be a list of non-empty strings.")
+    plan = chosen_plan(context, suggestion)
+    if plan is not None:
+        # Armbands follow the squad after the whole plan is made.
+        names = {
+            p["player"]: p["player_id"] for p in squad if p["player_id"] in plan["squad_ids"]
+        }
+        names.update({m["player_in"]: m["in_id"] for m in plan["moves"]})
+        captains = []
+        for key in ("captain", "vice_captain"):
+            player_id = names.get(suggestion.get(key)) if isinstance(suggestion.get(key), str) else None
+            if (
+                player_id is None
+                or player_id not in plan["lineup"]["starters"]
+                or player_id not in plan["captain_candidates"]
+            ):
+                raise ValueError(
+                    "Captain and vice must be distinct, available starters in the chosen plan's lineup."
+                )
+            captains.append(player_id)
+        if captains[0] == captains[1]:
+            raise ValueError("Captain and vice-captain must be different players.")
+        return suggestion
     captains = []
     starter_ids = set(
         context.get("decision", {})
         .get("lineup", {})
         .get("starters", [p["player_id"] for p in squad if p["squad_position"] <= 11])
     )
+    # An incoming player may wear an armband only when every recommended
+    # alternative buys him, and he starts and qualifies after that move.
+    bought = {
+        p["player_id"]: p for p in candidates if p["player_id"] in incoming_ids
+    } if len(incoming_ids) == 1 else {}
     for key in ("captain", "vice_captain"):
-        player = (
-            by_name.get(suggestion.get(key))
-            if isinstance(suggestion.get(key), str)
-            else None
-        )
+        name = suggestion.get(key) if isinstance(suggestion.get(key), str) else None
+        newcomer = next((p for p in bought.values() if p["player"] == name), None)
+        if newcomer is not None and name not in by_name:
+            if (
+                not available(newcomer)
+                or not newcomer.get("next_gameweek_fixture_count")
+                or any(
+                    not o.get("lineup")
+                    or newcomer["player_id"] not in o["lineup"]["starters"]
+                    for o in chosen_options
+                )
+                or any(
+                    "captain_candidates" in o
+                    and newcomer["player_id"] not in o["captain_candidates"]
+                    for o in chosen_options
+                )
+            ):
+                raise ValueError(
+                    "Captain and vice must be distinct, available retained starters with a target-gameweek fixture."
+                )
+            captains.append(newcomer["player_id"])
+            continue
+        player = by_name.get(name) if name else None
         if (
             not player
             or player["player_id"] not in starter_ids
