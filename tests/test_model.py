@@ -520,3 +520,21 @@ def test_haul_driven_prediction_on_a_struggling_club_is_unsupported():
     assert evidence_check(p, {"ppg": 2.0}, 6)["supported"]
     # Steady returns support the prediction even on a poor club.
     assert evidence_check(evidence_player((5, 4, 6, 5, 4, 5), 5.2), poor, 6)["supported"]
+
+
+def test_yellow_card_ban_risk_lowers_later_weeks_only():
+    from fpl_pipeline.advisor.model import ban_risk, ban_share, weekly_availability
+
+    risk = ban_risk(4, 12, 13)  # one booking from a ban, booked in a third of games
+    # Blended with a 15% prior over ten appearances: (4 + 1.5) / 22.
+    assert risk["booking_rate"] == pytest.approx(0.25, abs=0.001)
+    p = player(1)
+    p["ban_risk"] = risk
+    shares = [ban_share(p, gw) for gw in (13, 14, 15, 16)]
+    assert shares[0] == 0.0  # the coming match cannot be lost to a booking in it
+    assert shares[1] == pytest.approx(0.25, abs=0.001)
+    assert shares[2] == pytest.approx(0.25 * 0.75, abs=0.001)
+    assert weekly_availability(p, 14) == pytest.approx(0.75, abs=0.001)
+    # Past the GW19 cut-off a fifth booking no longer bans.
+    assert ban_risk(4, 12, 20) is None
+    assert ban_risk(3, 12, 13) is None and ban_risk(9, 25, 25)["matches"] == 2

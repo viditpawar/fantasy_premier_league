@@ -164,6 +164,54 @@ def _kickoff(fixture: dict) -> date | None:
         return None
 
 
+# FPL suspensions: five yellows before GW19 (one match), ten before GW32 (two).
+BAN_THRESHOLDS = ((5, 19, 1), (10, 32, 2))
+MAX_BOOKING_RATE = 0.5
+# Booking rates regress: a player who reached four yellows did so partly by
+# chance, so blend his rate with a typical one (15%) worth ten appearances.
+PRIOR_BOOKING_RATE = 0.15
+PRIOR_APPEARANCES = 10
+
+
+def ban_risk(yellows: int, appearances: int, target: int) -> dict | None:
+    """One booking from a threshold before its cut-off: the risk to model."""
+    for limit, deadline, matches in BAN_THRESHOLDS:
+        if target <= deadline and yellows == limit - 1 and appearances > 0:
+            return {
+                "target": target,
+                "deadline": deadline,
+                "matches": matches,
+                "booking_rate": round(
+                    min(
+                        MAX_BOOKING_RATE,
+                        (yellows + PRIOR_BOOKING_RATE * PRIOR_APPEARANCES) / (appearances + PRIOR_APPEARANCES),
+                    ),
+                    3,
+                ),
+                "yellows": yellows,
+            }
+    return None
+
+
+def ban_share(player: dict, gameweek: int) -> float:
+    """Expected share of a gameweek lost to a yellow-card ban.
+
+    A player one booking short of a threshold, booked in a share q of his
+    appearances, is banned for the match after his next booking. Counting
+    from the coming gameweek t, he misses t+1 with chance q, t+2 with
+    (1 - q) q, and so on; only bookings before the threshold's cut-off count.
+    """
+    risk = player.get("ban_risk")
+    if not risk:
+        return 0.0
+    k = gameweek - risk["target"]
+    if k < 1 or risk["target"] + k - 1 > risk["deadline"]:
+        return 0.0
+    q = risk["booking_rate"]
+    # A two-match ban covers the booking's next two gameweeks.
+    return min(1.0, sum(q * (1 - q) ** (k - j - 1) for j in range(risk["matches"]) if k - j >= 1))
+
+
 def weekly_availability(player: dict, gameweek: int) -> float:
     """Availability for one gameweek: FPL's status, lowered by checked team news.
 
@@ -174,7 +222,8 @@ def weekly_availability(player: dict, gameweek: int) -> float:
     """
     override = player.get("news_override")
     fpl = {**player, **override["fpl"]} if override else player
-    return min(_fpl_availability(fpl, gameweek), news_factor(player, gameweek))
+    base = min(_fpl_availability(fpl, gameweek), news_factor(player, gameweek))
+    return base * (1 - ban_share(player, gameweek))
 
 
 def _fpl_availability(player: dict, gameweek: int) -> float:

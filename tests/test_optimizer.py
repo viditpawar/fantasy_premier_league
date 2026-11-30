@@ -207,3 +207,18 @@ def test_differential_wildcard_prefers_low_ownership_on_near_ties():
     diff = plans["wildcard-differential"]
     assert 101 in diff["squad_ids"] and 100 not in diff["squad_ids"]
     assert 0 < diff["cost_vs_wildcard"] <= 4.0
+
+
+def test_active_wildcard_plans_from_the_current_squad():
+    from fpl_pipeline.advisor.context import compute_chip_advice
+
+    owned = squad()
+    pool = [make(100, "MID", 9.0)]
+    result = squad_plans(owned, owned + pool, 6, 4, 0, None, False, "wildcard")
+    plan = result["plans"][0]
+    assert plan["plan_id"] == "wildcard" and plan["eligible"] and plan["chip_already_active"]
+    assert 100 in plan["squad_ids"]
+    for p in owned:
+        p.update(squad_position=p["player_id"], form_score=5, recent_form=[])
+    advice = compute_chip_advice(owned, 6, ["freehit"], "wildcard", plans=result["plans"])
+    assert "already active" in advice["wildcard"]["reason"]

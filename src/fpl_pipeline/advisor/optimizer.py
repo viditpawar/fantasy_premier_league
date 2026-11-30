@@ -297,7 +297,7 @@ def squad_plans(
         owned = {p["player_id"] for p in squad}
         pool = candidate_pool(players, owned, target, weeks, avoid_clubs)
         baseline = [best_lineup(squad, gw) for gw in weeks]
-        new_squad = solve_squad(squad, pool, weeks, bank, None, tilt=tilt)
+        new_squad = solve_squad(squad, pool, weeks, bank, None)
         plans = []
         if new_squad is not None:
             kind = "wildcard" if active_chip == "wildcard" else "free_hit"
@@ -305,6 +305,13 @@ def squad_plans(
             plan["eligible"] = True
             plan["chip_already_active"] = True
             plans.append(plan)
+            tilted = solve_squad(squad, pool, weeks, bank, None, tilt=tilt) if tilt else None
+            if tilted is not None and {p["player_id"] for p in tilted} != {p["player_id"] for p in new_squad}:
+                diff = describe_plan(f"{kind}-differential", kind, squad, tilted, weeks, baseline, bank)
+                diff["cost_vs_wildcard"] = round(plan["horizon_gain"] - diff["horizon_gain"], 3)
+                diff["eligible"] = diff["cost_vs_wildcard"] <= DIFFERENTIAL_PLAN_COST
+                diff["chip_already_active"] = True
+                plans.append(diff)
         return {
             "plans": plans,
             "pool_size": len(pool),

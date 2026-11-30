@@ -14,6 +14,7 @@ from .learned import LEARNED_VERSION, load_active, load_published, predict_upcom
 from .model import (
     MODEL_VERSION,
     apply_ranking_policy,
+    ban_risk,
     best_lineup,
     club_form,
     decision_context,
@@ -411,7 +412,10 @@ def compute_chip_advice(
             unavailable >= 4 or bool(wildcard_plan and wildcard_plan["eligible"]),
             f"{unavailable} unavailable players; assess lasting squad problems and ordinary transfers before a Wildcard."
             + (
-                f" The optimized Wildcard squad scores {wildcard_plan['horizon_gain']} over the horizon against"
+                f" The Wildcard is already active; the best squad from here scores {wildcard_plan['horizon_gain']}"
+                " over the horizon against keeping the current one (see decision.squad_plans)."
+                if wildcard_plan and wildcard_plan.get("chip_already_active")
+                else f" The optimized Wildcard squad scores {wildcard_plan['horizon_gain']} over the horizon against"
                 f" keeping this squad, {wildcard_plan['gain_over_best_free_plan']} more than the best"
                 " free-transfer plan (see decision.squad_plans)."
                 if wildcard_plan
@@ -485,6 +489,7 @@ def build_context(
     state: dict | None = None,
     now: datetime | None = None,
     news: list | None = None,
+    players_out: list | None = None,
 ) -> dict:
     now = now or datetime.now(UTC)
     team_id = get_team_id(conn)
@@ -619,6 +624,17 @@ def build_context(
     # Checked team news lowers availability before any score is computed.
     for p in players + squad:
         p["upcoming_fixtures"] = fixtures.get(p["team_id"], [])
+    # Yellow-card ban risk also lowers the expected availability of later weeks.
+    cards = {
+        code: (int(y), int(apps))
+        for code, y, apps in conn.execute(
+            "select player_code, coalesce(sum(yellow_cards), 0), count(*) filter (where minutes > 0)"
+            " from player_gameweek_stats where season = %s group by player_code",
+            (season,),
+        ).fetchall()
+    }
+    for p in players + squad:
+        p["ban_risk"] = ban_risk(*cards.get(p["player_code"], (0, 0)), target)
     team_news = None
     if news is not None:
         team_news = validate_news(news, players, now)
@@ -654,6 +670,9 @@ def build_context(
     for p in players + squad:
         p["club_form"] = forms.get(p["team_id"])
         p["evidence"] = evidence_check(p, p["club_form"], target)
+    if players_out is not None:
+        # Callers such as the dossier report need every enriched player.
+        players_out.extend(players)
     for p in squad:
         p["season_yellow_cards"] = yellows.get(p["player_code"], 0)
         p["flag"] = (
