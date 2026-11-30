@@ -98,6 +98,12 @@ lineup_watch. Bench points can count via autosubs or Bench Boost. Do not treat
 one missed match as proof a player is permanently dropped. A player with no
 history is unknown, not a confirmed zero-minute appearance.
 
+team_news, when present, lists checked current news (with sources) that has
+already lowered availability in every score: applied items reduce a player's
+predicted points (out, suspended, doubt, rotation), info items confirm
+fitness and change nothing, rejected items failed validation and must not be
+cited as fact. Mention applied items that affect the squad or the plan.
+
 decision.squad_plans holds complete plans selected over the whole squad:
 free-transfer plans (ft-1 is best; several moves made together, never more
 than the free transfers) and, if available, a Wildcard squad. Single moves
@@ -162,9 +168,9 @@ def build_prompt(context: dict) -> str:
     return "Advisor context:\n" + json.dumps(context, indent=2, default=str)
 
 
-def build_full_prompt(state: dict | None = None) -> str:
+def build_full_prompt(state: dict | None = None, news: list | None = None) -> str:
     with get_connection() as conn:
-        context = build_context(conn, state)
+        context = build_context(conn, state, news=news)
     return f"{SYSTEM_PROMPT}\n{SUGGESTION_JSON_INSTRUCTIONS}\n\n---\n\n{build_prompt(context)}"
 
 
@@ -275,6 +281,11 @@ def main() -> None:
         help="Local confirmed current-squad JSON; see README. No login/API required.",
     )
     parser.add_argument(
+        "--news",
+        metavar="FILE",
+        help="Reviewed team-news JSON (see fpl_pipeline.advisor.news); use the same file for the prompt and --apply.",
+    )
+    parser.add_argument(
         "--apply",
         metavar="FILE",
         help="Validate and save a pasted response; '-' reads stdin.",
@@ -344,6 +355,10 @@ def main() -> None:
             if args.state
             else None
         )
+        news = None
+        if args.news:
+            raw = json.loads(Path(args.news).read_text(encoding="utf-8-sig"))
+            news = raw.get("players") if isinstance(raw, dict) else raw
         if args.apply:
             response = (
                 sys.stdin.read()
@@ -352,7 +367,7 @@ def main() -> None:
             )
             suggestion = extract_suggestion(response)
             with get_connection() as conn:
-                context = build_context(conn, state)
+                context = build_context(conn, state, news=news)
             validate_suggestion(context, suggestion)
             if args.check:
                 print(
@@ -362,7 +377,7 @@ def main() -> None:
                 write_suggestion(context, suggestion)
                 print(f"Saved validated advice for GW{context['for_gameweek']}.")
         else:
-            print(build_full_prompt(state))
+            print(build_full_prompt(state, news))
             print(
                 "\n--- Paste the prompt above into your preferred chat. Save the reply, then run "
                 "`python -m fpl_pipeline.advisor --state current-state.json --apply reply.txt --check` "

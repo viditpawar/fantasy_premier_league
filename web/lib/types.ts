@@ -100,7 +100,7 @@ export interface AdvisorSuggestion {
 
 export interface TransferPlan {
   planId: string;
-  kind: "free_transfers" | "wildcard";
+  kind: "free_transfers" | "wildcard" | "free_hit";
   reasoning: string;
   moves: { player_out: string; player_in: string; position: string }[];
   bankAfter: number;

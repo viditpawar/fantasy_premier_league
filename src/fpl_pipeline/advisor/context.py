@@ -19,6 +19,7 @@ from .model import (
     differential_picks,
     week_score,
 )
+from .news import apply_news, validate_news
 from .optimizer import squad_plans
 from .rules import (
     CHIPS,
@@ -473,7 +474,10 @@ def compute_chip_advice(
 
 
 def build_context(
-    conn: psycopg.Connection, state: dict | None = None, now: datetime | None = None
+    conn: psycopg.Connection,
+    state: dict | None = None,
+    now: datetime | None = None,
+    news: list | None = None,
 ) -> dict:
     now = now or datetime.now(UTC)
     team_id = get_team_id(conn)
@@ -604,6 +608,14 @@ def build_context(
     ).fetchall():
         matches.update((home, away))
 
+    # Checked team news lowers availability before any score is computed.
+    for p in players + squad:
+        p["upcoming_fixtures"] = fixtures.get(p["team_id"], [])
+    team_news = None
+    if news is not None:
+        team_news = validate_news(news, players, now)
+        apply_news(players + squad, team_news["applied"], target)
+
     def enrich(p):
         p["recent_form"] = form.get(p["player_code"], [])
         p["upcoming_fixtures"] = fixtures.get(p["team_id"], [])
@@ -672,6 +684,7 @@ def build_context(
         bank,
         transfers["remaining"] if transfers else None,
         "wildcard" in chips_now and not (state or {}).get("active_chip"),
+        (state or {}).get("active_chip"),
     )
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
@@ -719,6 +732,7 @@ def build_context(
         "transfer_state": transfers,
         "budget": {"bank": bank, "units": "tenths of a million GBP"},
         "strategy": strategy,
+        "team_news": team_news,
         "squad": squad,
         "transfer_candidates": candidates,
         "chip_advice": chip_advice,

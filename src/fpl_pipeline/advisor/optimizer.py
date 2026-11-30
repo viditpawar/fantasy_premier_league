@@ -249,11 +249,38 @@ def squad_plans(
     bank: int | None,
     free_transfers: int | None,
     wildcard_available: bool,
+    active_chip: str | None = None,
 ) -> dict:
-    """Best free-transfer plans (up to the free allowance) and a Wildcard squad."""
+    """Best free-transfer plans (up to the free allowance) and a Wildcard squad.
+
+    With a Wildcard or Free Hit already active, moves are unlimited and the
+    chip is spent, so the single unlimited plan is eligible by definition. A
+    Free Hit squad lasts one gameweek, so it is optimised for that week only.
+    """
     if bank is None:
         return {"plans": [], "note": "Unknown bank: plans need a confirmed state."}
     weeks = list(range(target, target + horizon))
+    if active_chip in ("wildcard", "freehit"):
+        if active_chip == "freehit":
+            weeks = weeks[:1]
+        owned = {p["player_id"] for p in squad}
+        pool = candidate_pool(players, owned, target, weeks)
+        baseline = [best_lineup(squad, gw) for gw in weeks]
+        new_squad = solve_squad(squad, pool, weeks, bank, None)
+        plans = []
+        if new_squad is not None:
+            kind = "wildcard" if active_chip == "wildcard" else "free_hit"
+            plan = describe_plan(kind, kind, squad, new_squad, weeks, baseline, bank)
+            plan["eligible"] = True
+            plan["chip_already_active"] = True
+            plans.append(plan)
+        return {
+            "plans": plans,
+            "pool_size": len(pool),
+            "active_chip": active_chip,
+            "note": f"The {active_chip} is already active: moves are free until the deadline. The plan is the best "
+            "squad from the current one; horizon_gain compares it with keeping the current squad.",
+        }
     owned = {p["player_id"] for p in squad}
     pool = candidate_pool(players, owned, target, weeks)
     baseline = [best_lineup(squad, gw) for gw in weeks]

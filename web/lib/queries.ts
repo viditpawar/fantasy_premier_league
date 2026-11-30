@@ -272,7 +272,7 @@ export async function getAdvisorSuggestion(
     decision?: AdvisorSuggestion["decision"];
     transfer_plan?: {
       plan_id: string;
-      kind: "free_transfers" | "wildcard";
+      kind: "free_transfers" | "wildcard" | "free_hit";
       reasoning: string;
       moves: { player_out: string; player_in: string; position: string }[];
       bank_after: number;

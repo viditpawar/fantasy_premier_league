@@ -200,6 +200,33 @@ Plans are re-scored with the same weekly best-XI scoring as single moves. To ado
 
 A gameweek counts as completed once all of its fixtures are provisionally finished (`fixtures.finished_provisional`), so advice can use a weekend's results before FPL's final data check. The current gameweek's manager points come from the live entry summary. The next ingest after FPL's check replaces both with the final values.
 
+### Team news (optional)
+
+The points model ignores press conferences and line-ups, and FPL's flags lag behind them. A reviewed news file closes that gap:
+
+```bash
+python -m fpl_pipeline.advisor.news --state current-state.json --out team-news.json   # asks the Codex CLI (ChatGPT with web search)
+python -m fpl_pipeline.advisor --state current-state.json --news team-news.json > prompt.txt
+python -m fpl_pipeline.advisor --state current-state.json --news team-news.json --apply reply.txt
+```
+
+Each item needs:
+
+- an exact player and club;
+- a status: `out`, `suspended`, `doubt`, `rotation` or `fit`;
+- an optional `availability` (0–1) and `return_date`;
+- a source URL published in the last seven days.
+
+Items that fail these checks are listed as rejected and never used.
+
+Accepted items can only lower availability, never raise it above FPL's own status:
+
+- `out` and `suspended` apply until the return date.
+- `doubt` applies to the coming gameweek only.
+- `rotation` applies across the horizon.
+
+You can also write the file by hand. Pass the same file to the prompt and to `--apply`.
+
 ### Differential strategy (optional)
 
 Add `"strategy": "differential"` to `current-state.json` to ask for calculated risks. The context always includes `decision.differential`, which holds up to two low-ownership picks (at most 15% owned, using ownership captured at the last deadline):

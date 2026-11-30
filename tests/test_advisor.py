@@ -685,7 +685,7 @@ def test_cli_check_does_not_save(context, suggestion, tmp_path, monkeypatch, cap
     reply.write_text(json.dumps(suggestion), encoding="utf-8")
     monkeypatch.setattr(cli.sys, "argv", ["advisor", "--apply", str(reply), "--check"])
     monkeypatch.setattr(cli, "get_connection", MagicMock())
-    monkeypatch.setattr(cli, "build_context", lambda *args: context)
+    monkeypatch.setattr(cli, "build_context", lambda *args, **kwargs: context)
     writer = MagicMock()
     monkeypatch.setattr(cli, "write_suggestion", writer)
     cli.main()

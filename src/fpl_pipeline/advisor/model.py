@@ -10,6 +10,7 @@ from datetime import date, datetime
 from itertools import combinations, product
 from statistics import median
 
+from .news import news_factor
 from .rules import available, legal_swap
 
 MODEL_VERSION = "minutes-fixtures-v3"
@@ -164,12 +165,19 @@ def _kickoff(fixture: dict) -> date | None:
 
 
 def weekly_availability(player: dict, gameweek: int) -> float:
-    """Availability for one gameweek, honouring a stated return date.
+    """Availability for one gameweek: FPL's status, lowered by checked team news.
 
     Without a return date the current status applies to every week, as before.
     With one, fixtures before it count as missed and later ones as available,
-    so a one-match ban no longer zeroes the following weeks.
+    so a one-match ban no longer zeroes the following weeks. Team news can only
+    reduce the result (see ``news.py``).
     """
+    override = player.get("news_override")
+    fpl = {**player, **override["fpl"]} if override else player
+    return min(_fpl_availability(fpl, gameweek), news_factor(player, gameweek))
+
+
+def _fpl_availability(player: dict, gameweek: int) -> float:
     current = availability_risk(player)
     if available(player):
         return current
