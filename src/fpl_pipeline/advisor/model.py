@@ -191,6 +191,55 @@ def _fpl_availability(player: dict, gameweek: int) -> float:
     return sum(k >= back for k in kickoffs) / len(week)
 
 
+# Evidence check: a prediction is "unsupported" when it is more than double
+# the player's recent per-fixture return with his single best game removed
+# (and at least 2 points above it) while his club takes at most 1 point per
+# game over its last six. Haul-driven numbers on a struggling team are where
+# the model has looked least reliable; such players are not bought.
+EVIDENCE_WINDOW = 6
+EVIDENCE_MIN_APPEARANCES = 4
+EVIDENCE_FACTOR = 2.0
+EVIDENCE_MARGIN = 2.0
+POOR_CLUB_PPG = 1.0
+
+
+def club_form(results: dict[int, list[tuple[int, int]]]) -> dict[int, dict]:
+    """Last-six league form per club from (goals for, goals against) in order."""
+    form = {}
+    for team, games in results.items():
+        recent = games[-EVIDENCE_WINDOW:]
+        points = [3 if f > a else 1 if f == a else 0 for f, a in recent]
+        form[team] = {
+            "games": len(recent),
+            "ppg": round(sum(points) / len(recent), 2) if recent else None,
+            "results": "".join("W" if p == 3 else "D" if p == 1 else "L" for p in points),
+            "goals_for": sum(f for f, _ in recent),
+            "goals_against": sum(a for _, a in recent),
+        }
+    return form
+
+
+def evidence_check(player: dict, form: dict | None, gameweek: int) -> dict:
+    """Compare the coming week's prediction with recent returns and club form."""
+    rows = [
+        r for r in sorted(player.get("recent_form", []), key=lambda r: r["gameweek"], reverse=True)
+        if r.get("minutes", 0) > 0 and (r.get("fixture_count") or 1) > 0
+    ][:EVIDENCE_WINDOW]
+    per_fixture = [r["total_points"] / (r.get("fixture_count") or 1) for r in rows]
+    predicted = week_score(player, gameweek)
+    trimmed = sorted(per_fixture)[:-1]
+    recent = round(sum(trimmed) / len(trimmed), 2) if len(per_fixture) >= EVIDENCE_MIN_APPEARANCES else None
+    over = recent is not None and predicted > max(EVIDENCE_FACTOR * recent, recent + EVIDENCE_MARGIN)
+    poor = bool(form and form.get("ppg") is not None and form["ppg"] <= POOR_CLUB_PPG)
+    return {
+        "predicted_next": round(predicted, 2),
+        "recent_ppg_without_best": recent,
+        "over_predicted": over,
+        "club_poor_form": poor,
+        "supported": not (over and poor),
+    }
+
+
 def availability_risk(player: dict) -> float:
     """Current availability multiplier; doubtful without a percentage is 0.75."""
     if not available(player):

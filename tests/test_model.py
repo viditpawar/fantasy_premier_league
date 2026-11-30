@@ -492,3 +492,31 @@ def test_no_return_date_keeps_the_player_out_every_week():
     assert [weekly_availability(p, gw) for gw in (13, 14)] == [0.0, 0.0]
     p = suspended("Expected back 13 Dec", [(14, 6), (15, 13)])
     assert [weekly_availability(p, gw) for gw in (14, 15)] == [0.0, 1.0]
+
+
+def test_club_form_uses_the_last_six_results():
+    from fpl_pipeline.advisor.model import club_form
+
+    form = club_form({1: [(3, 0)] * 4 + [(0, 1), (1, 1), (0, 4), (0, 4), (1, 2), (2, 2)]})[1]
+    assert form["results"] == "WWLDLLLD"[-6:] or form["results"] == "LDLLLD"
+    assert form["games"] == 6 and form["ppg"] == pytest.approx(2 / 6, abs=0.01)
+
+
+def evidence_player(points, predicted):
+    p = player(1, points=points)
+    p["performance"] = {"rating": predicted, "predicted_points": {6: predicted}}
+    return p
+
+
+def test_haul_driven_prediction_on_a_struggling_club_is_unsupported():
+    from fpl_pipeline.advisor.model import evidence_check
+
+    p = evidence_player((2, 2, 10, 2, 1, 4), 5.2)  # one haul, otherwise 1-4
+    poor = {"ppg": 0.33}
+    result = evidence_check(p, poor, 6)
+    assert result["recent_ppg_without_best"] == pytest.approx(2.2)
+    assert result["over_predicted"] and result["club_poor_form"] and not result["supported"]
+    # The same numbers on a club in form are only flagged, not blocked.
+    assert evidence_check(p, {"ppg": 2.0}, 6)["supported"]
+    # Steady returns support the prediction even on a poor club.
+    assert evidence_check(evidence_player((5, 4, 6, 5, 4, 5), 5.2), poor, 6)["supported"]

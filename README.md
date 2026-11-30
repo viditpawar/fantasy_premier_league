@@ -200,6 +200,17 @@ Plans are re-scored with the same weekly best-XI scoring as single moves. To ado
 
 A gameweek counts as completed once all of its fixtures are provisionally finished (`fixtures.finished_provisional`), so advice can use a weekend's results before FPL's final data check. The current gameweek's manager points come from the live entry summary. The next ingest after FPL's check replaces both with the final values.
 
+### Evidence check (automatic)
+
+Every prediction is compared with recent returns. A buy is blocked when both of these hold:
+
+- the player's prediction for the coming gameweek is more than double (and at least 2 points above) his recent per-fixture return with his single best game removed;
+- his club has taken at most 1 point per game over its last six.
+
+This catches haul-driven numbers on struggling teams. Players you already own are only flagged, never force-sold. The context lists the blocked buys and the squad flags, and every planned purchase shows its club's last-six form.
+
+Under the differential strategy, a `wildcard-differential` plan is chosen with a small ownership tilt. Its gains are still real predicted points, and it is only eligible within 4 points of the plain Wildcard. To exclude clubs by hand, add `"avoid_clubs": ["MUN"]` to the state file.
+
 ### Team news (optional)
 
 The points model ignores press conferences and line-ups, and FPL's flags lag behind them. A reviewed news file closes that gap:

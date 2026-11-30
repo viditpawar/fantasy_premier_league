@@ -175,3 +175,35 @@ def test_wildcard_keeps_incumbents_on_near_ties():
     twin = make(100, "GKP", 4.05)  # a hair better than the owned keepers
     new = solve_squad(owned, [twin], list(range(6, 10)), 0, None)
     assert {p["player_id"] for p in new} == {p["player_id"] for p in owned}
+
+
+def test_unsupported_and_avoided_players_are_never_bought():
+    owned = squad()
+    blocked = make(100, "MID", 12.0)
+    blocked["evidence"] = {"supported": False}
+    avoided = make(101, "MID", 11.0, club=55)
+    fine = make(102, "MID", 6.0)
+    pool = opt_pool(owned + [blocked, avoided, fine], frozenset({55}))
+    assert {p["player_id"] for p in pool} == {102}
+
+
+def opt_pool(players, avoid):
+    from fpl_pipeline.advisor.optimizer import candidate_pool
+
+    return candidate_pool(players, {p["player_id"] for p in squad()}, 6, list(range(6, 10)), avoid)
+
+
+def test_differential_wildcard_prefers_low_ownership_on_near_ties():
+    owned = squad()
+    for p in owned[7:11]:  # four strong midfielders; only player 12 is worth replacing
+        p["performance"]["rating"] = 9.0
+    popular = make(100, "MID", 8.0)
+    popular["ownership"] = 80.0
+    rare = make(101, "MID", 7.8)
+    rare["ownership"] = 2.0
+    result = squad_plans(owned, owned + [popular, rare], 6, 4, 0, 1, True, tilt=1.0)
+    plans = {p["plan_id"]: p for p in result["plans"]}
+    assert 100 in plans["wildcard"]["squad_ids"]
+    diff = plans["wildcard-differential"]
+    assert 101 in diff["squad_ids"] and 100 not in diff["squad_ids"]
+    assert 0 < diff["cost_vs_wildcard"] <= 4.0

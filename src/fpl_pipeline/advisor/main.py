@@ -104,6 +104,11 @@ predicted points (out, suspended, doubt, rotation), info items confirm
 fitness and change nothing, rejected items failed validation and must not be
 cited as fact. Mention applied items that affect the squad or the plan.
 
+evidence_check lists buys blocked because their prediction is not supported
+by recent returns and club form, plus squad players with weak evidence.
+Use each plan's incoming club_form and evidence when explaining a purchase,
+and mention a squad flag when it affects a starter or the captain.
+
 decision.squad_plans holds complete plans selected over the whole squad:
 free-transfer plans (ft-1 is best; several moves made together, never more
 than the free transfers) and, if available, a Wildcard squad. Single moves
@@ -112,7 +117,11 @@ purchase or two problems are fixed at once, so compare them with the plans.
 To adopt a plan, set transfer_plan to its plan_id with a reason and leave
 recommended_transfers empty; captain and vice must then start in that plan's
 lineup and appear in its captain_candidates. Only eligible plans may be
-chosen. Name every move, the bank_after and the post-plan XI. Recommend the
+chosen. avoid_clubs lists clubs the manager chose not to buy from; plans
+already exclude them. With strategy "differential", a wildcard-differential
+plan may appear: chosen with an ownership tilt, its horizon_gain is still
+real predicted points and cost_vs_wildcard states what it gives up. Prefer
+it under the differential strategy when eligible, and say what it costs. Name every move, the bank_after and the post-plan XI. Recommend the
 Wildcard plan only when it is eligible and chip advice agrees; explain what
 the remaining chips are for.
 

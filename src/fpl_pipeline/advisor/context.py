@@ -15,12 +15,14 @@ from .model import (
     MODEL_VERSION,
     apply_ranking_policy,
     best_lineup,
+    club_form,
     decision_context,
     differential_picks,
+    evidence_check,
     week_score,
 )
 from .news import apply_news, validate_news
-from .optimizer import squad_plans
+from .optimizer import DIFFERENTIAL_TILT, squad_plans
 from .rules import (
     CHIPS,
     POSITIONS,
@@ -239,6 +241,11 @@ def confirmed_state(
     if strategy not in STRATEGIES:
         raise ValueError(f"strategy must be one of {sorted(STRATEGIES)}.")
     result["strategy"] = strategy
+    avoid = state.get("avoid_clubs", [])
+    clubs = {p.get("team") for p in players}
+    if not isinstance(avoid, list) or any(not isinstance(c, str) or c not in clubs for c in avoid):
+        raise ValueError('avoid_clubs must list club short names such as "MUN".')
+    result["avoid_clubs"] = sorted(set(avoid))
     return squad, result
 
 
@@ -513,6 +520,7 @@ def build_context(
         squad, transfers = confirmed_state(state, players, team_id, target, now)
         bank = transfers.pop("bank")
         strategy = transfers.pop("strategy")
+        avoid_clubs = transfers.pop("avoid_clubs")
     else:
         if latest is None:
             raise ValueError(
@@ -532,7 +540,7 @@ def build_context(
         ]
         validate_squad(squad)
         # Historical bank/sell values cannot establish this week's funds.
-        bank, transfers, strategy = None, None, "standard"
+        bank, transfers, strategy, avoid_clubs = None, None, "standard", []
         warnings.append(
             f"Research only: squad is the locked GW{latest} snapshot. Current transfers, bank, selling prices and free transfers are unknown. Supply --state for verified advice."
         )
@@ -632,6 +640,20 @@ def build_context(
 
     for p in players + squad:
         enrich(p)
+    # Sanity-check predictions against recent returns and club form; players
+    # whose prediction the evidence does not support are never bought.
+    results = {}
+    for home, away, hs, as_ in conn.execute(
+        "select team_h, team_a, team_h_score, team_a_score from fixtures where season = %s"
+        " and (finished or finished_provisional) and team_h_score is not null order by kickoff_time",
+        (season,),
+    ).fetchall():
+        results.setdefault(home, []).append((hs, as_))
+        results.setdefault(away, []).append((as_, hs))
+    forms = club_form(results)
+    for p in players + squad:
+        p["club_form"] = forms.get(p["team_id"])
+        p["evidence"] = evidence_check(p, p["club_form"], target)
     for p in squad:
         p["season_yellow_cards"] = yellows.get(p["player_code"], 0)
         p["flag"] = (
@@ -661,6 +683,7 @@ def build_context(
                 or p["chance_of_playing_next_round"] == 100
             )
             and p["next_gameweek_fixture_count"]
+            and p["evidence"]["supported"]
         ]
         for p in pool:
             p["affordable_for"] = [
@@ -685,6 +708,8 @@ def build_context(
         transfers["remaining"] if transfers else None,
         "wildcard" in chips_now and not (state or {}).get("active_chip"),
         (state or {}).get("active_chip"),
+        frozenset(p["team_id"] for p in players if p.get("team") in avoid_clubs),
+        DIFFERENTIAL_TILT if strategy == "differential" else 0.0,
     )
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
@@ -732,6 +757,20 @@ def build_context(
         "transfer_state": transfers,
         "budget": {"bank": bank, "units": "tenths of a million GBP"},
         "strategy": strategy,
+        "avoid_clubs": avoid_clubs,
+        "evidence_check": {
+            "rule": "A buy is blocked when its next-week prediction is more than double (and 2+ points above) "
+            "the player's recent per-fixture return without his best game, while his club takes at most "
+            "1 point per game over its last six. Owned players are flagged, never force-sold.",
+            "blocked_buys": sorted(
+                f"{p['player']} ({p['team']})" for p in players
+                if not p["evidence"]["supported"] and p["player_id"] not in {q["player_id"] for q in squad}
+            ),
+            "squad_flags": [
+                {"player": p["player"], **p["evidence"], "club_form": p["club_form"]}
+                for p in squad if p["evidence"]["over_predicted"] or p["evidence"]["club_poor_form"]
+            ],
+        },
         "team_news": team_news,
         "squad": squad,
         "transfer_candidates": candidates,

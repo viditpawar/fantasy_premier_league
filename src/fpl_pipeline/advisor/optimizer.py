@@ -34,6 +34,14 @@ RETAIN_BONUS = 0.5
 # A Wildcard must beat the best free-transfer plan by this much over the
 # horizon before chip advice recommends it this week.
 WILDCARD_MARGIN = 5.0
+# Differential strategy: when choosing players, a 100%-owned player's weekly
+# score counts this many points less (a 20%-owned one 0.2 less). Reported
+# gains stay real predicted points; the tilt only breaks near-ties toward
+# players the field does not own.
+DIFFERENTIAL_TILT = 1.0
+# The ownership-tilted Wildcard may give up at most this much predicted score
+# over the horizon against the plain Wildcard with the same constraints.
+DIFFERENTIAL_PLAN_COST = 4.0
 
 
 def buyable(player: dict, target: int) -> bool:
@@ -45,16 +53,27 @@ def buyable(player: dict, target: int) -> bool:
         and player.get("next_gameweek_fixture_count", 0) > 0
         and (profile.get("sample_matches") or 0) >= 3
         and (profile.get("recent_minutes") or 0) >= 60
+        and (player.get("evidence") or {}).get("supported", True)
     )
 
 
-def candidate_pool(players: list[dict], owned: set[int], target: int, weeks: list[int]) -> list[dict]:
+def candidate_pool(
+    players: list[dict],
+    owned: set[int],
+    target: int,
+    weeks: list[int],
+    avoid_clubs: frozenset[int] = frozenset(),
+) -> list[dict]:
+    """Buyable players; clubs the manager chose to avoid are never bought."""
     pool = []
     for position in SQUAD_SHAPE:
         group = [
             p
             for p in players
-            if p["position"] == position and p["player_id"] not in owned and buyable(p, target)
+            if p["position"] == position
+            and p["player_id"] not in owned
+            and p["team_id"] not in avoid_clubs
+            and buyable(p, target)
         ]
         by_score = sorted(group, key=lambda p: (-sum(week_score(p, gw) for gw in weeks), p["player_id"]))
         cheapest = sorted(group, key=lambda p: (p["now_cost"], p["player_id"]))
@@ -70,11 +89,19 @@ def solve_squad(
     bank: int,
     max_new: int | None,
     exclude: list[set[int]] = (),
+    tilt: float = 0.0,
 ) -> list[dict] | None:
-    """Best 15 by weekly best-XI score; ``max_new=None`` means a Wildcard."""
+    """Best 15 by weekly best-XI score; ``max_new=None`` means a Wildcard.
+
+    ``tilt`` lowers each player's weekly score by tilt x ownership share for
+    selection only (see DIFFERENTIAL_TILT).
+    """
     players = squad + pool
     n, g = len(players), len(weeks)
     scores = np.array([[week_score(p, gw) for gw in weeks] for p in players])
+    if tilt:
+        owned_share = np.array([(p.get("ownership") or 0.0) / 100 for p in players])
+        scores = np.clip(scores - tilt * owned_share[:, None], 0.0, None)
     owned = {p["player_id"] for p in squad}
     price = np.array(
         [p["selling_price"] if p["player_id"] in owned else p["now_cost"] for p in players],
@@ -233,6 +260,8 @@ def incoming_detail(player: dict, weeks: list[int]) -> dict:
         "minutes_per_fixture": profile.get("minutes_per_fixture"),
         "recent_minutes": profile.get("recent_minutes"),
         "recent_points": [r["total_points"] for r in player.get("recent_form", [])[:5]],
+        "club_form": player.get("club_form"),
+        "evidence": player.get("evidence"),
         "fixtures": [
             {k: f.get(k) for k in ("gameweek", "opponent", "was_home", "difficulty")}
             for f in player.get("upcoming_fixtures", [])
@@ -250,6 +279,8 @@ def squad_plans(
     free_transfers: int | None,
     wildcard_available: bool,
     active_chip: str | None = None,
+    avoid_clubs: frozenset[int] = frozenset(),
+    tilt: float = 0.0,
 ) -> dict:
     """Best free-transfer plans (up to the free allowance) and a Wildcard squad.
 
@@ -264,9 +295,9 @@ def squad_plans(
         if active_chip == "freehit":
             weeks = weeks[:1]
         owned = {p["player_id"] for p in squad}
-        pool = candidate_pool(players, owned, target, weeks)
+        pool = candidate_pool(players, owned, target, weeks, avoid_clubs)
         baseline = [best_lineup(squad, gw) for gw in weeks]
-        new_squad = solve_squad(squad, pool, weeks, bank, None)
+        new_squad = solve_squad(squad, pool, weeks, bank, None, tilt=tilt)
         plans = []
         if new_squad is not None:
             kind = "wildcard" if active_chip == "wildcard" else "free_hit"
@@ -282,7 +313,7 @@ def squad_plans(
             "squad from the current one; horizon_gain compares it with keeping the current squad.",
         }
     owned = {p["player_id"] for p in squad}
-    pool = candidate_pool(players, owned, target, weeks)
+    pool = candidate_pool(players, owned, target, weeks, avoid_clubs)
     baseline = [best_lineup(squad, gw) for gw in weeks]
     plans = []
     if free_transfers:
@@ -311,10 +342,26 @@ def squad_plans(
             plan["gain_over_best_free_plan"] = round(plan["horizon_gain"] - best_ft, 3)
             plan["eligible"] = plan["gain_over_best_free_plan"] >= WILDCARD_MARGIN
             plans.append(plan)
+            if tilt:
+                tilted = solve_squad(squad, pool, weeks, bank, None, tilt=tilt)
+                if tilted is not None and {p["player_id"] for p in tilted} != {p["player_id"] for p in new_squad}:
+                    diff = describe_plan(
+                        "wildcard-differential", "wildcard", squad, tilted, weeks, baseline, bank
+                    )
+                    diff["gain_over_best_free_plan"] = round(diff["horizon_gain"] - best_ft, 3)
+                    diff["cost_vs_wildcard"] = round(plan["horizon_gain"] - diff["horizon_gain"], 3)
+                    diff["eligible"] = (
+                        diff["gain_over_best_free_plan"] >= WILDCARD_MARGIN
+                        and diff["cost_vs_wildcard"] <= DIFFERENTIAL_PLAN_COST
+                    )
+                    plans.append(diff)
     return {
         "plans": plans,
         "pool_size": len(pool),
         "wildcard_margin": WILDCARD_MARGIN,
+        "avoided_club_ids": sorted(avoid_clubs),
+        "differential_tilt": tilt,
+        "differential_plan_cost": DIFFERENTIAL_PLAN_COST,
         "note": "Each plan is one complete set of moves made together. weekly_scores are the best XI plus the "
         "captain's second score (unlike single transfer_options, which exclude the armband); horizon_gain "
         "compares the same totals with keeping the current squad. A Wildcard plan is eligible only when it "
