@@ -15,7 +15,12 @@ Add --players "Barry,Isak" to include extra names.
 import argparse
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+
+from .elite import DEFAULT_SIZE, elite_backed, elite_snapshot
+
+ELITE_LABEL = DEFAULT_SIZE
 
 # FPL bans: five yellows before GW19 (one match), ten before GW32 (two).
 YELLOW_THRESHOLDS = ((5, 19, 1), (10, 32, 2))
@@ -68,7 +73,9 @@ def yellow_risk(yellows: int, target: int) -> str | None:
     return None
 
 
-def dossier(player: dict, stats: dict, table: dict, live: dict, target: int, horizon: list[int]) -> dict:
+def dossier(
+    player: dict, stats: dict, table: dict, live: dict, target: int, horizon: list[int], elite: dict | None = None
+) -> dict:
     profile = player.get("performance") or {}
     predicted = profile.get("predicted_points") or {}
     preds = [round(predicted.get(str(gw), predicted.get(gw, 0.0)), 2) for gw in horizon]
@@ -145,6 +152,11 @@ def dossier(player: dict, stats: dict, table: dict, live: dict, target: int, hor
         "club": {"position": club.get("position"), "points": club.get("points"), "form": player.get("club_form")},
         "fixtures": fixtures,
         "evidence": evidence,
+        "elite": {
+            "gameweek": elite.get("gameweek"),
+            "ownership": elite.get("ownership", {}).get(str(player["player_id"]), 0.0),
+            "captaincy": elite.get("captaincy", {}).get(str(player["player_id"]), 0.0),
+        } if elite else None,
         "flags": flags,
     }
 
@@ -177,6 +189,12 @@ def render(rows: list[dict]) -> str:
                 f"- Set pieces: {duties}. Price change this GW {d['price_trend']['change_this_gw']:+.1f}m, "
                 f"net transfers {d['price_trend']['net_transfers_this_gw']:+,}"
             ),
+            (
+                f"- Top {ELITE_LABEL} managers (GW{d['elite']['gameweek']}): {d['elite']['ownership']}% own, "
+                f"{d['elite']['captaincy']}% captain"
+                if d.get("elite")
+                else "- Top managers: not available"
+            ),
             "- FLAGS: " + ("; ".join(d["flags"]) if d["flags"] else "none"),
             "",
         ]
@@ -205,7 +223,18 @@ def main() -> None:
         context = build_context(conn, state, news=news, players_out=everyone)
         stats = season_stats(conn, context["season"])
         table = league_table(conn, context["season"])
-    live = {e["id"]: e for e in FPLClient().bootstrap_static()["elements"]}
+    client = FPLClient()
+    bootstrap = client.bootstrap_static()
+    live = {e["id"]: e for e in bootstrap["elements"]}
+    # The latest gameweek whose deadline has passed has public squad picks.
+    now = datetime.now(UTC)
+    started = [e["id"] for e in bootstrap["events"] if datetime.fromisoformat(e["deadline_time"]) <= now]
+    elite = None
+    if started:
+        try:
+            elite = elite_snapshot(client, max(started))
+        except Exception as exc:  # noqa: BLE001 - the benchmark is optional
+            print(f"Top-manager benchmark unavailable: {exc}", file=sys.stderr)
     target = context["for_gameweek"]
     horizon = list(range(target, target + context["decision"]["horizon"]))
     by_id = {p["player_id"]: p for p in everyone}
@@ -216,13 +245,28 @@ def main() -> None:
         wanted += [d["player_id"] for d in plan.get("incoming", [])]
     names = {n.strip() for n in args.players.split(",") if n.strip()}
     wanted += [p["player_id"] for p in everyone if p["player"] in names]
+    backed = []
+    if elite:
+        field = {p["player_id"]: p.get("ownership") for p in everyone}
+        backed = [pid for pid in elite_backed(elite, field, {p["player_id"] for p in context["squad"]}) if pid in by_id]
+        wanted += backed
     seen, rows = set(), []
     for player_id in wanted:
         if player_id in seen:
             continue
         seen.add(player_id)
-        rows.append(dossier(by_id[player_id], stats, table, live.get(player_id, {}), target, horizon))
+        rows.append(dossier(by_id[player_id], stats, table, live.get(player_id, {}), target, horizon, elite))
     sys.stdout.reconfigure(encoding="utf-8")
+    if elite:
+        print(
+            f"# Top {elite['managers']} managers, GW{elite['gameweek']}: chips {elite['chips'] or 'none'}, "
+            f"mean transfers {elite['mean_transfers']}, mean hit points {elite['mean_hit_points']}"
+        )
+        listed = ", ".join(
+            f"{by_id[pid]['player']} ({elite['ownership'][str(pid)]}% of top, {by_id[pid].get('ownership')}% overall)"
+            for pid in backed
+        )
+        print(f"Elite-backed differentials you do not own: {listed or 'none'}\n")
     print(render(rows))
     if args.json:
         Path(args.json).write_text(json.dumps(rows, indent=2, ensure_ascii=False, default=str), encoding="utf-8")

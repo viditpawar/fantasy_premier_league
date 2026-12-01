@@ -211,6 +211,23 @@ This catches haul-driven numbers on struggling teams. Players you already own ar
 
 Under the differential strategy, a `wildcard-differential` plan is chosen with a small ownership tilt. Its gains are still real predicted points, and it is only eligible within 4 points of the plain Wildcard. To exclude clubs by hand, add `"avoid_clubs": ["MUN"]` to the state file.
 
+### Player dossier and top-manager benchmark
+
+`python -m fpl_pipeline.advisor.dossier --state current-state.json --news team-news.json` writes a per-player due-diligence report covering:
+
+- status and news;
+- season and recent minutes, points, xG and xA;
+- yellow cards against the ban thresholds;
+- penalty and set-piece order;
+- club form and league position;
+- fixtures with dates;
+- price and transfer trend, and ownership;
+- the model's prediction against FPL's own expected points, and the evidence check.
+
+It also flags anything that needs attention before advice is given.
+
+The report includes what the top 50 managers of the overall league own and captain in the latest gameweek whose deadline has passed. This snapshot is cached under `data/elite/`. Players owned by at least half of the elite but at most 25% of all managers are listed as **elite-backed differentials** and added to the report automatically. This is a reporting signal, not a model input.
+
 ### Team news (optional)
 
 The points model ignores press conferences and line-ups, and FPL's flags lag behind them. A reviewed news file closes that gap:
