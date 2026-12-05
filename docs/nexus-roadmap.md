@@ -1,0 +1,85 @@
+# FPL Nexus roadmap
+
+FPL Nexus rebuilds this project around one principle: **ML predicts, LLMs research and
+interpret, optimization selects, and agents coordinate.** The architecture follows the
+FPL Nexus blueprint, with one hard constraint: **no paid services.**
+
+## Approach
+
+- **Evolve this repository** rather than start again. The data ingestion, FPL rules
+  checks, squad optimizer and web app are tested and already match the blueprint; the
+  prediction engine is what gets rebuilt.
+- **Run Nexus in shadow first.** The current model (`learned-hgb-v3`) keeps advising
+  until Nexus beats it in a deadline-by-deadline backtest (Phase 5). Nothing ships on
+  a narrative.
+- **Move existing modules only when their layer is rebuilt**, so the weekly advice
+  workflow never breaks mid-season.
+
+## Why the current model is being replaced
+
+| Weakness | Evidence |
+| --- | --- |
+| Small edge | Top-five picks beat a plain recent-form ranking by +0.50 points per pick on 2025-26 and +0.22 this season, with an interval that includes zero. |
+| One number from past points | No playing-time model, no team-goals model, no clean-sheet probabilities. |
+| Missing scoring data | Defensive contributions (scored since 2025-26) were never stored. |
+| No correlation | Teammates are scored independently. In GW14, five starters depended on two shock results. |
+| No accuracy record | Each training run overwrote the last, so past forecasts could not be scored. |
+
+## Free stack
+
+| Blueprint | Free choice |
+| --- | --- |
+| S3, Lambda/ECS, EventBridge, Airflow | Local Parquet and GitHub Actions (free on public repositories) |
+| PostgreSQL + pgvector | Supabase free tier: 500 MB, pgvector included (55 MB used in December 2026) |
+| OpenAI API | Codex CLI on an existing ChatGPT plan (live web search), with Ollama locally as a backup |
+| XGBoost/LightGBM, OR-Tools/HiGHS, LangGraph, MLflow | Open-source libraries, run locally or in Actions |
+| Streamlit | The existing Next.js app (Vercel hobby tier) |
+| Terraform, Kubernetes, Redis, CloudWatch | Not needed for one user |
+
+Known free-tier limits: Supabase pauses a project after a week without activity (the
+scheduled ingest prevents this), and GitHub delays scheduled workflows by hours at
+busy times, so advice always starts with a manual ingest.
+
+## Package layout
+
+```text
+src/fpl_nexus/
+  api/, ingest/, db/   Data engineering: FPL API, archive backfill, warehouse schema
+  evaluate/            Prediction ledger, scoring, later backtests
+  models/              (Phase 1-2) match model, player component models, scoring engine
+  simulate/            (Phase 3) Monte Carlo
+  optimize/            (Phase 4) squad, transfer and chip optimization
+  agents/              (Phase 6) news, RAG and the agent workflow
+  advisor/             The current decision pipeline; its modules move into the
+                       layers above as each layer is rebuilt
+web/                   Dashboard (Next.js)
+```
+
+## Phases
+
+| Phase | Deliverable | Done when |
+| --- | --- | --- |
+| **0. Foundation** | Rename; ingest defensive contributions, starts and expected goals conceded; prediction ledger; per-match exposure beside every lineup | Done in December 2026 (see below) |
+| **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Beats a plain average on log loss over 2025-26, without tuning on it |
+| **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Each component calibrated on held-out weeks |
+| **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Simulated means agree with Phase 2; distributions calibrated |
+| **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Plans are legal and re-scored by simulation |
+| **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Nexus takes over only if it wins |
+| **6. News and agents** | Team news from FPL, RSS and Codex web search; local embeddings in pgvector; news, injury, rotation, captaincy, transfer and verification agents with a supervisor | Ablation shows news improves start-probability calibration |
+| **7. Dashboard** | Points ranges, captaincy odds, fixture stacking, model performance (predicted vs real) | Reads only published, gated data |
+
+## Phase 0 status (December 2026)
+
+- Package renamed to `fpl_nexus`; the web app is branded FPL Nexus. The backup file
+  format id and calendar event ids keep their old values for compatibility.
+- `player_gameweek_stats` now stores starts, expected goals conceded, defensive
+  contribution, clearances/blocks/interceptions, recoveries and tackles (live ingest
+  and archive), plus the archive's FPL expected points as a backtest baseline.
+- The **prediction ledger** (`ledger_runs`, `ledger_predictions`) keeps the last
+  pre-deadline forecast per source: `learned` (recorded even when its gate fails) and
+  `fpl-ep` (FPL's `ep_next`, captured by each live ingest). Score a gameweek with
+  `python -m fpl_nexus.evaluate.ledger --gameweek 15`; a `form-5` baseline is added
+  automatically. The ledger starts with GW15: GW14's forecast was overwritten before
+  the ledger existed.
+- Every lineup the advisor shows includes `fixture_exposure` and warns when three or
+  more starters depend on one match.

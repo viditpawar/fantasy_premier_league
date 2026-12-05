@@ -6,10 +6,10 @@ from math import isnan
 
 import pytest
 
-from fpl_pipeline.advisor import learned
-from fpl_pipeline.advisor.evaluation import evaluate_rankings
-from fpl_pipeline.advisor.features import FEATURES, build_examples, previous_summaries
-from fpl_pipeline.advisor.model import apply_ranking_policy, best_lineup, week_score
+from fpl_nexus.advisor import learned
+from fpl_nexus.advisor.evaluation import evaluate_rankings
+from fpl_nexus.advisor.features import FEATURES, build_examples, previous_summaries
+from fpl_nexus.advisor.model import apply_ranking_policy, best_lineup, week_score
 
 TEAMS = range(1, 5)
 POSITIONS = ["GKP", "DEF", "MID", "FWD"]

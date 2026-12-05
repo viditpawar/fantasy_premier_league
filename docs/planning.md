@@ -134,7 +134,7 @@ refreshes. The GitHub Actions ingest job is serialized to avoid overlapping
 runs.
 
 The next Docker ingest applies the updated schema automatically. For a manual
-installation, apply it with `python -m fpl_pipeline.db.connection` before running
+installation, apply it with `python -m fpl_nexus.db.connection` before running
 live ingestion. The website continues working while the new timestamp table
 is absent, displaying an unavailable refresh time.
 

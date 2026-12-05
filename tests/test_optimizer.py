@@ -4,9 +4,9 @@ from collections import Counter
 
 import pytest
 
-from fpl_pipeline.advisor.model import week_score
-from fpl_pipeline.advisor.optimizer import solve_squad, squad_plans
-from fpl_pipeline.advisor.rules import validate_suggestion
+from fpl_nexus.advisor.model import week_score
+from fpl_nexus.advisor.optimizer import solve_squad, squad_plans
+from fpl_nexus.advisor.rules import validate_suggestion
 
 POSITIONS = ["GKP"] * 2 + ["DEF"] * 5 + ["MID"] * 5 + ["FWD"] * 3
 
@@ -94,7 +94,7 @@ def legal_order(owned):
 
 
 def plan_context(owned, plans):
-    from fpl_pipeline.advisor.rules import context_fingerprint, transfer_state
+    from fpl_nexus.advisor.rules import context_fingerprint, transfer_state
 
     context = {
         "context_id": "x",
@@ -188,7 +188,7 @@ def test_unsupported_and_avoided_players_are_never_bought():
 
 
 def opt_pool(players, avoid):
-    from fpl_pipeline.advisor.optimizer import candidate_pool
+    from fpl_nexus.advisor.optimizer import candidate_pool
 
     return candidate_pool(players, {p["player_id"] for p in squad()}, 6, list(range(6, 10)), avoid)
 
@@ -210,7 +210,7 @@ def test_differential_wildcard_prefers_low_ownership_on_near_ties():
 
 
 def test_active_wildcard_plans_from_the_current_squad():
-    from fpl_pipeline.advisor.context import compute_chip_advice
+    from fpl_nexus.advisor.context import compute_chip_advice
 
     owned = squad()
     pool = [make(100, "MID", 9.0)]

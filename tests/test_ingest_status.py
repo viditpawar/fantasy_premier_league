@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from fpl_pipeline.ingest import live
+from fpl_nexus.ingest import live
 
 
 @pytest.fixture

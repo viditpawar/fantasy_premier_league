@@ -1,17 +1,19 @@
-﻿# FPL Cockpit
+﻿# FPL Nexus
 
-### Less guesswork. A clearer game plan.
+### ML predicts, LLMs research, optimization selects, agents coordinate.
 
-A personal Fantasy Premier League command centre for the whole season: understand your results, research your next pick, rehearse your starting XI and arrive at the deadline with a plan.
+A personal Fantasy Premier League decision platform for the whole season: understand your results, research your next pick, rehearse your starting XI and arrive at the deadline with a plan.
 
-Built with **Next.js, React, TypeScript and Python**, backed by your own **Postgres / Supabase** warehouse. Real FPL data, explicit freshness, a points model that must pass a held-out test before it is used, and transfer advice that checks the squad before making a suggestion.
+Built with **Next.js, React, TypeScript and Python**, backed by your own **Postgres / Supabase** warehouse, and run entirely on free tiers and open-source tools. Real FPL data, explicit freshness, a points model that must pass a held-out test before it is used, a ledger that scores every forecast afterwards, and transfer advice that checks the squad before making a suggestion.
+
+> **Rebuild in progress.** FPL Nexus is replacing the prediction engine with a match model, per-component player models, Monte Carlo simulation and agent-based research, phase by phase. The current model keeps advising until Nexus beats it in a backtest. See the [roadmap](docs/nexus-roadmap.md).
 
 [![MIT License](https://img.shields.io/badge/License-MIT-183d2a?style=flat-square)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-183d2a?style=flat-square)
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-183d2a?style=flat-square)
 ![React 19](https://img.shields.io/badge/React-19-183d2a?style=flat-square)
 
-![FPL Cockpit overview](docs/assets/cockpit-overview.png)
+![FPL Nexus overview](docs/assets/cockpit-overview.png)
 
 [Explore the workspace](#the-workspace) · [Get started](#get-started) · [Run the advisor](#the-transfer-advisor) · [Points model](#the-points-model) · [Deploy](#deployment) · [Documentation](#documentation)
 
@@ -124,14 +126,14 @@ Use your Supabase **session pooler** connection details. The application also ac
 Apply the schema and load the current season:
 
 ```powershell
-python -m fpl_pipeline.db.connection
-python -m fpl_pipeline.ingest.live
+python -m fpl_nexus.db.connection
+python -m fpl_nexus.ingest.live
 ```
 
 Optionally backfill the five most recently completed seasons:
 
 ```powershell
-python -m fpl_pipeline.ingest.historical
+python -m fpl_nexus.ingest.historical
 ```
 
 Historical double-gameweek rows are aggregated into a single player/gameweek total. If updating an older warehouse, rerun the backfill to repair totals previously overwritten by per-fixture upserts.
@@ -193,28 +195,28 @@ It checks position, ownership, club limits, current bank, actual selling values,
 1. Refresh the warehouse:
 
    ```powershell
-   python -m fpl_pipeline.ingest.live
+   python -m fpl_nexus.ingest.live
    ```
 
 2. Confirm your current squad, bank, selling prices and transfer allowance in [`current-state.json`](#the-state-file). The transfer planner can export a compatible file once its baseline is confirmed and all selling values are supplied.
 3. Optionally gather [team news](#team-news-optional), review it, and print the [player dossier](#player-dossier-and-top-manager-benchmark):
 
    ```powershell
-   python -m fpl_pipeline.advisor.news --state current-state.json --out team-news.json
-   python -m fpl_pipeline.advisor.dossier --state current-state.json --news team-news.json
+   python -m fpl_nexus.advisor.news --state current-state.json --out team-news.json
+   python -m fpl_nexus.advisor.dossier --state current-state.json --news team-news.json
    ```
 
 4. Generate the prompt, paste it into your preferred chat and save the response as `reply.txt`:
 
    ```powershell
-   python -m fpl_pipeline.advisor --state current-state.json --news team-news.json > prompt.txt
+   python -m fpl_nexus.advisor --state current-state.json --news team-news.json > prompt.txt
    ```
 
 5. Validate the reply, then save it:
 
    ```powershell
-   python -m fpl_pipeline.advisor --state current-state.json --news team-news.json --apply reply.txt --check
-   python -m fpl_pipeline.advisor --state current-state.json --news team-news.json --apply reply.txt
+   python -m fpl_nexus.advisor --state current-state.json --news team-news.json --apply reply.txt --check
+   python -m fpl_nexus.advisor --state current-state.json --news team-news.json --apply reply.txt
    ```
 
 Leave out `--news team-news.json` everywhere if you skipped step 3. Otherwise use the same file for the prompt and for `--apply`.
@@ -285,7 +287,7 @@ This catches haul-driven numbers on struggling teams. Players you already own ar
 The dossier prints a due-diligence report for your squad and every player a plan would buy:
 
 ```powershell
-python -m fpl_pipeline.advisor.dossier --state current-state.json --news team-news.json --players "Barry,Isak" --json dossier.json
+python -m fpl_nexus.advisor.dossier --state current-state.json --news team-news.json --players "Barry,Isak" --json dossier.json
 ```
 
 `--news`, `--players` (extra web names) and `--json` (also save the report as JSON) are optional. For each player it covers:
@@ -355,7 +357,7 @@ Scores come from one of these rankings:
 A ranking diagnostic is not proof of future transfer profitability. Compare the rule-based rankings with a read-only walk-forward evaluation:
 
 ```powershell
-python -m fpl_pipeline.advisor --evaluate
+python -m fpl_nexus.advisor --evaluate
 ```
 
 ### What it learns from
@@ -372,7 +374,7 @@ Doubles use the same averaged fixture context as training, scaled by the fixture
 ### Train it
 
 ```powershell
-python -m fpl_pipeline.advisor --train   # allow several minutes
+python -m fpl_nexus.advisor --train   # allow several minutes
 ```
 
 Add `--no-publish` to keep the result local, or `--if-stale` to skip training while the published predictions are current. Training needs at least two completed seasons, so run the historical backfill first. It then:
@@ -403,6 +405,17 @@ Even a passing model is ignored when it was trained for another season, includes
 
 The lineup studio's *Suggest XI* and the research lab's captain shortlist use published predictions, scaled by current availability. They fall back to their observed-points index when no passing run is available.
 
+### Scoring past forecasts (prediction ledger)
+
+Each training run replaces the published predictions, so the ledger keeps a copy of the last forecast made before every deadline. Sources are `learned` (the model, recorded even when it fails its gate) and `fpl-ep` (FPL's own expected points, captured by each live ingest). Nothing is recorded once a deadline has passed.
+
+```powershell
+python -m fpl_nexus.evaluate.ledger --gameweek 15             # forecasts made for that deadline
+python -m fpl_nexus.evaluate.ledger --gameweek 16 --lead 1    # made one deadline earlier
+```
+
+The report shows each source's error (all players, and players who played), bias, rank correlation, the mean points of its top five picks per position against the best possible five, and its captain pick. A `form-5` baseline (points per fixture over the last five gameweeks) is added for comparison.
+
 ### Limits
 
 Parameter selection uses the season before the held-out test: with data from 2021-22 to 2026-27, training through 2023-24, validation on 2024-25 and testing on 2025-26. The current season is a monitoring check, not a tuning set. Older historical tests have been inspected during development, so future saved forecasts remain the strongest independent check. Archive fixture lists and reconstructed deadlines are not a complete archive of what managers knew at every deadline.
@@ -423,7 +436,7 @@ The website does not execute FPL transfers, publish your lineup, log in to your 
 
 ### Supabase
 
-Apply `src/fpl_pipeline/db/schema.sql` using the schema command. The schema enables public read-only policies for the Supabase `anon` role. Browser clients can read the exposed warehouse data; writes remain with the pipeline/database owner. This is a personal single-manager workspace, not a private multi-tenant account system.
+Apply `src/fpl_nexus/db/schema.sql` using the schema command. The schema enables public read-only policies for the Supabase `anon` role. Browser clients can read the exposed warehouse data; writes remain with the pipeline/database owner. This is a personal single-manager workspace, not a private multi-tenant account system.
 
 ### GitHub Actions
 
@@ -479,10 +492,11 @@ Schema integration tests require `FPL_TEST_DATABASE_URL` to point at a dedicated
 ## Project map
 
 ```text
-src/fpl_pipeline/
+src/fpl_nexus/
   api/                  FPL client
   ingest/               Current-season ingestion and historical backfills
   db/                   Connections, schema and read-only views
+  evaluate/             Prediction ledger and gameweek scoring
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans
@@ -519,6 +533,7 @@ docs/                   Workflow guides, model and advisor audits
 
 ## Documentation
 
+- [FPL Nexus roadmap](docs/nexus-roadmap.md)
 - [Frontend guide](web/README.md)
 - [Planning, watchlists and snapshot exports](docs/planning.md)
 - [Advisor constraints and state format](docs/advisor-audit.md)
@@ -530,4 +545,4 @@ Historical data comes from the community-maintained [vaastav/Fantasy-Premier-Lea
 
 ## License
 
-[MIT](LICENSE). FPL Cockpit is an independent companion and is not affiliated with the Premier League or Fantasy Premier League. Club names and related marks belong to their respective owners.
+[MIT](LICENSE). FPL Nexus is an independent companion and is not affiliated with the Premier League or Fantasy Premier League. Club names and related marks belong to their respective owners.

@@ -119,6 +119,19 @@ ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS expected_goals NUMERI
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS expected_assists NUMERIC;
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS fixture_count INT;
 
+-- Underlying match numbers for the component models. Starts and expected
+-- goals conceded exist from 2022-23; defensive contributions (the 2025-26
+-- scoring rule) and their parts from 2025-26. NULL means not reported.
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS starts INT;
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS expected_goals_conceded NUMERIC;
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS defensive_contribution INT;
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS clearances_blocks_interceptions INT;
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS recoveries INT;
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS tackles INT;
+-- FPL's own expected points, from the historical archive only (capture time
+-- undocumented). A baseline for backtests, never a model input.
+ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS fpl_xp NUMERIC;
+
 -- `selected` holds FPL's selected_by_percent (e.g. 42.3), not a raw count —
 -- was originally INT, which truncated/rejected the decimal. v_player_season
 -- (defined further down) depends on this column, so it must be dropped first
@@ -238,6 +251,39 @@ CREATE TABLE IF NOT EXISTS player_predictions (
     PRIMARY KEY (season, gameweek, player_code)
 );
 
+-- Prediction ledger (FPL Nexus). `player_predictions` is replaced by every
+-- training run; the ledger keeps, per source, the last forecast made before
+-- each deadline so every gameweek's accuracy can be measured afterwards.
+-- `deadline_gw` is the first gameweek whose deadline had not yet passed when
+-- the forecast was made; rows cover it and the gameweeks after it.
+CREATE TABLE IF NOT EXISTS ledger_runs (
+    season TEXT NOT NULL,
+    deadline_gw INT NOT NULL,
+    source TEXT NOT NULL,
+    model_version TEXT,
+    trained_through INT,
+    gate_passed BOOLEAN,
+    deadline_time TIMESTAMPTZ NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, deadline_gw, source)
+);
+
+-- `availability` is FPL's playing chance when the forecast was made
+-- (0 to 1); NULL means the forecast already includes it.
+CREATE TABLE IF NOT EXISTS ledger_predictions (
+    season TEXT NOT NULL,
+    deadline_gw INT NOT NULL,
+    source TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    player_code INT NOT NULL,
+    predicted_points NUMERIC NOT NULL,
+    p60 NUMERIC,
+    availability NUMERIC,
+    PRIMARY KEY (season, deadline_gw, source, gameweek, player_code),
+    FOREIGN KEY (season, deadline_gw, source)
+        REFERENCES ledger_runs (season, deadline_gw, source) ON DELETE CASCADE
+);
+
 -- Public read-only access for the frontend (Supabase anon key). The ingest
 -- job connects as the table owner, which bypasses RLS, so this only
 -- restricts anonymous/frontend access, never the pipeline itself. Only
@@ -252,14 +298,14 @@ BEGIN
         FOR t IN SELECT unnest(ARRAY['teams', 'players', 'gameweeks', 'fixtures',
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
-            'prediction_runs', 'player_predictions'])
+            'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
-        GRANT SELECT ON prediction_runs, player_predictions TO anon;
+        GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions TO anon;
     END IF;
 END $$;
 

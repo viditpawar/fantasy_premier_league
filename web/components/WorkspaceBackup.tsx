@@ -14,7 +14,7 @@ export function WorkspaceBackup() {
       const backup: Backup = { type: "fpl-cockpit-workspace", version: 1, createdAt: new Date().toISOString(), entries };
       const serialized = JSON.stringify(backup, null, 2);
       parseBackup(serialized);
-      downloadText("fpl-cockpit-workspace.json", serialized, "application/json");
+      downloadText("fpl-nexus-workspace.json", serialized, "application/json");
       setStatus(`Exported ${entries.length} saved workspace items.`);
     } catch (error) { setStatus(error instanceof Error ? error.message : "Browser storage is unavailable. This workspace could not be exported."); }
   }

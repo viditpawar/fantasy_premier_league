@@ -15,7 +15,7 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"], display: "sw
 const display = Manrope({ variable: "--font-display", subsets: ["latin"], display: "swap" });
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
-  title: { default: "Overview · FPL Cockpit", template: "%s · FPL Cockpit" },
+  title: { default: "Overview · FPL Nexus", template: "%s · FPL Nexus" },
   description: "Your Fantasy Premier League command centre. Research players, rehearse lineups, plan transfers and prepare for every deadline with real FPL data.",
   icons: { icon: "/icon.svg" },
 };
@@ -46,7 +46,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <Nav season={shell.season} manager={shell.manager} />
         <div id="main-content" tabIndex={-1} className="pb-20 outline-none md:pb-0">
           <PageTransition>{children}</PageTransition>
-          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Cockpit</span><span>Independent of the Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link></span></div></footer>
+          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Nexus</span><span>Independent of the Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link></span></div></footer>
         </div>
       </div>
       <BottomNav /><CommandPalette items={shell.commandItems} />

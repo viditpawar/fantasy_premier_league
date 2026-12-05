@@ -7,14 +7,14 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from fpl_pipeline.advisor import context as context_module
-from fpl_pipeline.advisor import main as cli
-from fpl_pipeline.advisor.context import (
+from fpl_nexus.advisor import context as context_module
+from fpl_nexus.advisor import main as cli
+from fpl_nexus.advisor.context import (
     compute_chip_advice,
     confirmed_state,
     get_recent_form,
 )
-from fpl_pipeline.advisor.rules import (
+from fpl_nexus.advisor.rules import (
     context_fingerprint,
     fixture_score,
     form_score,
@@ -378,7 +378,7 @@ def test_single_gameweek_triple_captain_only_under_expiry_pressure(context):
 
 
 def test_chip_window_rolls_to_the_second_half():
-    from fpl_pipeline.advisor.context import chip_window
+    from fpl_nexus.advisor.context import chip_window
 
     assert chip_window(1) == 19 and chip_window(19) == 19 and chip_window(20) == 38
 

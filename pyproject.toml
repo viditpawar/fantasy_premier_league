@@ -1,7 +1,7 @@
 [project]
-name = "fpl-pipeline"
+name = "fpl-nexus"
 version = "0.1.0"
-description = "FPL data pipeline: ingest live + historical data into Postgres, serve a Grafana dashboard and an AI advisor"
+description = "FPL Nexus: ML predicts, LLMs research, optimization selects, agents coordinate. A free, self-hosted Fantasy Premier League decision platform"
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.31",
@@ -24,7 +24,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-"fpl_pipeline.db" = ["schema.sql"]
+"fpl_nexus.db" = ["schema.sql"]
 
 [build-system]
 requires = ["setuptools>=68"]

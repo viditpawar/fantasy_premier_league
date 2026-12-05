@@ -542,7 +542,47 @@ def lineup_evidence(
     lineup["coverage_note"] = (
         "Single-absence stress check using available reserves with established minutes; not a probability or a guarantee. Cameos cannot be replaced."
     )
+    lineup["fixture_exposure"] = fixture_exposure(
+        [by_id[i] for i in lineup["starters"]], gameweek
+    )
+    lineup["warnings"] += lineup["fixture_exposure"]["warnings"]
     return lineup
+
+
+# Teammates rise and fall together: one bad result hits every starter in that
+# match. Scores are per player and know nothing of this, so the exposure is
+# reported beside every lineup (GW14: five starters rode on two shock results).
+STACKED_MATCH = 3
+
+
+def fixture_exposure(starters: list[dict], gameweek: int) -> dict:
+    """How many starters depend on each match of the gameweek."""
+    matches: dict[tuple, dict] = {}
+    for player in starters:
+        for fixture in player.get("upcoming_fixtures", []):
+            team, opponent = player.get("team"), fixture.get("opponent")
+            if fixture["gameweek"] != gameweek or not team or not opponent:
+                continue
+            home, away = (team, opponent) if fixture.get("was_home") else (opponent, team)
+            key = (home, away, str(fixture.get("kickoff_time")))
+            match = matches.setdefault(key, {"match": f"{home} v {away}", "starters": []})
+            match["starters"].append(player["player"])
+    ranked = sorted(matches.values(), key=lambda m: (-len(m["starters"]), m["match"]))
+    for match in ranked:
+        match["count"] = len(match["starters"])
+    top_two = sum(m["count"] for m in ranked[:2])
+    warnings = [
+        f"{m['count']} starters depend on {m['match']} ({', '.join(m['starters'])}); "
+        "one bad result hits them all."
+        for m in ranked
+        if m["count"] >= STACKED_MATCH
+    ]
+    return {
+        "matches": ranked,
+        "starters_in_top_two_matches": top_two,
+        "note": "Starters per match. Prefer spreading near-ties across matches; scores do not model this risk.",
+        "warnings": warnings,
+    }
 
 
 def captain_order(squad: list[dict], starters: set[int], target: int) -> list[dict]:

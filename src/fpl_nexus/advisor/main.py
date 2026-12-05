@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psycopg
 
-from fpl_pipeline.db.connection import get_connection
+from fpl_nexus.db.connection import get_connection
 
 from .context import build_context
 from .evaluation import evaluate_warehouse
@@ -292,7 +292,7 @@ def main() -> None:
     parser.add_argument(
         "--news",
         metavar="FILE",
-        help="Reviewed team-news JSON (see fpl_pipeline.advisor.news); use the same file for the prompt and --apply.",
+        help="Reviewed team-news JSON (see fpl_nexus.advisor.news); use the same file for the prompt and --apply.",
     )
     parser.add_argument(
         "--apply",
@@ -389,7 +389,7 @@ def main() -> None:
             print(build_full_prompt(state, news))
             print(
                 "\n--- Paste the prompt above into your preferred chat. Save the reply, then run "
-                "`python -m fpl_pipeline.advisor --state current-state.json --apply reply.txt --check` "
+                "`python -m fpl_nexus.advisor --state current-state.json --apply reply.txt --check` "
                 "to validate. Remove --check to save. ---"
             )
     except psycopg.Error:

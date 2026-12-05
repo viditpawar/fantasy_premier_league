@@ -7,9 +7,9 @@ from unittest.mock import MagicMock
 import pytest
 from test_learned import features_at, report, same, season_data
 
-from fpl_pipeline.advisor import learned
-from fpl_pipeline.advisor.diagnostics import audit_data
-from fpl_pipeline.advisor.features import FEATURES, build_examples, prepare
+from fpl_nexus.advisor import learned
+from fpl_nexus.advisor.diagnostics import audit_data
+from fpl_nexus.advisor.features import FEATURES, build_examples, prepare
 
 
 def test_target_price_and_revised_difficulty_do_not_leak_into_features():

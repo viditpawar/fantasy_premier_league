@@ -2,7 +2,7 @@ from importlib import resources
 
 import psycopg
 
-from fpl_pipeline.config import DATABASE_URL
+from fpl_nexus.config import DATABASE_URL
 
 
 def get_connection() -> psycopg.Connection:
@@ -12,7 +12,7 @@ def get_connection() -> psycopg.Connection:
 
 
 def init_schema() -> None:
-    schema_sql = resources.files("fpl_pipeline.db").joinpath("schema.sql").read_text()
+    schema_sql = resources.files("fpl_nexus.db").joinpath("schema.sql").read_text()
     with get_connection() as conn:
         conn.execute(schema_sql)
         conn.commit()

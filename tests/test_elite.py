@@ -1,6 +1,6 @@
 """Top-manager benchmark: aggregates picks, caches, finds elite-backed differentials."""
 
-from fpl_pipeline.advisor.elite import elite_backed, elite_snapshot
+from fpl_nexus.advisor.elite import elite_backed, elite_snapshot
 
 
 class FakeClient:

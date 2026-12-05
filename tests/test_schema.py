@@ -19,7 +19,7 @@ def test_schema_is_repeatable_and_refresh_status_is_public_read_only():
         pytest.fail(
             "Schema tests require a dedicated database whose name ends in _test."
         )
-    schema = resources.files("fpl_pipeline.db").joinpath("schema.sql").read_text()
+    schema = resources.files("fpl_nexus.db").joinpath("schema.sql").read_text()
     with psycopg.connect(url, connect_timeout=15) as conn:
         try:
             conn.execute(

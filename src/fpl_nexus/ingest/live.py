@@ -4,9 +4,16 @@ from datetime import UTC, datetime
 
 import psycopg
 
-from fpl_pipeline.api.fpl_client import FPLClient
-from fpl_pipeline.config import FPL_EMAIL, FPL_PASSWORD, FPL_TEAM_ID, current_season
-from fpl_pipeline.db.connection import get_connection
+from fpl_nexus.api.fpl_client import FPLClient
+from fpl_nexus.config import FPL_EMAIL, FPL_PASSWORD, FPL_TEAM_ID, current_season
+from fpl_nexus.db.connection import get_connection
+from fpl_nexus.evaluate import ledger
+from fpl_nexus.ingest.stats import (
+    ADDITIVE_STATS,
+    UNDERLYING_STATS,
+    as_tuple,
+    upsert_sql,
+)
 
 
 def ingest_teams(conn: psycopg.Connection, season: str, bootstrap: dict) -> None:
@@ -202,94 +209,29 @@ def ingest_player_gameweek_stats(
 
             element = element_by_id.get(player_id) if gw == latest_gameweek else None
 
-            rows.append(
-                (
-                    season,
-                    player_code.get(player_id),
-                    player_id,
-                    gw,
-                    fixture_id,
-                    team_id,
-                    opponent_team_id,
-                    was_home,
-                    stats["minutes"],
-                    stats["goals_scored"],
-                    stats["assists"],
-                    stats["clean_sheets"],
-                    stats["goals_conceded"],
-                    stats["own_goals"],
-                    stats["penalties_saved"],
-                    stats["penalties_missed"],
-                    stats["yellow_cards"],
-                    stats["red_cards"],
-                    stats["saves"],
-                    stats["bonus"],
-                    stats["bps"],
-                    stats["influence"],
-                    stats["creativity"],
-                    stats["threat"],
-                    stats["ict_index"],
-                    stats["total_points"],
-                    element.get("now_cost") if element else None,
-                    float(element["selected_by_percent"]) if element else None,
-                    element.get("transfers_in_event") if element else None,
-                    element.get("transfers_out_event") if element else None,
-                    stats.get("expected_goals"),
-                    stats.get("expected_assists"),
-                    fixture_count,
-                )
-            )
+            row = {
+                "season": season,
+                "player_code": player_code.get(player_id),
+                "player_id": player_id,
+                "gameweek": gw,
+                "fixture_id": fixture_id,
+                "team_id": team_id,
+                "opponent_team_id": opponent_team_id,
+                "was_home": was_home,
+                **{name: stats[name] for name in ADDITIVE_STATS if not name.startswith("expected_")},
+                # Snapshot fields are only supplied for the latest gameweek.
+                "value": element.get("now_cost") if element else None,
+                "selected": float(element["selected_by_percent"]) if element else None,
+                "transfers_in": element.get("transfers_in_event") if element else None,
+                "transfers_out": element.get("transfers_out_event") if element else None,
+                "expected_goals": stats.get("expected_goals"),
+                "expected_assists": stats.get("expected_assists"),
+                "fixture_count": fixture_count,
+                **{name: stats.get(name) for name in UNDERLYING_STATS},
+            }
+            rows.append(as_tuple(row))
 
-        conn.cursor().executemany(
-            """
-            INSERT INTO player_gameweek_stats (season, player_code, player_id,
-                gameweek, fixture_id, team_id, opponent_team_id, was_home,
-                minutes, goals_scored, assists, clean_sheets, goals_conceded,
-                own_goals, penalties_saved, penalties_missed, yellow_cards,
-                red_cards, saves, bonus, bps, influence, creativity, threat,
-                ict_index, total_points, value, selected, transfers_in,
-                transfers_out, expected_goals, expected_assists, fixture_count)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s)
-            ON CONFLICT (season, player_code, gameweek) DO UPDATE SET
-                player_id = EXCLUDED.player_id,
-                fixture_id = EXCLUDED.fixture_id,
-                team_id = EXCLUDED.team_id,
-                opponent_team_id = EXCLUDED.opponent_team_id,
-                was_home = EXCLUDED.was_home,
-                minutes = EXCLUDED.minutes,
-                goals_scored = EXCLUDED.goals_scored,
-                assists = EXCLUDED.assists,
-                clean_sheets = EXCLUDED.clean_sheets,
-                goals_conceded = EXCLUDED.goals_conceded,
-                own_goals = EXCLUDED.own_goals,
-                penalties_saved = EXCLUDED.penalties_saved,
-                penalties_missed = EXCLUDED.penalties_missed,
-                yellow_cards = EXCLUDED.yellow_cards,
-                red_cards = EXCLUDED.red_cards,
-                saves = EXCLUDED.saves,
-                bonus = EXCLUDED.bonus,
-                bps = EXCLUDED.bps,
-                influence = EXCLUDED.influence,
-                creativity = EXCLUDED.creativity,
-                threat = EXCLUDED.threat,
-                ict_index = EXCLUDED.ict_index,
-                total_points = EXCLUDED.total_points,
-                -- Snapshot fields are only supplied for the latest gameweek.
-                -- Keep the first value (captured just after its deadline) so
-                -- later runs neither erase it nor overwrite it with next
-                -- week's price.
-                value = COALESCE(player_gameweek_stats.value, EXCLUDED.value),
-                selected = COALESCE(player_gameweek_stats.selected, EXCLUDED.selected),
-                transfers_in = COALESCE(player_gameweek_stats.transfers_in, EXCLUDED.transfers_in),
-                transfers_out = COALESCE(player_gameweek_stats.transfers_out, EXCLUDED.transfers_out),
-                expected_goals = EXCLUDED.expected_goals,
-                expected_assists = EXCLUDED.expected_assists,
-                fixture_count = EXCLUDED.fixture_count
-            """,
-            rows,
-        )
+        conn.cursor().executemany(upsert_sql(keep_first_snapshot=True), rows)
 
 
 def backfill_gameweek_prices(
@@ -544,6 +486,20 @@ def run_full_ingest() -> None:
         ingest_fixtures(conn, season, fixtures)
         ingest_player_gameweek_stats(conn, season, client, bootstrap, fixtures)
         backfill_gameweek_prices(conn, season, client)
+        for name, snapshot in (
+            ("FPL expected points", lambda: ledger.record_fpl_expected_points(conn, season, bootstrap)),
+            ("published model forecast", lambda: ledger.record_published(conn, season)),
+        ):
+            try:
+                # A savepoint: a ledger problem must never undo the ingest.
+                with conn.transaction():
+                    result = snapshot()
+                if result.get("recorded"):
+                    print(f"  [ledger] {name} for GW{result['deadline_gw']}: {result['recorded']} rows")
+                else:
+                    print(f"  [ledger] {name} not recorded: {result.get('reason')}")
+            except Exception as exc:  # noqa: BLE001 - ledger snapshots are optional
+                print(f"  [ledger] {name} failed: {exc}")
         if FPL_TEAM_ID:
             team_id = int(FPL_TEAM_ID)
             entry = client.entry(team_id)

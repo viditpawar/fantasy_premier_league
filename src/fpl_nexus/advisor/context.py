@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 from psycopg.rows import dict_row
 
-from fpl_pipeline.config import FPL_TEAM_ID
+from fpl_nexus.config import FPL_TEAM_ID
 
 from .evaluation import evaluate_warehouse, ranking_policy
 from .gameweeks import COMPLETED, LATEST_COMPLETED

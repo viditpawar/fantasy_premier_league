@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fpl_pipeline.advisor.model import apply_ranking_policy, weekly_availability
-from fpl_pipeline.advisor.news import apply_news, validate_news
-from fpl_pipeline.advisor.rules import available
+from fpl_nexus.advisor.model import apply_ranking_policy, weekly_availability
+from fpl_nexus.advisor.news import apply_news, validate_news
+from fpl_nexus.advisor.rules import available
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=UTC)
 

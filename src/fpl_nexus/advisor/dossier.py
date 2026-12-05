@@ -8,7 +8,7 @@ prediction against FPL's own expected points; and the evidence check. It
 then lists flags that must be addressed before advice is given.
 
 Run after building the state (and team news):
-    python -m fpl_pipeline.advisor.dossier --state current-state.json --news team-news.json
+    python -m fpl_nexus.advisor.dossier --state current-state.json --news team-news.json
 Add --players "Barry,Isak" to include extra names.
 """
 
@@ -202,8 +202,8 @@ def render(rows: list[dict]) -> str:
 
 
 def main() -> None:
-    from fpl_pipeline.api.fpl_client import FPLClient
-    from fpl_pipeline.db.connection import get_connection
+    from fpl_nexus.api.fpl_client import FPLClient
+    from fpl_nexus.db.connection import get_connection
 
     from .context import build_context
 

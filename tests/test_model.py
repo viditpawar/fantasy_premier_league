@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import pytest
 
-from fpl_pipeline.advisor.evaluation import evaluate_rankings, ranking_policy
-from fpl_pipeline.advisor.model import (
+from fpl_nexus.advisor.evaluation import evaluate_rankings, ranking_policy
+from fpl_nexus.advisor.model import (
     apply_ranking_policy,
     automatic_substitutions,
     best_lineup,
@@ -14,7 +14,7 @@ from fpl_pipeline.advisor.model import (
     performance_profile,
     week_score,
 )
-from fpl_pipeline.advisor.rules import validate_lineup
+from fpl_nexus.advisor.rules import validate_lineup
 
 
 def player(code=1, position="MID", points=(5, 5, 5, 5, 5), minutes=None):
@@ -476,7 +476,7 @@ def suspended(news, kickoffs):
 
 
 def test_one_match_ban_only_zeroes_fixtures_before_the_return_date():
-    from fpl_pipeline.advisor.model import weekly_availability
+    from fpl_nexus.advisor.model import weekly_availability
 
     p = suspended("Suspended until 5 Dec", [(13, 2), (14, 6), (15, 13)])
     assert [weekly_availability(p, gw) for gw in (13, 14, 15)] == [0.0, 1.0, 1.0]
@@ -486,7 +486,7 @@ def test_one_match_ban_only_zeroes_fixtures_before_the_return_date():
 
 
 def test_no_return_date_keeps_the_player_out_every_week():
-    from fpl_pipeline.advisor.model import weekly_availability
+    from fpl_nexus.advisor.model import weekly_availability
 
     p = suspended("Knee injury - Unknown return date", [(13, 2), (14, 6)])
     assert [weekly_availability(p, gw) for gw in (13, 14)] == [0.0, 0.0]
@@ -495,7 +495,7 @@ def test_no_return_date_keeps_the_player_out_every_week():
 
 
 def test_club_form_uses_the_last_six_results():
-    from fpl_pipeline.advisor.model import club_form
+    from fpl_nexus.advisor.model import club_form
 
     form = club_form({1: [(3, 0)] * 4 + [(0, 1), (1, 1), (0, 4), (0, 4), (1, 2), (2, 2)]})[1]
     assert form["results"] == "WWLDLLLD"[-6:] or form["results"] == "LDLLLD"
@@ -509,7 +509,7 @@ def evidence_player(points, predicted):
 
 
 def test_haul_driven_prediction_on_a_struggling_club_is_unsupported():
-    from fpl_pipeline.advisor.model import evidence_check
+    from fpl_nexus.advisor.model import evidence_check
 
     p = evidence_player((2, 2, 10, 2, 1, 4), 5.2)  # one haul, otherwise 1-4
     poor = {"ppg": 0.33}
@@ -523,7 +523,7 @@ def test_haul_driven_prediction_on_a_struggling_club_is_unsupported():
 
 
 def test_yellow_card_ban_risk_lowers_later_weeks_only():
-    from fpl_pipeline.advisor.model import ban_risk, ban_share, weekly_availability
+    from fpl_nexus.advisor.model import ban_risk, ban_share, weekly_availability
 
     risk = ban_risk(4, 12, 13)  # one booking from a ban, booked in a third of games
     # Blended with a 15% prior over ten appearances: (4 + 1.5) / 22.
@@ -538,3 +538,31 @@ def test_yellow_card_ban_risk_lowers_later_weeks_only():
     # Past the GW19 cut-off a fifth booking no longer bans.
     assert ban_risk(4, 12, 20) is None
     assert ban_risk(3, 12, 13) is None and ban_risk(9, 25, 25)["matches"] == 2
+
+
+def test_fixture_exposure_flags_a_stacked_match():
+    from fpl_nexus.advisor.model import fixture_exposure
+
+    def starter(name, team, opponent, home):
+        return {
+            "player": name,
+            "team": team,
+            "upcoming_fixtures": [
+                {"gameweek": 14, "opponent": opponent, "was_home": home, "kickoff_time": "t1"},
+                {"gameweek": 15, "opponent": "ARS", "was_home": True, "kickoff_time": "t2"},
+            ],
+        }
+
+    report = fixture_exposure(
+        [
+            starter("Virgil", "LIV", "CHE", False),
+            starter("Wirtz", "LIV", "CHE", False),
+            starter("Palmer", "CHE", "LIV", True),
+            starter("Evanilson", "BOU", "HUL", True),
+        ],
+        14,
+    )
+    first = report["matches"][0]
+    assert first["match"] == "CHE v LIV" and first["count"] == 3
+    assert report["starters_in_top_two_matches"] == 4
+    assert len(report["warnings"]) == 1 and "CHE v LIV" in report["warnings"][0]

@@ -15,7 +15,7 @@ class FPLAuthError(RuntimeError):
 class FPLClient:
     def __init__(self) -> None:
         self._session = requests.Session()
-        self._session.headers.update({"User-Agent": "fpl-pipeline/0.1"})
+        self._session.headers.update({"User-Agent": "fpl-nexus/0.1"})
         self._authenticated = False
 
     @property

@@ -1,4 +1,4 @@
-﻿# FPL Cockpit — frontend
+﻿# FPL Nexus — frontend
 
 The Next.js workspace for the FPL data pipeline. A calm light canvas, an evergreen navigation rail, lime matchday accents and Manrope/Inter typography connect the research, lineup and deadline tools. Dark mode is saved per browser.
 

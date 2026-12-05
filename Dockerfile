@@ -7,4 +7,4 @@ COPY src/ ./src/
 
 RUN pip install --no-cache-dir .
 
-CMD ["sh", "-c", "python -m fpl_pipeline.db.connection && python -m fpl_pipeline.ingest.live"]
+CMD ["sh", "-c", "python -m fpl_nexus.db.connection && python -m fpl_nexus.ingest.live"]

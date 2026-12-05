@@ -8,17 +8,23 @@ import numpy as np
 import pandas as pd
 import psycopg
 
-from fpl_pipeline.config import completed_seasons
-from fpl_pipeline.db.connection import get_connection
+from fpl_nexus.config import completed_seasons
+from fpl_nexus.db.connection import get_connection
+from fpl_nexus.ingest.stats import (
+    ADDITIVE_STATS,
+    COLUMNS,
+    SNAPSHOT_COLUMNS,
+    UNDERLYING_STATS,
+    as_tuple,
+    upsert_sql,
+)
 
 DATA_BASE_URL = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
 
-ADDITIVE_STATS = (
-    "minutes", "goals_scored", "assists", "clean_sheets", "goals_conceded",
-    "own_goals", "penalties_saved", "penalties_missed", "yellow_cards",
-    "red_cards", "saves", "bonus", "bps", "influence", "creativity", "threat",
-    "ict_index", "total_points", "expected_goals", "expected_assists",
-)
+# The archive's `xP` is FPL's own expected points for the match. The time it
+# was captured is not documented, so treat it as a rough baseline only.
+ARCHIVE_SUMMED = (*ADDITIVE_STATS, *UNDERLYING_STATS, "xP")
+HISTORICAL_COLUMNS = (*COLUMNS, "fpl_xp")
 
 
 def aggregate_gameweeks(frame: pd.DataFrame) -> list[SimpleNamespace]:
@@ -33,7 +39,7 @@ def aggregate_gameweeks(frame: pd.DataFrame) -> list[SimpleNamespace]:
     result = []
     for _, group in records.groupby(["element", "GW"], sort=False):
         row = group.iloc[-1].to_dict()
-        for name in ADDITIVE_STATS:
+        for name in ARCHIVE_SUMMED:
             if name not in group or group[name].isna().any():
                 row[name] = None
             else:
@@ -199,93 +205,27 @@ def ingest_player_gameweek_stats_historical(
         if player_code is None:
             skipped += 1
             continue
-        rows.append(
-            (
-                season,
-                player_code,
-                r.element,
-                int(r.GW),
-                r.fixture,
-                player_team_by_id.get(r.element),
-                r.opponent_team,
-                r.was_home,
-                r.minutes,
-                r.goals_scored,
-                r.assists,
-                r.clean_sheets,
-                r.goals_conceded,
-                r.own_goals,
-                r.penalties_saved,
-                r.penalties_missed,
-                r.yellow_cards,
-                r.red_cards,
-                r.saves,
-                r.bonus,
-                r.bps,
-                r.influence,
-                r.creativity,
-                r.threat,
-                r.ict_index,
-                r.total_points,
-                r.value,
-                r.selected,
-                r.transfers_in,
-                r.transfers_out,
-                r.expected_goals,
-                r.expected_assists,
-                r.fixture_count,
-            )
-        )
+        row = {
+            "season": season,
+            "player_code": player_code,
+            "player_id": r.element,
+            "gameweek": int(r.GW),
+            "fixture_id": r.fixture,
+            "team_id": player_team_by_id.get(r.element),
+            "opponent_team_id": r.opponent_team,
+            "was_home": r.was_home,
+            **{name: getattr(r, name) for name in ADDITIVE_STATS},
+            **{name: getattr(r, name) for name in SNAPSHOT_COLUMNS},
+            "fixture_count": r.fixture_count,
+            **{name: getattr(r, name) for name in UNDERLYING_STATS},
+            "fpl_xp": r.xP,
+        }
+        rows.append(as_tuple(row, HISTORICAL_COLUMNS))
 
     if skipped:
         print(f"  [{season}] skipped {skipped} gameweek rows with no matching player code")
 
-    conn.cursor().executemany(
-        """
-        INSERT INTO player_gameweek_stats (season, player_code, player_id,
-            gameweek, fixture_id, team_id, opponent_team_id, was_home,
-            minutes, goals_scored, assists, clean_sheets, goals_conceded,
-            own_goals, penalties_saved, penalties_missed, yellow_cards,
-            red_cards, saves, bonus, bps, influence, creativity, threat,
-            ict_index, total_points, value, selected, transfers_in,
-            transfers_out, expected_goals, expected_assists, fixture_count)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s)
-        ON CONFLICT (season, player_code, gameweek) DO UPDATE SET
-            player_id = EXCLUDED.player_id,
-            fixture_id = EXCLUDED.fixture_id,
-            team_id = EXCLUDED.team_id,
-            opponent_team_id = EXCLUDED.opponent_team_id,
-            was_home = EXCLUDED.was_home,
-            minutes = EXCLUDED.minutes,
-            goals_scored = EXCLUDED.goals_scored,
-            assists = EXCLUDED.assists,
-            clean_sheets = EXCLUDED.clean_sheets,
-            goals_conceded = EXCLUDED.goals_conceded,
-            own_goals = EXCLUDED.own_goals,
-            penalties_saved = EXCLUDED.penalties_saved,
-            penalties_missed = EXCLUDED.penalties_missed,
-            yellow_cards = EXCLUDED.yellow_cards,
-            red_cards = EXCLUDED.red_cards,
-            saves = EXCLUDED.saves,
-            bonus = EXCLUDED.bonus,
-            bps = EXCLUDED.bps,
-            influence = EXCLUDED.influence,
-            creativity = EXCLUDED.creativity,
-            threat = EXCLUDED.threat,
-            ict_index = EXCLUDED.ict_index,
-            total_points = EXCLUDED.total_points,
-            value = EXCLUDED.value,
-            selected = EXCLUDED.selected,
-            transfers_in = EXCLUDED.transfers_in,
-            transfers_out = EXCLUDED.transfers_out,
-            expected_goals = EXCLUDED.expected_goals,
-            expected_assists = EXCLUDED.expected_assists,
-            fixture_count = EXCLUDED.fixture_count
-        """,
-        rows,
-    )
+    conn.cursor().executemany(upsert_sql(HISTORICAL_COLUMNS), rows)
 
 
 def backfill_season(conn: psycopg.Connection, season: str) -> None:

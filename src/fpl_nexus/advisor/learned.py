@@ -21,7 +21,8 @@ from uuid import uuid4
 
 from psycopg.rows import dict_row
 
-from fpl_pipeline.config import MODEL_DIR
+from fpl_nexus.config import MODEL_DIR
+from fpl_nexus.evaluate import ledger
 
 from .diagnostics import audit_data
 from .evaluation import evaluate_rankings
@@ -615,9 +616,25 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
     target = next_gameweek(conn, season)
     conn.execute("delete from player_predictions where season = %s", (season,))
     written = 0
-    if passed and target is not None:
+    ledger_result = None
+    predictions = None
+    if target is not None:
         horizon = min(horizon, 39 - target)
         predictions = predict_upcoming(conn, bundle, season, target, horizon)
+        # The ledger keeps every pre-deadline forecast, passing or not, so the
+        # model can be scored on gameweeks it did not advise on.
+        ledger_result = ledger.record(
+            conn,
+            season,
+            "learned",
+            {code: row["points"] for code, row in predictions.items()},
+            p60={code: row["p60_by_gameweek"] for code, row in predictions.items()},
+            availability=ledger.current_availability(conn, season),
+            model_version=meta["version"],
+            trained_through=meta["trained_through"],
+            gate_passed=passed,
+        )
+    if passed and predictions is not None:
         rows = []
         for code, row in predictions.items():
             for gw, points in row["points"].items():
@@ -655,7 +672,7 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
         ),
     )
     conn.commit()
-    return {"from_gameweek": target, "rows": written, "gate_passed": passed}
+    return {"from_gameweek": target, "rows": written, "gate_passed": passed, "ledger": ledger_result}
 
 
 def load_published(

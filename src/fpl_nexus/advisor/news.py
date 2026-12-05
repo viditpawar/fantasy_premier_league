@@ -8,7 +8,7 @@ compared with FPL's own status, so a mistaken "fit" claim can never make a
 player look better. Every item must name a real player and club, cite an
 http(s) source, and be recent.
 
-Gathering is optional and external: ``python -m fpl_pipeline.advisor.news``
+Gathering is optional and external: ``python -m fpl_nexus.advisor.news``
 asks the locally installed Codex CLI (ChatGPT with live web search) for news
 about the squad and the leading candidates, and writes the file for review.
 """
@@ -251,7 +251,7 @@ def scout_targets(context: dict, per_position: int = 6) -> list[dict]:
 
 
 def main() -> None:
-    from fpl_pipeline.db.connection import get_connection
+    from fpl_nexus.db.connection import get_connection
 
     from .context import build_context
 
