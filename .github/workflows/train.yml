@@ -44,6 +44,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.match predict --save
+      - name: Record Nexus expected points (shadow)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.nexus predict --save
       - name: Save model and full evaluation report
         if: success()
         uses: actions/upload-artifact@v4

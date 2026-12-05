@@ -61,7 +61,7 @@ web/                   Dashboard (Next.js)
 | --- | --- | --- |
 | **0. Foundation** | Rename; ingest defensive contributions, starts and expected goals conceded; prediction ledger; per-match exposure beside every lineup | Done in December 2026 (see below) |
 | **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Done in December 2026 (see below) |
-| **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Each component calibrated on held-out weeks |
+| **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Done in December 2026 (see below) |
 | **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Simulated means agree with Phase 2; distributions calibrated |
 | **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Plans are legal and re-scored by simulation |
 | **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Nexus takes over only if it wins |
@@ -104,3 +104,36 @@ web/                   Dashboard (Next.js)
 - Possible next benchmark: closing bookmaker odds (free historical CSVs from
   football-data.co.uk) as a stronger baseline than the league average, and as a
   possible input.
+
+## Phase 2 status (December 2026)
+
+- `fpl_nexus.models.scoring`: FPL rules by season (2025-26 on: goalkeeper goals 10,
+  defensive contribution 2 points at 10 for defenders and 12 for others). It reproduces
+  FPL's `total_points` for 100% of single-match rows from 2021-22 to this season.
+- `fpl_nexus.models.players`: one row per player and gameweek with club, kickoff and
+  team totals, plus history features at any time (decayed sums, recent minutes and
+  starts), counting a match only from kickoff plus three hours.
+- `fpl_nexus.models.components`: estimators for minutes (0 / 1-59 / 60+ classifier),
+  goal and assist shares, clean sheets, goals conceded, saves, defensive contribution,
+  bonus and cards. Rates are shrunk towards position averages known at the deadline.
+  Goal and assist shares use a price-based prior, reset to the actual average. Assists
+  are rescaled because FPL credits assists that xA misses.
+- `fpl_nexus.models.nexus` (`nexus-components-v1`): expected points per fixture with the
+  match model's walk-forward rates, an evaluation against `learned-hgb-v3`, and live
+  forecasts recorded in the ledger as `nexus` (daily in the training workflow).
+- Settings: shrinkage strengths 10 (shares) and 20 (per-90 rates), tuned on 2022-23 to
+  2024-25 by deviance given actual minutes. History half-life 180 days, 75% xG.
+  Defensive dispersion is not tuned: that data exists only from 2025-26.
+- Calibration, 2025-26 held out (predicted vs actual totals): goals 1,004 vs 975,
+  assists 904 vs 916, clean sheets 2,147 vs 2,185, defensive hits 1,321 vs 1,382, save
+  points 463 vs 439, bonus 2,444 vs 2,346, all points 33,476 vs 33,442. Minutes log
+  loss 0.448 against 0.575 for recent-appearance shares. Points by predicted band
+  track actual from 0 to 5 points.
+- Head-to-head on identical examples: level with `learned-hgb-v3` (2025-26 MAE 0.967
+  vs 0.976, top-five 4.40 vs 4.37 points per pick; this season 1.157 vs 1.162 and
+  4.40 vs 4.44). Both intervals for the top-five difference span zero. Nexus does not
+  advise yet.
+- Known gaps: this season's clean sheets are 17% under-predicted (fewer goals than xG,
+  a match-model effect). Bonus is about 4% high, and nothing yet varies it with the
+  fixture. Minutes ignore news until phase 6; availability is applied when scoring,
+  as for the learned model.

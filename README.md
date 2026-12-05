@@ -407,7 +407,7 @@ The lineup studio's *Suggest XI* and the research lab's captain shortlist use pu
 
 ### Scoring past forecasts (prediction ledger)
 
-Each training run replaces the published predictions, so the ledger keeps a copy of the last forecast made before every deadline. Sources are `learned` (the model, recorded even when it fails its gate) and `fpl-ep` (FPL's own expected points, captured by each live ingest). Nothing is recorded once a deadline has passed.
+Each training run replaces the published predictions, so the ledger keeps a copy of the last forecast made before every deadline. Sources are `learned` (the model, recorded even when it fails its gate), `fpl-ep` (FPL's own expected points, captured by each live ingest) and `nexus` (FPL Nexus expected points, in shadow). Nothing is recorded once a deadline has passed.
 
 ```powershell
 python -m fpl_nexus.evaluate.ledger --gameweek 15             # forecasts made for that deadline
@@ -444,6 +444,36 @@ The settings were chosen on 2022-23 to 2024-25 only. Every gameweek is forecast 
 
 Lower is better. On 2025-26 every 95% interval (resampling whole gameweeks) excludes zero; this season's clean-sheet interval does not yet. The training workflow records each deadline's forecasts in `match_forecasts`, so the model also gets a true forward test.
 
+## Expected points by component (FPL Nexus, in shadow)
+
+The second FPL Nexus phase predicts each part of a player's score separately and adds them up with the season's scoring rules. The rules reproduce FPL's own totals for every single-match row stored since 2021-22 (`python -m fpl_nexus.models.scoring`).
+
+| Part | How it is estimated |
+| --- | --- |
+| Minutes | Chances of not playing, 1–59 and 60+ minutes: a gradient-boosted classifier on recent minutes, starts and price |
+| Goals and assists | The player's share of his club's goals (75% expected, 25% actual), shrunk towards a price-based position average, times the match model's expected goals for his club and his expected minutes |
+| Clean sheets, goals conceded | The match model's expected goals against, over his expected minutes |
+| Saves | His per-90 rate, scaled by this opponent against his club's usual |
+| Defensive contributions | Chance of reaching 10 (defenders) or 12 (others): a negative binomial on his per-90 rate, widened for a short record |
+| Bonus, cards | Per-90 rates shrunk towards the position average |
+
+Everything uses only matches known at the deadline. The shrinkage strengths were tuned on 2022-23 to 2024-25.
+
+```powershell
+python -m fpl_nexus.models.nexus predict           # top players for the open deadline
+python -m fpl_nexus.models.nexus predict --save    # also record GW+0..5 in the prediction ledger as "nexus"
+python -m fpl_nexus.models.nexus evaluate          # head-to-head with the points model (about 15 minutes)
+```
+
+Head-to-head with the points model (`learned-hgb-v3`) and five-week form on the same examples and protocol (2025-26: one fit on earlier seasons; this season: refitted before every gameweek):
+
+| Season | Error, all players | Error, regular starters | Top-five picks, points per pick |
+| --- | ---: | ---: | ---: |
+| 2025-26, held out | Nexus 0.967, model 0.976, form 1.046 | 2.309, 2.291, 2.665 | 4.40, 4.37, 3.87 |
+| 2026-27, GW1–13 | 1.157, 1.162, 1.251 | 2.352, 2.365, 2.743 | 4.40, 4.44, 4.32 |
+
+Nexus is level with the points model, not better: the 95% interval for the top-five difference spans about ±0.3 points per pick. Both clearly beat form. On 2025-26 the predicted totals match actual within a few percent for every part (all points: 33,476 predicted vs 33,442 scored). This season's clean sheets are 17% under-predicted, because this season has produced fewer goals than its expected goals suggest. Nothing changes the advice until Nexus wins the full backtest (phase 5).
+
 ## What “live” means here
 
 The match centre reloads the latest **warehouse snapshot** every minute. Ingestion normally runs every **two hours**, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
@@ -472,7 +502,7 @@ Add repository secrets:
 | Workflow | Runs | Does |
 | --- | --- | --- |
 | [Live ingest](.github/workflows/ingest.yml) | Every two hours, or manually | Builds the Docker image, applies the schema and ingests the current season |
-| [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Models and full reports are kept as artifacts for 30 days |
+| [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Then records the FPL Nexus match forecasts and expected points for the open deadline (shadow; a failure there never blocks training). Models and full reports are kept as artifacts for 30 days |
 | [Quality checks](.github/workflows/checks.yml) | On pushes to `main` or `master`, and on pull requests | Runs the Python and web tests, linting and the production web build, with the ML dependencies and an isolated test database |
 
 Training needs only `DATABASE_URL`. Run the historical backfill separately before the first training run.
@@ -519,7 +549,8 @@ src/fpl_nexus/
   ingest/               Current-season ingestion and historical backfills
   db/                   Connections, schema and read-only views
   evaluate/             Prediction ledger and gameweek scoring
-  models/               FPL Nexus models: the match model (phase 1)
+  models/               FPL Nexus models: match model (phase 1); scoring rules, player
+                        history, component estimators and expected points (phase 2)
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans

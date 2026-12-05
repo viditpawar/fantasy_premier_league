@@ -9,7 +9,8 @@ Sources:
   passed its gate (``ledger_runs.gate_passed`` says which);
 - ``fpl-ep``: FPL's own expected points for the next gameweek, captured by the
   live ingest;
-- later, the FPL Nexus models.
+- ``nexus``: FPL Nexus component expected points (shadow), recorded by
+  ``python -m fpl_nexus.models.nexus predict --save``.
 
 Scoring adds a ``form-5`` baseline (points per fixture over each player's
 last five gameweeks before the target) computed from the warehouse.
