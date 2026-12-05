@@ -60,7 +60,7 @@ web/                   Dashboard (Next.js)
 | Phase | Deliverable | Done when |
 | --- | --- | --- |
 | **0. Foundation** | Rename; ingest defensive contributions, starts and expected goals conceded; prediction ledger; per-match exposure beside every lineup | Done in December 2026 (see below) |
-| **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Beats a plain average on log loss over 2025-26, without tuning on it |
+| **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Done in December 2026 (see below) |
 | **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Each component calibrated on held-out weeks |
 | **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Simulated means agree with Phase 2; distributions calibrated |
 | **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Plans are legal and re-scored by simulation |
@@ -83,3 +83,24 @@ web/                   Dashboard (Next.js)
   the ledger existed.
 - Every lineup the advisor shows includes `fixture_exposure` and warns when three or
   more starters depend on one match.
+
+## Phase 1 status (December 2026)
+
+- `fpl_nexus.models.match` (`match-poisson-v1`): Poisson attack/defence ratings by
+  stable club code, ridge-penalised, with a home term and a promoted-club term.
+  Settings chosen on 2022-23 to 2024-25 by goals log loss: 120-day half-life, target
+  75% xG and 25% goals, alpha 0.03. Goals-only settings ranked last.
+- Held out on 2025-26 (380 matches), against the league average: goals log loss
+  1.449 vs 1.474, result log loss 1.040 vs 1.084, clean-sheet Brier 0.183 vs 0.190,
+  all with 95% gameweek-bootstrap intervals below zero. Current season GW1-14: better
+  on every measure; the clean-sheet interval still includes zero. Clean-sheet chances
+  are well calibrated (predicted 0.25 observed 0.24; predicted 0.34 observed 0.355).
+- Forecasts are recorded per deadline in `match_forecasts` by the training workflow
+  (shadow only) and scored with `python -m fpl_nexus.models.match score --gameweek N`.
+- Data fix found on the way: the 2022-23 archive held 0 instead of unknown for
+  expected stats and starts in GW1-15, before FPL published them. The archive
+  import now marks a stat unknown in any gameweek where it totals zero across
+  every player, and 2022-23 was re-imported.
+- Possible next benchmark: closing bookmaker odds (free historical CSVs from
+  football-data.co.uk) as a stronger baseline than the league average, and as a
+  possible input.

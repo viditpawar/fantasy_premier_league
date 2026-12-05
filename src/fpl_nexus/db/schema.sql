@@ -284,6 +284,26 @@ CREATE TABLE IF NOT EXISTS ledger_predictions (
         REFERENCES ledger_runs (season, deadline_gw, source) ON DELETE CASCADE
 );
 
+-- Match model forecasts (FPL Nexus phase 1), kept per deadline like the
+-- ledger: the last forecast made before `deadline_gw`'s deadline for every
+-- fixture in it and the following gameweeks.
+CREATE TABLE IF NOT EXISTS match_forecasts (
+    season TEXT NOT NULL,
+    deadline_gw INT NOT NULL,
+    model TEXT NOT NULL,
+    fixture_id INT NOT NULL,
+    gameweek INT NOT NULL,
+    home_goals NUMERIC NOT NULL,
+    away_goals NUMERIC NOT NULL,
+    p_home NUMERIC NOT NULL,
+    p_draw NUMERIC NOT NULL,
+    p_away NUMERIC NOT NULL,
+    home_clean_sheet NUMERIC NOT NULL,
+    away_clean_sheet NUMERIC NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, deadline_gw, model, fixture_id)
+);
+
 -- Public read-only access for the frontend (Supabase anon key). The ingest
 -- job connects as the table owner, which bypasses RLS, so this only
 -- restricts anonymous/frontend access, never the pipeline itself. Only
@@ -298,14 +318,16 @@ BEGIN
         FOR t IN SELECT unnest(ARRAY['teams', 'players', 'gameweeks', 'fixtures',
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
-            'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions'])
+            'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
+            'match_forecasts'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
-        GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions TO anon;
+        GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
+            match_forecasts TO anon;
     END IF;
 END $$;
 

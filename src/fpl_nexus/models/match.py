@@ -1,0 +1,661 @@
+"""Match model (FPL Nexus phase 1): expected goals, results and clean sheets.
+
+Every club has an attack and a defence rating. For a fixture,
+
+    expected goals for a side = exp(base + home + attack[side]
+                                    + defence[opponent] + promoted terms)
+
+where a higher `defence` means the opponent concedes more. It is a Poisson
+regression with a ridge penalty, fitted to every match known before the
+deadline. Recent matches count more (a half-life in days), and the target
+blends goals with expected goals where FPL recorded them. Newly promoted
+clubs share a common adjustment until their own results take over. Scorelines
+follow from two Poisson distributions, giving win/draw/loss and clean-sheet
+probabilities.
+
+The settings are chosen on 2022-23 to 2024-25 only, tested once on 2025-26,
+and monitored on the current season. Every gameweek is predicted by a fit
+that sees only results available before its deadline. The baseline is the
+plain league average.
+
+    python -m fpl_nexus.models.match evaluate          # select, test, save the report
+    python -m fpl_nexus.models.match predict           # the next gameweek's fixtures
+    python -m fpl_nexus.models.match predict --ratings # plus club ratings
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import warnings
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from itertools import product
+from pathlib import Path
+
+import numpy as np
+from scipy.stats import poisson
+
+from fpl_nexus.config import MODEL_DIR
+
+MODEL_NAME = "match-poisson-v1"
+REPORT = "match-model-report.json"
+
+# A result is usable three hours after kickoff, and archive deadlines are
+# reconstructed as 90 minutes before the first kickoff (as in features.py).
+RESULT_DELAY_DAYS = 3 / 24
+ARCHIVE_DEADLINE_LEAD = timedelta(minutes=90)
+MAX_GOALS = 10
+# The home and promoted columns are multiplied by this so the ridge penalty,
+# meant for club ratings, barely shrinks them.
+SCALE = 10.0
+# Matches older than this many half-lives (weight below 1/16) are left out.
+WINDOW_HALF_LIVES = 4
+BASELINE_DAYS = 365
+
+VALIDATION = ("2022-23", "2023-24", "2024-25")
+HOLDOUT = "2025-26"
+GRID = {
+    "half_life": (60, 120, 240, 480),
+    "xg_weight": (0.0, 0.5, 0.75, 1.0),
+    "alpha": (0.001, 0.003, 0.01, 0.03),
+}
+# Chosen by `evaluate` on VALIDATION (lowest goals log loss). Keep in step
+# with the latest report; `evaluate` warns when its selection differs.
+CONFIG = {"half_life": 120, "xg_weight": 0.75, "alpha": 0.03}
+
+BOOTSTRAP_SAMPLES = 2000
+
+
+# --- data --------------------------------------------------------------------
+
+
+def _days(moment: datetime) -> float:
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.timestamp() / 86400
+
+
+@dataclass
+class Matches:
+    """Every fixture as parallel arrays; clubs are indexed by stable FPL code."""
+
+    season: np.ndarray
+    fixture: np.ndarray
+    gameweek: np.ndarray
+    kickoff: np.ndarray
+    home: np.ndarray
+    away: np.ndarray
+    home_goals: np.ndarray
+    away_goals: np.ndarray
+    home_xg: np.ndarray
+    away_xg: np.ndarray
+    home_promoted: np.ndarray
+    away_promoted: np.ndarray
+    done: np.ndarray
+    codes: list[int]
+    names: dict[int, str]
+    deadlines: dict[tuple[str, int], float] = field(default_factory=dict)
+
+    def __len__(self) -> int:
+        return len(self.fixture)
+
+
+def build_matches(fixture_rows, xg_rows, deadline_rows) -> Matches:
+    """Assemble fixtures, per-side expected goals and gameweek deadlines.
+
+    fixture_rows: (season, fixture_id, gameweek, kickoff, home_code, away_code,
+                   home_name, away_name, home_goals, away_goals, done)
+    xg_rows:      (season, fixture_id, was_home, expected goals)
+    deadline_rows: (season, gameweek, deadline) for recorded deadlines.
+    """
+    xg = {(season, fixture, bool(home)): float(total) for season, fixture, home, total in xg_rows}
+    fixture_rows = sorted(fixture_rows, key=lambda r: (r[3], r[1]))
+    clubs: dict[str, set[int]] = {}
+    for row in fixture_rows:
+        clubs.setdefault(row[0], set()).update((row[4], row[5]))
+    seasons = sorted(clubs)
+    promoted = {
+        (season, code): index > 0 and code not in clubs[seasons[index - 1]]
+        for index, season in enumerate(seasons)
+        for code in clubs[season]
+    }
+    codes = sorted({code for members in clubs.values() for code in members})
+    position = {code: i for i, code in enumerate(codes)}
+    names: dict[int, str] = {}
+    for row in fixture_rows:
+        names[row[4]], names[row[5]] = row[6], row[7]
+
+    def nan_if_none(value):
+        return np.nan if value is None else float(value)
+
+    data = Matches(
+        season=np.array([r[0] for r in fixture_rows], dtype=object),
+        fixture=np.array([r[1] for r in fixture_rows], dtype=int),
+        gameweek=np.array([-1 if r[2] is None else r[2] for r in fixture_rows], dtype=int),
+        kickoff=np.array([_days(r[3]) for r in fixture_rows], dtype=float),
+        home=np.array([position[r[4]] for r in fixture_rows], dtype=int),
+        away=np.array([position[r[5]] for r in fixture_rows], dtype=int),
+        home_goals=np.array([nan_if_none(r[8]) for r in fixture_rows]),
+        away_goals=np.array([nan_if_none(r[9]) for r in fixture_rows]),
+        home_xg=np.array([xg.get((r[0], r[1], True), np.nan) for r in fixture_rows]),
+        away_xg=np.array([xg.get((r[0], r[1], False), np.nan) for r in fixture_rows]),
+        home_promoted=np.array([promoted[(r[0], r[4])] for r in fixture_rows], dtype=float),
+        away_promoted=np.array([promoted[(r[0], r[5])] for r in fixture_rows], dtype=float),
+        done=np.array(
+            [bool(r[10]) and r[8] is not None and r[9] is not None for r in fixture_rows], dtype=bool
+        ),
+        codes=codes,
+        names=names,
+    )
+    recorded = {(season, gw): _days(moment) for season, gw, moment in deadline_rows if moment}
+    for season, gameweek in {(s, g) for s, g in zip(data.season, data.gameweek) if g > 0}:
+        if (season, gameweek) in recorded:
+            data.deadlines[(season, gameweek)] = recorded[(season, gameweek)]
+        else:
+            first = data.kickoff[(data.season == season) & (data.gameweek == gameweek)].min()
+            data.deadlines[(season, gameweek)] = first - ARCHIVE_DEADLINE_LEAD.total_seconds() / 86400
+    return data
+
+
+def load_matches(conn) -> Matches:
+    fixture_rows = conn.execute(
+        """
+        select f.season, f.id, f.gameweek, f.kickoff_time, th.code, ta.code,
+            th.short_name, ta.short_name, f.team_h_score, f.team_a_score,
+            (f.finished or f.finished_provisional)
+        from fixtures f
+        join teams th on th.season = f.season and th.id = f.team_h
+        join teams ta on ta.season = f.season and ta.id = f.team_a
+        where f.kickoff_time is not null
+        """
+    ).fetchall()
+    # A side's expected goals are its players' total for that fixture. Doubles
+    # carry no fixture id per player, so those matches fall back to goals.
+    xg_rows = conn.execute(
+        """
+        select season, fixture_id, was_home, sum(expected_goals)
+        from player_gameweek_stats
+        where fixture_id is not null and was_home is not null and expected_goals is not null
+        group by season, fixture_id, was_home
+        """
+    ).fetchall()
+    deadline_rows = conn.execute(
+        "select season, id, deadline_time from gameweeks where deadline_time is not null"
+    ).fetchall()
+    return build_matches(fixture_rows, xg_rows, deadline_rows)
+
+
+# --- model -------------------------------------------------------------------
+
+
+def _features(n_clubs: int, attack, defence, home, promoted_attack, promoted_defence) -> np.ndarray:
+    rows = np.arange(len(attack))
+    X = np.zeros((len(attack), 2 * n_clubs + 3))
+    X[:, 0] = home * SCALE
+    X[rows, 1 + attack] = 1.0
+    X[rows, 1 + n_clubs + defence] = 1.0
+    X[:, -2] = promoted_attack * SCALE
+    X[:, -1] = promoted_defence * SCALE
+    return X
+
+
+def _sides(data: Matches, index: np.ndarray) -> np.ndarray:
+    """Design rows: first every home side, then every away side."""
+    n = len(data.codes)
+    return np.vstack([
+        _features(n, data.home[index], data.away[index], np.ones(len(index)),
+                  data.home_promoted[index], data.away_promoted[index]),
+        _features(n, data.away[index], data.home[index], np.zeros(len(index)),
+                  data.away_promoted[index], data.home_promoted[index]),
+    ])
+
+
+def _target(goals: np.ndarray, xg: np.ndarray, weight: float) -> np.ndarray:
+    known = ~np.isnan(xg)
+    return np.where(known, weight * np.nan_to_num(xg) + (1 - weight) * goals, goals)
+
+
+def usable(data: Matches, cutoff: float, half_life: float | None = None) -> np.ndarray:
+    """Finished matches whose results were available before `cutoff`."""
+    mask = data.done & (data.kickoff + RESULT_DELAY_DAYS <= cutoff)
+    if half_life is not None:
+        mask &= cutoff - data.kickoff <= WINDOW_HALF_LIVES * half_life
+    return mask
+
+
+def fit(data: Matches, cutoff: float, config: dict):
+    """Fit the ratings on every match known at `cutoff`; None if there are none."""
+    from sklearn.linear_model import PoissonRegressor
+
+    index = np.flatnonzero(usable(data, cutoff, config["half_life"]))
+    if len(index) == 0:
+        return None
+    X = _sides(data, index)
+    y = np.concatenate([
+        _target(data.home_goals[index], data.home_xg[index], config["xg_weight"]),
+        _target(data.away_goals[index], data.away_xg[index], config["xg_weight"]),
+    ])
+    age = cutoff - np.concatenate([data.kickoff[index], data.kickoff[index]])
+    weight = 0.5 ** (age / config["half_life"])
+    model = PoissonRegressor(alpha=config["alpha"], max_iter=1000, tol=1e-7)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        model.fit(X, y, sample_weight=weight)
+    return model
+
+
+def expected_goals(model, data: Matches, index: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    rates = model.predict(_sides(data, index))
+    return rates[: len(index)], rates[len(index):]
+
+
+def baseline_goals(data: Matches, cutoff: float, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """The plain league average over the previous year's known results."""
+    recent = usable(data, cutoff) & (cutoff - data.kickoff <= BASELINE_DAYS)
+    home = data.home_goals[recent].mean() if recent.any() else 1.5
+    away = data.away_goals[recent].mean() if recent.any() else 1.2
+    return np.full(count, home), np.full(count, away)
+
+
+def probabilities(home_rate: np.ndarray, away_rate: np.ndarray) -> dict[str, np.ndarray]:
+    """Win/draw/loss and clean-sheet chances from two Poisson scorelines."""
+    goals = np.arange(MAX_GOALS + 1)
+    home = poisson.pmf(goals[None, :], np.asarray(home_rate)[:, None])
+    away = poisson.pmf(goals[None, :], np.asarray(away_rate)[:, None])
+    joint = home[:, :, None] * away[:, None, :]
+    joint /= joint.sum(axis=(1, 2), keepdims=True)
+    above = np.tril(np.ones((MAX_GOALS + 1, MAX_GOALS + 1)), -1)
+    return {
+        "home": (joint * above).sum(axis=(1, 2)),
+        "draw": np.trace(joint, axis1=1, axis2=2),
+        "away": (joint * above.T).sum(axis=(1, 2)),
+        "home_clean_sheet": joint[:, :, 0].sum(axis=1),
+        "away_clean_sheet": joint[:, 0, :].sum(axis=1),
+    }
+
+
+# --- evaluation --------------------------------------------------------------
+
+
+def losses(home_rate, away_rate, home_goals, away_goals) -> dict[str, np.ndarray]:
+    """Per-match losses: lower is better for each."""
+    p = probabilities(home_rate, away_rate)
+    outcome = np.where(home_goals > away_goals, 0, np.where(home_goals == away_goals, 1, 2))
+    stacked = np.stack([p["home"], p["draw"], p["away"]], axis=1)
+    observed = np.eye(3)[outcome]
+    home_cs, away_cs = (away_goals == 0).astype(float), (home_goals == 0).astype(float)
+    tiny = 1e-12
+    return {
+        "goals_log_loss": -(poisson.logpmf(home_goals, home_rate) + poisson.logpmf(away_goals, away_rate)) / 2,
+        "result_log_loss": -np.log(np.maximum(stacked[np.arange(len(outcome)), outcome], tiny)),
+        "result_brier": ((stacked - observed) ** 2).sum(axis=1),
+        "clean_sheet_brier": ((p["home_clean_sheet"] - home_cs) ** 2 + (p["away_clean_sheet"] - away_cs) ** 2) / 2,
+        "clean_sheet_log_loss": -(
+            np.log(np.maximum(np.where(home_cs == 1, p["home_clean_sheet"], 1 - p["home_clean_sheet"]), tiny))
+            + np.log(np.maximum(np.where(away_cs == 1, p["away_clean_sheet"], 1 - p["away_clean_sheet"]), tiny))
+        ) / 2,
+    }
+
+
+def walk_forward(data: Matches, season: str, config: dict) -> dict:
+    """Predict each gameweek of `season` from a fit made at its deadline."""
+    weeks = sorted({int(g) for g in data.gameweek[(data.season == season) & data.done] if g > 0})
+    parts = {"index": [], "gameweek": [], "model": [], "baseline": []}
+    for gameweek in weeks:
+        cutoff = data.deadlines[(season, gameweek)]
+        index = np.flatnonzero((data.season == season) & (data.gameweek == gameweek) & data.done)
+        model = fit(data, cutoff, config)
+        if model is None:
+            continue
+        parts["index"].append(index)
+        parts["gameweek"].append(np.full(len(index), gameweek))
+        parts["model"].append(np.stack(expected_goals(model, data, index), axis=1))
+        parts["baseline"].append(np.stack(baseline_goals(data, cutoff, len(index)), axis=1))
+    if not parts["index"]:
+        return {"matches": 0}
+    index = np.concatenate(parts["index"])
+    return {
+        "matches": len(index),
+        "index": index,
+        "gameweek": np.concatenate(parts["gameweek"]),
+        "model": np.concatenate(parts["model"]),
+        "baseline": np.concatenate(parts["baseline"]),
+    }
+
+
+def _gameweek_interval(difference: np.ndarray, gameweek: np.ndarray, seed: int = 0) -> list[float]:
+    """95% interval for a mean difference, resampling whole gameweeks."""
+    weeks = np.unique(gameweek)
+    sums = np.array([difference[gameweek == w].sum() for w in weeks])
+    counts = np.array([(gameweek == w).sum() for w in weeks])
+    rng = np.random.default_rng(seed)
+    draws = rng.integers(0, len(weeks), size=(BOOTSTRAP_SAMPLES, len(weeks)))
+    means = sums[draws].sum(axis=1) / counts[draws].sum(axis=1)
+    return [round(float(np.percentile(means, 2.5)), 4), round(float(np.percentile(means, 97.5)), 4)]
+
+
+def summarize(data: Matches, run: dict) -> dict:
+    if not run.get("matches"):
+        return {"matches": 0}
+    index = run["index"]
+    goals = data.home_goals[index], data.away_goals[index]
+    model = losses(run["model"][:, 0], run["model"][:, 1], *goals)
+    base = losses(run["baseline"][:, 0], run["baseline"][:, 1], *goals)
+    result = {"matches": run["matches"], "gameweeks": len(np.unique(run["gameweek"]))}
+    for name in model:
+        difference = model[name] - base[name]
+        result[name] = {
+            "model": round(float(model[name].mean()), 4),
+            "baseline": round(float(base[name].mean()), 4),
+            "difference": round(float(difference.mean()), 4),
+            "interval": _gameweek_interval(difference, run["gameweek"]),
+        }
+    xg_known = ~np.isnan(data.home_xg[index]) & ~np.isnan(data.away_xg[index])
+    if xg_known.any():
+        predicted = run["model"][xg_known].ravel()
+        actual = np.stack([data.home_xg[index][xg_known], data.away_xg[index][xg_known]], axis=1).ravel()
+        result["expected_goals_mae"] = round(float(np.abs(predicted - actual).mean()), 4)
+    return result
+
+
+def calibration(data: Matches, runs: list[dict]) -> dict:
+    """Predicted against observed clean-sheet and home-win rates, in bins."""
+    predicted_cs, observed_cs, predicted_win, observed_win = [], [], [], []
+    for run in runs:
+        if not run.get("matches"):
+            continue
+        index = run["index"]
+        p = probabilities(run["model"][:, 0], run["model"][:, 1])
+        home_goals, away_goals = data.home_goals[index], data.away_goals[index]
+        predicted_cs += [p["home_clean_sheet"], p["away_clean_sheet"]]
+        observed_cs += [away_goals == 0, home_goals == 0]
+        predicted_win.append(p["home"])
+        observed_win.append(home_goals > away_goals)
+
+    def bins(predicted, observed):
+        predicted, observed = np.concatenate(predicted), np.concatenate(observed).astype(float)
+        table = []
+        for low in np.arange(0, 1, 0.1):
+            mask = (predicted >= low) & (predicted < low + 0.1)
+            if mask.sum():
+                table.append({
+                    "bin": f"{low:.1f}-{low + 0.1:.1f}",
+                    "count": int(mask.sum()),
+                    "predicted": round(float(predicted[mask].mean()), 3),
+                    "observed": round(float(observed[mask].mean()), 3),
+                })
+        return table
+
+    if not predicted_cs:
+        return {}
+    return {"clean_sheet": bins(predicted_cs, observed_cs), "home_win": bins(predicted_win, observed_win)}
+
+
+def gate(holdout: dict, current: dict) -> dict:
+    """The model is usable downstream only if it beats the average where it counts."""
+    checks = {
+        "holdout_goals": holdout.get("goals_log_loss", {}).get("difference", 1) < 0,
+        "holdout_results": holdout.get("result_log_loss", {}).get("difference", 1) < 0,
+        "holdout_clean_sheets": holdout.get("clean_sheet_brier", {}).get("difference", 1) < 0,
+        "current_goals_no_worse": current.get("goals_log_loss", {}).get("difference", 1) <= 0,
+    }
+    return {"passed": all(checks.values()), "checks": checks}
+
+
+def _validation_loss(data: Matches, config: dict, seasons) -> dict:
+    total, count = 0.0, 0
+    for season in seasons:
+        run = walk_forward(data, season, config)
+        if run.get("matches"):
+            index = run["index"]
+            loss = losses(run["model"][:, 0], run["model"][:, 1], data.home_goals[index], data.away_goals[index])
+            total += float(loss["goals_log_loss"].sum())
+            count += run["matches"]
+    return {**config, "goals_log_loss": round(total / count, 5) if count else None}
+
+
+def select(data: Matches, seasons=VALIDATION, grid=GRID, jobs: int = -1) -> tuple[dict, list[dict]]:
+    """Lowest mean goals log loss over the validation seasons."""
+    from joblib import Parallel, delayed
+
+    configs = [dict(zip(grid, values)) for values in product(*grid.values())]
+    results = Parallel(n_jobs=jobs)(delayed(_validation_loss)(data, config, seasons) for config in configs)
+    best = min((r for r in results if r["goals_log_loss"] is not None), key=lambda r: r["goals_log_loss"])
+    return {name: best[name] for name in grid}, results
+
+
+def evaluate(data: Matches, current: str, config: dict | None = None, search: bool = True) -> dict:
+    selection = None
+    if search:
+        chosen, results = select(data)
+        selection = {
+            "criterion": "mean goals log loss over validation seasons",
+            "seasons": list(VALIDATION),
+            "selected": chosen,
+            "results": sorted(results, key=lambda r: r["goals_log_loss"] or 99),
+        }
+        config = config or chosen
+    config = config or CONFIG
+    runs = {season: walk_forward(data, season, config) for season in (*VALIDATION, HOLDOUT, current)}
+    report = {
+        "model": MODEL_NAME,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "config": config,
+        "selection": selection,
+        "validation": {season: summarize(data, runs[season]) for season in VALIDATION},
+        "holdout": {"season": HOLDOUT, **summarize(data, runs[HOLDOUT])},
+        "current": {"season": current, **summarize(data, runs[current])},
+        "calibration": calibration(data, [runs[HOLDOUT], runs[current]]),
+    }
+    report["gate"] = gate(report["holdout"], report["current"])
+    return report
+
+
+# --- forecasts ---------------------------------------------------------------
+
+
+def open_gameweek(data: Matches, season: str, now: float) -> int | None:
+    upcoming = [gw for (s, gw), deadline in data.deadlines.items() if s == season and deadline > now]
+    return min(upcoming) if upcoming else None
+
+
+def forecast(data: Matches, season: str, first: int, last: int, now: float, config: dict = CONFIG) -> list[dict]:
+    """Fixture forecasts for gameweeks first..last, fitted on everything known now."""
+    model = fit(data, now, config)
+    index = np.flatnonzero(
+        (data.season == season) & (data.gameweek >= first) & (data.gameweek <= last) & ~data.done
+    )
+    if model is None or len(index) == 0:
+        return []
+    home_rate, away_rate = expected_goals(model, data, index)
+    p = probabilities(home_rate, away_rate)
+    rows = []
+    for i, position in enumerate(index):
+        rows.append({
+            "season": season,
+            "gameweek": int(data.gameweek[position]),
+            "fixture_id": int(data.fixture[position]),
+            "home": data.names[data.codes[data.home[position]]],
+            "away": data.names[data.codes[data.away[position]]],
+            "home_goals": round(float(home_rate[i]), 3),
+            "away_goals": round(float(away_rate[i]), 3),
+            "p_home": round(float(p["home"][i]), 4),
+            "p_draw": round(float(p["draw"][i]), 4),
+            "p_away": round(float(p["away"][i]), 4),
+            "home_clean_sheet": round(float(p["home_clean_sheet"][i]), 4),
+            "away_clean_sheet": round(float(p["away_clean_sheet"][i]), 4),
+        })
+    return sorted(rows, key=lambda r: (r["gameweek"], r["home"]))
+
+
+def ratings(data: Matches, season: str, now: float, config: dict = CONFIG) -> list[dict]:
+    """Each current club's goals multiplier for and against an average side."""
+    model = fit(data, now, config)
+    if model is None:
+        return []
+    n = len(data.codes)
+    coef = model.coef_
+    in_season = data.season == season
+    members = sorted({int(c) for c in np.concatenate([data.home[in_season], data.away[in_season]])})
+    rows = []
+    for position in members:
+        promoted = bool(
+            data.home_promoted[(data.season == season) & (data.home == position)].max(initial=0)
+        )
+        shift = coef[-2] * SCALE if promoted else 0.0
+        concede = coef[-1] * SCALE if promoted else 0.0
+        rows.append({
+            "club": data.names[data.codes[position]],
+            "attack": round(float(np.exp(coef[1 + position] + shift)), 3),
+            "defence": round(float(np.exp(coef[1 + n + position] + concede)), 3),
+        })
+    return sorted(rows, key=lambda r: r["attack"] / r["defence"], reverse=True)
+
+
+# --- shadow record -----------------------------------------------------------
+
+SAVE_HORIZON = 6
+
+
+def record_forecasts(conn, season: str, rows: list[dict], model: str = MODEL_NAME) -> dict:
+    """Keep the latest pre-deadline forecast for the open deadline. The caller commits."""
+    from fpl_nexus.evaluate.ledger import open_deadline
+
+    deadline = open_deadline(conn, season)
+    if deadline is None or datetime.now(UTC) >= deadline[1]:
+        return {"recorded": 0, "reason": "no open deadline"}
+    deadline_gw = deadline[0]
+    rows = [r for r in rows if r["gameweek"] >= deadline_gw]
+    conn.execute(
+        "delete from match_forecasts where season = %s and deadline_gw = %s and model = %s",
+        (season, deadline_gw, model),
+    )
+    conn.cursor().executemany(
+        """
+        insert into match_forecasts (season, deadline_gw, model, fixture_id, gameweek,
+            home_goals, away_goals, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet)
+        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        [
+            (season, deadline_gw, model, r["fixture_id"], r["gameweek"], r["home_goals"],
+             r["away_goals"], r["p_home"], r["p_draw"], r["p_away"], r["home_clean_sheet"],
+             r["away_clean_sheet"])
+            for r in rows
+        ],
+    )
+    return {"recorded": len(rows), "deadline_gw": deadline_gw}
+
+
+def score_recorded(conn, data: Matches, season: str, gameweek: int, model: str = MODEL_NAME) -> dict:
+    """Score the forecasts saved before `gameweek`'s deadline against the average."""
+    saved = {
+        fixture: (float(home), float(away))
+        for fixture, home, away in conn.execute(
+            "select fixture_id, home_goals, away_goals from match_forecasts"
+            " where season = %s and deadline_gw = %s and model = %s and gameweek = %s",
+            (season, gameweek, model, gameweek),
+        )
+    }
+    index = np.array([
+        i for i in np.flatnonzero((data.season == season) & (data.gameweek == gameweek) & data.done)
+        if int(data.fixture[i]) in saved
+    ], dtype=int)
+    if len(index) == 0:
+        return {"matches": 0}
+    rates = np.array([saved[int(data.fixture[i])] for i in index])
+    run = {
+        "matches": len(index),
+        "index": index,
+        "gameweek": np.full(len(index), gameweek),
+        "model": rates,
+        "baseline": np.stack(baseline_goals(data, data.deadlines[(season, gameweek)], len(index)), axis=1),
+    }
+    return summarize(data, run)
+
+
+# --- command line ------------------------------------------------------------
+
+
+def _print_summary(name: str, summary: dict) -> None:
+    if not summary.get("matches"):
+        print(f"{name}: no matches")
+        return
+    print(f"{name}: {summary['matches']} matches over {summary['gameweeks']} gameweeks")
+    for metric in ("goals_log_loss", "result_log_loss", "result_brier", "clean_sheet_brier", "clean_sheet_log_loss"):
+        m = summary[metric]
+        print(f"  {metric:<22} model {m['model']:.4f}  average {m['baseline']:.4f}  "
+              f"difference {m['difference']:+.4f}  95% {m['interval']}")
+    if "expected_goals_mae" in summary:
+        print(f"  expected goals error (vs recorded xG): {summary['expected_goals_mae']:.3f}")
+
+
+def main() -> None:
+    from fpl_nexus.db.connection import get_connection
+
+    parser = argparse.ArgumentParser(description="FPL Nexus match model.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("evaluate", help="select settings, test them and save the report")
+    run.add_argument("--no-search", action="store_true", help="evaluate CONFIG without the grid search")
+    show = sub.add_parser("predict", help="forecast upcoming fixtures")
+    show.add_argument("--gameweeks", type=int, default=1, help="how many gameweeks to show")
+    show.add_argument("--ratings", action="store_true", help="also show club ratings")
+    show.add_argument("--save", action="store_true",
+                      help=f"record the next {SAVE_HORIZON} gameweeks' forecasts for the open deadline")
+    grade = sub.add_parser("score", help="score saved forecasts for a played gameweek")
+    grade.add_argument("--gameweek", type=int, required=True)
+    args = parser.parse_args()
+
+    with get_connection() as conn:
+        data = load_matches(conn)
+        season = conn.execute("select max(season) from gameweeks").fetchone()[0]
+
+    if args.command == "evaluate":
+        if not args.no_search:
+            print(f"Comparing {len(list(product(*GRID.values())))} settings on {', '.join(VALIDATION)}...", flush=True)
+        report = evaluate(data, season, search=not args.no_search)
+        if report["selection"] and report["selection"]["selected"] != CONFIG:
+            print(f"NOTE: selection chose {report['selection']['selected']}; CONFIG is {CONFIG}.")
+        print(f"Settings: {report['config']}")
+        for name, summary in report["validation"].items():
+            _print_summary(f"Validation {name}", summary)
+        _print_summary(f"Held out {HOLDOUT}", report["holdout"])
+        _print_summary(f"Current {season}", report["current"])
+        print(f"Gate: {'PASSED' if report['gate']['passed'] else 'FAILED'} {report['gate']['checks']}")
+        path = Path(MODEL_DIR) / REPORT
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"Report saved to {path}")
+        return
+
+    if args.command == "score":
+        with get_connection() as conn:
+            _print_summary(f"GW{args.gameweek} saved forecasts", score_recorded(conn, data, season, args.gameweek))
+        return
+
+    now = _days(datetime.now(UTC))
+    first = open_gameweek(data, season, now)
+    if first is None:
+        print("No upcoming deadline.")
+        return
+    rows = forecast(data, season, first, first + args.gameweeks - 1, now)
+    print(f"{MODEL_NAME} {CONFIG}")
+    print(f"{'GW':>3}  {'fixture':<11}{'goals':>11}{'home':>7}{'draw':>7}{'away':>7}{'CS home':>9}{'CS away':>9}")
+    for r in rows:
+        print(f"{r['gameweek']:>3}  {r['home'] + ' v ' + r['away']:<11}"
+              f"{r['home_goals']:>5.2f}-{r['away_goals']:<5.2f}{r['p_home']:>7.0%}{r['p_draw']:>7.0%}"
+              f"{r['p_away']:>7.0%}{r['home_clean_sheet']:>9.0%}{r['away_clean_sheet']:>9.0%}")
+    if args.save:
+        saved = forecast(data, season, first, first + SAVE_HORIZON - 1, now)
+        with get_connection() as conn:
+            result = record_forecasts(conn, season, saved)
+            conn.commit()
+        print(f"\nSaved: {result}")
+    if args.ratings:
+        print("\nClub ratings (goals multiplier vs an average side; defence: higher concedes more)")
+        for r in ratings(data, season, now):
+            print(f"  {r['club']:<4} attack {r['attack']:.2f}  defence {r['defence']:.2f}")
+
+
+if __name__ == "__main__":
+    main()

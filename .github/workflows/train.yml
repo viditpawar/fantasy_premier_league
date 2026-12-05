@@ -37,6 +37,13 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           IF_STALE: ${{ github.event_name != 'workflow_dispatch' && '--if-stale' || '' }}
         run: python -m fpl_nexus.advisor --train $IF_STALE
+      # FPL Nexus match model, in shadow: record this deadline's fixture
+      # forecasts so they can be scored once played. Never blocks training.
+      - name: Record match forecasts (shadow)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.match predict --save
       - name: Save model and full evaluation report
         if: success()
         uses: actions/upload-artifact@v4

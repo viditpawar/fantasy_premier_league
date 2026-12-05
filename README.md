@@ -422,6 +422,28 @@ Parameter selection uses the season before the held-out test: with data from 202
 
 The [model audit](docs/model-audit.md) covers the repaired data, measured results and remaining limits. The [GW8 investigation](docs/gameweek-8-review.md) explains the model checks and bench-review fixes.
 
+## The match model (FPL Nexus, in shadow)
+
+The first FPL Nexus component forecasts every fixture: each side's expected goals, the chances of a home win, draw and away win, and each side's clean-sheet chance. It does not change advice yet; later phases build player predictions on it.
+
+Each club has an attack and a defence rating, fitted as a Poisson regression to every match known before the deadline. Recent matches count more (a 120-day half-life), the target blends 75% expected goals with 25% goals, and newly promoted clubs share a common adjustment until their own results take over.
+
+```powershell
+python -m fpl_nexus.models.match predict --ratings     # next gameweek's fixtures and club ratings
+python -m fpl_nexus.models.match predict --save        # also record them for the open deadline
+python -m fpl_nexus.models.match score --gameweek 15   # score saved forecasts once played
+python -m fpl_nexus.models.match evaluate              # rerun selection and tests (a few minutes)
+```
+
+The settings were chosen on 2022-23 to 2024-25 only. Every gameweek is forecast from a fit made at its deadline, against the plain league average:
+
+| Season | Goals log loss | Result log loss | Clean-sheet Brier |
+| --- | ---: | ---: | ---: |
+| 2025-26, held out | 1.449 vs 1.474 | 1.040 vs 1.084 | 0.183 vs 0.190 |
+| 2026-27, GW1–14 | 1.476 vs 1.505 | 1.040 vs 1.083 | 0.197 vs 0.202 |
+
+Lower is better. On 2025-26 every 95% interval (resampling whole gameweeks) excludes zero; this season's clean-sheet interval does not yet. The training workflow records each deadline's forecasts in `match_forecasts`, so the model also gets a true forward test.
+
 ## What “live” means here
 
 The match centre reloads the latest **warehouse snapshot** every minute. Ingestion normally runs every **two hours**, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
@@ -497,6 +519,7 @@ src/fpl_nexus/
   ingest/               Current-season ingestion and historical backfills
   db/                   Connections, schema and read-only views
   evaluate/             Prediction ledger and gameweek scoring
+  models/               FPL Nexus models: the match model (phase 1)
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans

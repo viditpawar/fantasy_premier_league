@@ -27,12 +27,37 @@ ARCHIVE_SUMMED = (*ADDITIVE_STATS, *UNDERLYING_STATS, "xP")
 HISTORICAL_COLUMNS = (*COLUMNS, "fpl_xp")
 
 
+# Stats FPL began publishing part-way through a season. Before that, the
+# archive stores 0 for every player (2022-23 GW1-15 for expected stats and
+# starts), which must not be read as "no chances created".
+LATE_STATS = ("expected_goals", "expected_assists", *UNDERLYING_STATS)
+
+
+def blank_unrecorded(frame: pd.DataFrame) -> pd.DataFrame:
+    """Mark a late-introduced stat unknown in gameweeks where it was not recorded.
+
+    A gameweek in which matches were played but a stat totals exactly zero
+    across every player did not record it: no real gameweek has zero starts
+    or zero expected goals.
+    """
+    frame = frame.copy()
+    played = pd.to_numeric(frame["minutes"], errors="coerce").groupby(frame["GW"]).transform("sum") > 0
+    for name in LATE_STATS:
+        if name not in frame:
+            continue
+        values = pd.to_numeric(frame[name], errors="coerce")
+        total = values.fillna(0).groupby(frame["GW"]).transform("sum")
+        frame[name] = frame[name].astype(object).where(~(played & (total == 0)), None)
+    return frame
+
+
 def aggregate_gameweeks(frame: pd.DataFrame) -> list[SimpleNamespace]:
     """The archive is per fixture; our fact table is per gameweek.
 
     Upserting each match independently used to overwrite the first half of a
     double. Sum match facts and retain the last snapshot for price/ownership.
     """
+    frame = blank_unrecorded(frame)
     records = frame.drop_duplicates(subset=["element", "GW", "fixture"], keep="last")
     if "kickoff_time" in records.columns:
         records = records.sort_values("kickoff_time")

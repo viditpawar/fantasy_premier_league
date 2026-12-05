@@ -180,3 +180,21 @@ def test_live_ingest_stores_underlying_stats():
     # The live ingest keeps the first price captured after the deadline.
     assert "value = COALESCE(player_gameweek_stats.value, EXCLUDED.value)" in sql
     assert "defensive_contribution = EXCLUDED.defensive_contribution" in sql
+
+
+def test_stats_not_yet_published_are_unknown_not_zero():
+    # 2022-23 GW1-15: FPL had not started expected stats; the archive says 0.
+    frame = pd.DataFrame(
+        [
+            archive_row(1, 6, GW=3, expected_goals="0", expected_assists="0", starts=0),
+            {**archive_row(2, 2, GW=3, expected_goals="0", expected_assists="0", starts=0), "element": 2},
+            archive_row(3, 5, GW=16, expected_goals="0.4", expected_assists="0", starts=1),
+            {**archive_row(4, 1, GW=16, expected_goals="0", expected_assists="0.2", starts=0), "element": 2},
+        ]
+    )
+    rows = {(r.element, r.GW): r for r in aggregate_gameweeks(frame)}
+    early = rows[(1, 3)]
+    assert early.expected_goals is None and early.expected_assists is None and early.starts is None
+    # Once recorded, a genuine zero for one player stays zero.
+    assert rows[(2, 16)].expected_goals == 0 and rows[(2, 16)].starts == 0
+    assert rows[(1, 16)].expected_goals == pytest.approx(0.4)
