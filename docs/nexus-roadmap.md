@@ -62,7 +62,7 @@ web/                   Dashboard (Next.js)
 | **0. Foundation** | Rename; ingest defensive contributions, starts and expected goals conceded; prediction ledger; per-match exposure beside every lineup | Done in December 2026 (see below) |
 | **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Done in December 2026 (see below) |
 | **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Done in December 2026 (see below) |
-| **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Simulated means agree with Phase 2; distributions calibrated |
+| **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Done in December 2026 (see below) |
 | **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Plans are legal and re-scored by simulation |
 | **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Nexus takes over only if it wins |
 | **6. News and agents** | Team news from FPL, RSS and Codex web search; local embeddings in pgvector; news, injury, rotation, captaincy, transfer and verification agents with a supervisor | Ablation shows news improves start-probability calibration |
@@ -116,24 +116,60 @@ web/                   Dashboard (Next.js)
 - `fpl_nexus.models.components`: estimators for minutes (0 / 1-59 / 60+ classifier),
   goal and assist shares, clean sheets, goals conceded, saves, defensive contribution,
   bonus and cards. Rates are shrunk towards position averages known at the deadline.
-  Goal and assist shares use a price-based prior, reset to the actual average. Assists
-  are rescaled because FPL credits assists that xA misses.
+  Goal and assist shares use a price-based prior, reset to the actual average, and are
+  converted from xG/xA to FPL goals and assists by position (forwards finish above
+  their xG, defenders below; FPL credits assists that xA misses). Each club's shares
+  are then scaled per match so its players' expected goals add up to the share of
+  club goals that players score (phase 3 needed this; checked on 2022-23 to 2024-25).
 - `fpl_nexus.models.nexus` (`nexus-components-v1`): expected points per fixture with the
   match model's walk-forward rates, an evaluation against `learned-hgb-v3`, and live
   forecasts recorded in the ledger as `nexus` (daily in the training workflow).
 - Settings: shrinkage strengths 10 (shares) and 20 (per-90 rates), tuned on 2022-23 to
   2024-25 by deviance given actual minutes. History half-life 180 days, 75% xG.
   Defensive dispersion is not tuned: that data exists only from 2025-26.
-- Calibration, 2025-26 held out (predicted vs actual totals): goals 1,004 vs 975,
-  assists 904 vs 916, clean sheets 2,147 vs 2,185, defensive hits 1,321 vs 1,382, save
-  points 463 vs 439, bonus 2,444 vs 2,346, all points 33,476 vs 33,442. Minutes log
+- Calibration, 2025-26 held out (predicted vs actual totals): goals 996 vs 975,
+  assists 906 vs 916, clean sheets 2,147 vs 2,185, defensive hits 1,321 vs 1,382, save
+  points 463 vs 439, bonus 2,444 vs 2,346, all points 33,430 vs 33,442. Minutes log
   loss 0.448 against 0.575 for recent-appearance shares. Points by predicted band
   track actual from 0 to 5 points.
 - Head-to-head on identical examples: level with `learned-hgb-v3` (2025-26 MAE 0.967
-  vs 0.976, top-five 4.40 vs 4.37 points per pick; this season 1.157 vs 1.162 and
-  4.40 vs 4.44). Both intervals for the top-five difference span zero. Nexus does not
+  vs 0.976, top-five 4.32 vs 4.37 points per pick; this season 1.161 vs 1.162 and
+  4.46 vs 4.44). Both intervals for the top-five difference span zero. Nexus does not
   advise yet.
 - Known gaps: this season's clean sheets are 17% under-predicted (fewer goals than xG,
   a match-model effect). Bonus is about 4% high, and nothing yet varies it with the
   fixture. Minutes ignore news until phase 6; availability is applied when scoring,
   as for the learned model.
+
+## Phase 3 status (December 2026)
+
+- `fpl_nexus.simulate` (`nexus-sim-v1`): `engine` simulates every match jointly from the
+  phase 2 inputs; `bps` fits the BPS amounts per event at each deadline (least squares,
+  last year, by position) and each player's own BPS rate; `report` has the calibration
+  backtest and the live `squad` and `top` views.
+- Design choices, each found by checking simulated means against phase 2:
+  - Lineups use ordered systematic sampling. Independent draws put 7 to 16 players
+    on the pitch; now every player keeps his three minute chances and about eleven
+    start.
+  - Goals go by share × minutes played, timed inside the scorer's spell. Weights by
+    instant on-pitch status overflowed because 60+ starters and late substitutes
+    overlap.
+  - Each club's shares are scaled per match (`components.club_weights`). Its goal
+    shares had added up to anywhere from 0.76 to 1.16 of its goals.
+  - Bonus follows FPL's tie rule: ties make 6.36 bonus points per match on average,
+    not 6.
+- Calibration (players likely to play), 2025-26 held out / this season: 80.5% / 80.0%
+  of actual points inside the 10-90% range; blank Brier 0.202 / 0.204 against 0.225
+  for the base rate, calibrated in every band; haul Brier 0.040 / 0.039 against
+  0.042 / 0.040. A club's actual points total varies 0.99 / 1.16 times as much as
+  simulated, and about 2.1 / 2.5 times as much as if players were independent.
+- Per player, simulated means agree with phase 2 within a few tenths (GW15: Haaland
+  5.50 vs 5.59, B.Fernandes 5.80 vs 5.79).
+- Known gaps: hauls are about 6% under-predicted (465 vs 497 in 2025-26), mostly in the
+  top band. Bonus leans towards goalkeepers and defenders (2024-25 validation: +20-34%)
+  and away from forwards; probably because a club's BPS moves together in a match,
+  which the independent noise ignores.
+- Use of the held-out season: the per-position xG-to-FPL scale (phase 2) was suggested
+  by 2025-26 results and adopted only after it also improved 2022-23 to 2024-25. The BPS
+  shrinkage check used 2024-25. The tie rule and club scaling follow from FPL's rules and
+  internal consistency, not from tuning.

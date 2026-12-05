@@ -139,6 +139,16 @@ MINUTES_FEATURES = [
 ]
 
 
+# Actual event counts (decayed like the rest), for the bonus-points model:
+# a player's own BPS rate is what his BPS total leaves after these events.
+EVENT_COLUMNS = {
+    "goals_count": "goals", "assists_count": "assists", "cs_count": "clean_sheets",
+    "conceded_count": "goals_conceded", "red_sum": "red", "own_goals_sum": "own_goals",
+    "pen_missed_sum": "penalties_missed", "pen_saved_sum": "penalties_saved",
+}
+EVENT_COUNTS = (*EVENT_COLUMNS, "short_count", "team_goals_on")
+
+
 def _blend(actual: float, expected: float, weight: float) -> float:
     return actual if np.isnan(expected) else weight * expected + (1 - weight) * actual
 
@@ -161,7 +171,7 @@ def history_features(rows: pd.DataFrame, queries: pd.DataFrame, settings: Histor
         state = {name: 0.0 for name in (
             "exposure", "goals", "assists", "min90", "saves", "yellow", "bonus", "bps",
             "def_min90", "defensive", "full", "full_minutes", "share30_num", "share30_den",
-            "share180_num", "share180_den", "against", "count",
+            "share180_num", "share180_den", "against", "count", *EVENT_COUNTS,
         )}
         last_time = None
         recent: deque = deque(maxlen=10)
@@ -175,7 +185,8 @@ def history_features(rows: pd.DataFrame, queries: pd.DataFrame, settings: Histor
                     age = r.kickoff - last_time
                     decay, d30, d180 = exp(-LN2 * age / tau), exp(-LN2 * age / 30), exp(-LN2 * age / 180)
                     for name in ("exposure", "goals", "assists", "min90", "saves", "yellow", "bonus",
-                                 "bps", "def_min90", "defensive", "full", "full_minutes", "against", "count"):
+                                 "bps", "def_min90", "defensive", "full", "full_minutes", "against", "count",
+                                 *EVENT_COUNTS):
                         state[name] *= decay
                     state["share30_num"] *= d30
                     state["share30_den"] *= d30
@@ -205,6 +216,15 @@ def history_features(rows: pd.DataFrame, queries: pd.DataFrame, settings: Histor
                 if minutes / fixtures >= 60:
                     state["full"] += fixtures
                     state["full_minutes"] += minutes
+                elif minutes > 0:
+                    state["short_count"] += fixtures
+                for name, column in EVENT_COLUMNS.items():
+                    value = getattr(r, column)
+                    if not np.isnan(value):
+                        state[name] += value
+                # His club's goals while he played, if spread evenly over the match.
+                if not np.isnan(r.team_goals):
+                    state["team_goals_on"] += r.team_goals * min90 / fixtures
                 state["share30_num"] += min90
                 state["share30_den"] += fixtures
                 state["share180_num"] += min90
@@ -234,6 +254,7 @@ def history_features(rows: pd.DataFrame, queries: pd.DataFrame, settings: Histor
                 "bonus_sum": s["bonus"], "bps_sum": s["bps"], "def_min90": s["def_min90"],
                 "defensive_sum": s["defensive"], "full_count": s["full"],
                 "full_minutes": s["full_minutes"], "against_sum": s["against"], "count": s["count"],
+                **{name: s[name] for name in EVENT_COUNTS},
                 "m_last1": mean_minutes(1), "m_last3": mean_minutes(3), "m_last5": mean_minutes(5),
                 "m_last10": mean_minutes(10), "start_last1": start_rate(1), "start_last3": start_rate(3),
                 "start_last5": start_rate(5), "start_last10": start_rate(10),

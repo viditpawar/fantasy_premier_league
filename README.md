@@ -451,7 +451,7 @@ The second FPL Nexus phase predicts each part of a player's score separately and
 | Part | How it is estimated |
 | --- | --- |
 | Minutes | Chances of not playing, 1–59 and 60+ minutes: a gradient-boosted classifier on recent minutes, starts and price |
-| Goals and assists | The player's share of his club's goals (75% expected, 25% actual), shrunk towards a price-based position average, times the match model's expected goals for his club and his expected minutes |
+| Goals and assists | The player's share of his club's goals (75% expected, 25% actual), shrunk towards a price-based position average and converted to FPL goals and assists by position. For each match the club's shares are scaled so its players' expected goals add up to the share of club goals players score (the rest are own goals). Times the match model's expected goals for his club and his expected minutes |
 | Clean sheets, goals conceded | The match model's expected goals against, over his expected minutes |
 | Saves | His per-90 rate, scaled by this opponent against his club's usual |
 | Defensive contributions | Chance of reaching 10 (defenders) or 12 (others): a negative binomial on his per-90 rate, widened for a short record |
@@ -462,17 +462,48 @@ Everything uses only matches known at the deadline. The shrinkage strengths were
 ```powershell
 python -m fpl_nexus.models.nexus predict           # top players for the open deadline
 python -m fpl_nexus.models.nexus predict --save    # also record GW+0..5 in the prediction ledger as "nexus"
-python -m fpl_nexus.models.nexus evaluate          # head-to-head with the points model (about 15 minutes)
+python -m fpl_nexus.models.nexus evaluate          # head-to-head with the points model (about 7 minutes)
 ```
 
 Head-to-head with the points model (`learned-hgb-v3`) and five-week form on the same examples and protocol (2025-26: one fit on earlier seasons; this season: refitted before every gameweek):
 
 | Season | Error, all players | Error, regular starters | Top-five picks, points per pick |
 | --- | ---: | ---: | ---: |
-| 2025-26, held out | Nexus 0.967, model 0.976, form 1.046 | 2.309, 2.291, 2.665 | 4.40, 4.37, 3.87 |
-| 2026-27, GW1–13 | 1.157, 1.162, 1.251 | 2.352, 2.365, 2.743 | 4.40, 4.44, 4.32 |
+| 2025-26, held out | Nexus 0.967, model 0.976, form 1.046 | 2.308, 2.291, 2.665 | 4.32, 4.37, 3.87 |
+| 2026-27, GW1–13 | 1.161, 1.162, 1.251 | 2.357, 2.365, 2.743 | 4.46, 4.44, 4.32 |
 
-Nexus is level with the points model, not better: the 95% interval for the top-five difference spans about ±0.3 points per pick. Both clearly beat form. On 2025-26 the predicted totals match actual within a few percent for every part (all points: 33,476 predicted vs 33,442 scored). This season's clean sheets are 17% under-predicted, because this season has produced fewer goals than its expected goals suggest. Nothing changes the advice until Nexus wins the full backtest (phase 5).
+Nexus is level with the points model, not better: the 95% interval for the top-five difference spans about ±0.3 points per pick. Both clearly beat form. On 2025-26 the predicted totals match actual within a few percent for every part (all points: 33,430 predicted vs 33,442 scored). This season's clean sheets are 17% under-predicted, because this season has produced fewer goals than its expected goals suggest. Nothing changes the advice until Nexus wins the full backtest (phase 5).
+
+## Simulated gameweeks (FPL Nexus, in shadow)
+
+The third FPL Nexus phase turns expected points into ranges by simulating each gameweek 10,000 times. In every simulated match:
+
+- each club's goals are drawn from the match model's expected goals;
+- each club's lineup is drawn so every player keeps his own chances of no minutes, 1–59 and 60+, and about eleven start (goalkeepers drawn apart);
+- each goal goes to a player who played, weighted by his goal share and minutes, at a time inside his spell on the pitch, and an assist to a teammate likewise;
+- clean sheets and goals conceded follow from the goals scored while he was on, so teammates and opponents move together;
+- bonus goes 3-2-1 (ties as FPL does) to the top three of a simulated BPS score. The BPS amounts per event are fitted from the data and come out close to FPL's published table: a forward's goal about 26, a midfielder's 20, a defender's 15, an assist 11, a clean sheet 12, each goal conceded −4.
+
+```powershell
+python -m fpl_nexus.simulate squad      # your squad: ranges, blank and haul chances, captaincy odds, match stacking
+python -m fpl_nexus.simulate top        # highest haul chances for the open deadline
+python -m fpl_nexus.simulate evaluate   # calibration backtest (about 2 minutes)
+```
+
+`squad` reads the advisor's state file and applies FPL's current playing chances. *Blank* means 2 points or fewer, *haul* 10 or more, and the captaincy odds are each starter's chance of outscoring the rest of the XI. The stacking table shows how much of the XI's spread comes from each match.
+
+Calibration, each gameweek simulated from its deadline (players likely to play):
+
+| Check | 2025-26, held out | 2026-27, GW1–13 |
+| --- | ---: | ---: |
+| Actual points inside the 10–90% range (80% if calibrated) | 80.5% | 80.0% |
+| Blank chance: Brier (base rate) | 0.202 (0.225) | 0.204 (0.225) |
+| Haul chance: Brier (base rate) | 0.040 (0.042) | 0.039 (0.040) |
+| Hauls predicted / actual | 465 / 497 | 165 / 176 |
+| Club totals per match: actual variance / simulated | 0.99 | 1.16 |
+| Same, if players were independent | 2.10 | 2.46 |
+
+Blank chances are calibrated across the range (for example 0.55 predicted, 0.54 observed). Simulated means agree with the phase 2 expected points for each player, within a few tenths. Treating teammates as independent would understate the spread of a club's total by half, which is why stacked lineups are riskier than they look. Known gaps: hauls are about 6% under-predicted, mostly among the highest-chance attackers, and bonus leans slightly towards goalkeepers and defenders.
 
 ## What “live” means here
 
@@ -551,6 +582,7 @@ src/fpl_nexus/
   evaluate/             Prediction ledger and gameweek scoring
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2)
+  simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans

@@ -77,7 +77,7 @@ PRIOR = {
 
 
 def _rates(n, **values):
-    base = {"goal_share": 0.0, "assist_share": 0.0, "saves90": 0.0, "yellow90": 0.0, "bonus90": 0.0,
+    base = {"goal_w": 0.0, "assist_w": 0.0, "saves90": 0.0, "yellow90": 0.0, "bonus90": 0.0,
             "bps90": 0.0, "defensive90": 0.0, "defensive_shape": 100.0, "full_minutes": 90.0,
             "against_avg": 1.4}
     return pd.DataFrame({k: [values.get(k, v)] * n for k, v in base.items()})
@@ -94,7 +94,7 @@ def test_a_sure_starter_against_a_blunt_attack_keeps_a_clean_sheet():
 def test_goals_scale_with_share_team_rate_and_minutes():
     fixtures = pd.DataFrame({"position": [FWD] * 3, "team_rate": [2.0, 1.0, 2.0], "against_rate": [1.0] * 3})
     minutes = np.array([[0, 0, 1.0], [0, 0, 1.0], [1.0, 0, 0]])
-    parts = components.expected_points(fixtures, _rates(3, goal_share=0.4), minutes, PRIOR, RULES_2025)
+    parts = components.expected_points(fixtures, _rates(3, goal_w=0.4), minutes, PRIOR, RULES_2025)
     assert parts["expected_goals"].tolist() == pytest.approx([0.8, 0.4, 0.0])
     assert parts["points"].iloc[2] == 0   # a certain absence scores nothing
 
@@ -104,6 +104,7 @@ def test_shrinkage_moves_from_the_prior_to_the_record():
         "goal_share": {FWD: (np.log(0.2), 0.0)}, "assist_share": {FWD: (np.log(0.1), 0.0)},
         "per90": {name: {FWD: 0.1} for name in ("saves", "yellow", "bonus", "bps")},
         "defensive_per90": {FWD: 3.0}, "full_minutes": 88.0, "goals_per_match": 1.4,
+        "goal_scale": {FWD: 1.0}, "assist_scale": {FWD: 1.0},
     }
     frame = pd.DataFrame({
         "position": [FWD, FWD], "price": [7.0, 7.0],
@@ -123,7 +124,9 @@ def test_shrinkage_moves_from_the_prior_to_the_record():
 def _history_rows():
     base = {"fixture_count": 1, "team_goals": 2.0, "team_xg": np.nan, "goals": 1.0, "xg": np.nan,
             "assists": 0.0, "xa": np.nan, "saves": 0.0, "yellow": 0.0, "bonus": 0.0, "bps": 10.0,
-            "against_goals": 1.0, "against_xg": np.nan, "defensive": np.nan, "started": 1.0, "value": 70.0}
+            "against_goals": 1.0, "against_xg": np.nan, "defensive": np.nan, "started": 1.0, "value": 70.0,
+            "clean_sheets": 0.0, "goals_conceded": 1.0, "red": 0.0, "own_goals": 0.0, "penalties_missed": 0.0,
+            "penalties_saved": 0.0}
     return pd.DataFrame([
         {**base, "player_code": 7, "kickoff": 0.0, "minutes": 90.0},
         {**base, "player_code": 7, "kickoff": 10.0, "minutes": 30.0, "goals": 0.0},
@@ -141,6 +144,11 @@ def test_history_uses_only_results_known_at_the_query():
     assert out.loc[3, "m_last1"] == pytest.approx(30 / 90)
     assert out.loc[3, "full_last5"] == pytest.approx(0.5)
     assert out.loc[1, "price"] == pytest.approx(7.0)
+    # Actual event counts for the bonus model: one goal, one 60+ and one short appearance.
+    assert out.loc[3, "goals_count"] == pytest.approx(1)
+    assert out.loc[3, "conceded_count"] == pytest.approx(2)
+    assert out.loc[3, "short_count"] == pytest.approx(1)
+    assert out.loc[3, "full_count"] == pytest.approx(1)
 
 
 def test_history_decays_with_age():

@@ -26,6 +26,7 @@ PRIOR_WINDOW_DAYS = 730
 FALLBACK_DEFENSIVE_PER_90 = {DEF: 9.0, MID: 7.0, FWD: 3.5}
 FALLBACK_DISPERSION = 6.0
 MIN_DISPERSION_ROWS = 300
+SCALE_STRENGTH = 20.0   # goals' worth of the league ratio in each position's xG-to-FPL scale
 
 
 @dataclass(frozen=True)
@@ -83,11 +84,16 @@ def priors(rows: pd.DataFrame, cutoff: float, settings: Settings) -> dict:
     played = known[known["minutes"] > 0]
     result: dict = {"goal_share": _price_prior(played, "goals_blend"),
                     "assist_share": _price_prior(played, "assists_blend")}
-    # FPL credits assists that expected assists miss (rebounds, penalties won),
-    # so blended shares are rescaled to the league's actual totals.
-    for name, blend in (("goal_scale", "goals_blend"), ("assist_scale", "assists_blend")):
-        actual = played[name.split("_")[0] + "s"].sum()
-        result[name] = float(actual / played[blend].sum()) if played[blend].sum() > 0 else 1.0
+    # Blended shares are rescaled to actual FPL totals by position: FPL credits
+    # assists that expected assists miss (rebounds, penalties won), forwards
+    # finish above their expected goals and defenders below. A few goals'
+    # worth of the league ratio steadies positions with little data.
+    for name, blend, actual in (("goal_scale", "goals_blend", "goals"), ("assist_scale", "assists_blend", "assists")):
+        overall = played[actual].sum() / played[blend].sum() if played[blend].sum() > 0 else 1.0
+        result[name] = {
+            int(position): float((group[actual].sum() + SCALE_STRENGTH * overall) / (group[blend].sum() + SCALE_STRENGTH))
+            for position, group in played.groupby("position")
+        }
     per90 = {}
     for name in ("saves", "yellow", "red", "bonus", "bps", "own_goals", "penalties_saved", "penalties_missed"):
         per90[name] = {
@@ -99,6 +105,11 @@ def priors(rows: pd.DataFrame, cutoff: float, settings: Settings) -> dict:
     single = played[played["fixture_count"] == 1]
     clubs = single.drop_duplicates(["season", "fixture_id", "club"])
     result["goals_per_match"] = float(clubs["team_blend"].mean()) if len(clubs) else 1.4
+    # Of a club's goals, the share its players score (the rest are own goals)
+    # and the number of assists per goal: each club's shares are scaled to these.
+    team_goals = clubs["team_goals"].sum()
+    result["goals_per_team_goal"] = float(single["goals"].sum() / team_goals) if team_goals else 0.97
+    result["assists_per_team_goal"] = float(single["assists"].sum() / team_goals) if team_goals else 0.8
     result["full_minutes"] = float(full["minutes"].sum() / max((full["fixture_count"]).sum(), 1)) if len(full) else 88.0
     short = single[single["minutes"] < 60]
     result["short_minutes"] = float(short["minutes"].mean()) if len(short) else 20.0
@@ -177,6 +188,14 @@ def defensive_hit(mean: np.ndarray, threshold: np.ndarray, dispersion: np.ndarra
     return np.where(threshold > 0, nbinom.sf(threshold - 1, dispersion, p), 0.0)
 
 
+def defensive_dispersion(position: np.ndarray, rates: pd.DataFrame, prior: dict) -> np.ndarray:
+    """Negative-binomial dispersion: match-to-match spread plus the uncertainty
+    in the player's own rate (a gamma with the shape `shrunk_rates` gives)."""
+    dispersion = np.array([prior["dispersion"].get(p, FALLBACK_DISPERSION) for p in position])
+    shape = np.maximum(rates["defensive_shape"].to_numpy(), 1e-6)
+    return 1 / (1 / dispersion + 1 / shape)
+
+
 def shrunk_rates(frame: pd.DataFrame, prior: dict, settings: Settings) -> pd.DataFrame:
     """Per-player shares and per-90 rates, shrunk towards position averages."""
     position = frame["position"].to_numpy()
@@ -191,6 +210,9 @@ def shrunk_rates(frame: pd.DataFrame, prior: dict, settings: Settings) -> pd.Dat
     out = pd.DataFrame(index=frame.index)
     out["goal_share"] = (frame["goals_sum"] + k_share * price_share(prior["goal_share"])) / (frame["exposure"] + k_share)
     out["assist_share"] = (frame["assists_sum"] + k_share * price_share(prior["assist_share"])) / (frame["exposure"] + k_share)
+    # Chances per club goal while on the pitch; `club_weights` rescales them per match.
+    out["goal_w"] = np.array([prior["goal_scale"].get(p, 1.0) for p in position]) * out["goal_share"]
+    out["assist_w"] = np.array([prior["assist_scale"].get(p, 1.0) for p in position]) * out["assist_share"]
     for name, column in (("saves", "saves_sum"), ("yellow", "yellow_sum"), ("bonus", "bonus_sum"), ("bps", "bps_sum")):
         base = np.array([prior["per90"][name].get(p, 0.0) for p in position])
         out[f"{name}90"] = (frame[column] + k_rate * base) / (frame["min90"] + k_rate)
@@ -206,6 +228,35 @@ def shrunk_rates(frame: pd.DataFrame, prior: dict, settings: Settings) -> pd.Dat
     return out
 
 
+CLUB_SCALE_LIMITS = (0.5, 2.0)
+
+
+def on_pitch(rates: pd.DataFrame, minutes: np.ndarray, prior: dict) -> np.ndarray:
+    """Expected minutes on the pitch, in 90s."""
+    m_full = np.clip(rates["full_minutes"].to_numpy(), 60, 95)
+    return (minutes[:, 2] * m_full + minutes[:, 1] * prior["short_minutes"]) / 90
+
+
+def club_weights(entries: pd.DataFrame, rates: pd.DataFrame, minutes: np.ndarray, prior: dict) -> pd.DataFrame:
+    """Scale each club's goal and assist chances to add up for each match.
+
+    Shrunk shares are estimated player by player, so a club's can add up to
+    0.8 or 1.2 of its goals. Here, for each fixture, they are scaled so the
+    players' expected goals are the league's share of club goals that players
+    score (own goals are the rest), and assists likewise. Needs every listed
+    player of the club in `entries` (fixture and club columns).
+    """
+    rates = rates.copy()
+    time = on_pitch(rates, minutes, prior)
+    keys = pd.MultiIndex.from_arrays([entries["fixture"].to_numpy(), entries["club"].to_numpy()])
+    for column, target in (("goal_w", prior["goals_per_team_goal"]), ("assist_w", prior["assists_per_team_goal"])):
+        weight = rates[column].to_numpy()
+        total = pd.Series(weight * time).groupby(keys).transform("sum").to_numpy()
+        scale = np.clip(np.divide(target, total, out=np.ones_like(total), where=total > 0), *CLUB_SCALE_LIMITS)
+        rates[column] = weight * scale
+    return rates
+
+
 def expected_points(
     fixtures: pd.DataFrame, rates: pd.DataFrame, minutes: np.ndarray, prior: dict, rules: Rules
 ) -> pd.DataFrame:
@@ -219,7 +270,7 @@ def expected_points(
     p_none, p_short, p_full = minutes[:, 0], minutes[:, 1], minutes[:, 2]
     m_full = np.clip(rates["full_minutes"].to_numpy(), 60, 95)
     m_short = prior["short_minutes"]
-    on_pitch = (p_full * m_full + p_short * m_short) / 90
+    time = on_pitch(rates, minutes, prior)
     team, against = fixtures["team_rate"].to_numpy(), fixtures["against_rate"].to_numpy()
 
     def by_position(table):
@@ -227,8 +278,8 @@ def expected_points(
 
     parts = pd.DataFrame(index=fixtures.index)
     parts["appearance"] = rules.short_play * p_short + rules.long_play * p_full
-    parts["expected_goals"] = prior["goal_scale"] * rates["goal_share"].to_numpy() * team * on_pitch
-    parts["expected_assists"] = prior["assist_scale"] * rates["assist_share"].to_numpy() * team * on_pitch
+    parts["expected_goals"] = rates["goal_w"].to_numpy() * team * time
+    parts["expected_assists"] = rates["assist_w"].to_numpy() * team * time
     parts["goals"] = by_position(rules.goal) * parts["expected_goals"]
     parts["assists"] = rules.assist * parts["expected_assists"]
     parts["clean_sheet_chance"] = p_full * np.exp(-against * m_full / 90)
@@ -240,25 +291,22 @@ def expected_points(
     saves = p_full * expected_floor(save_rate * m_full / 90, 3) + p_short * expected_floor(save_rate * m_short / 90, 3)
     parts["saves"] = np.where(position == GKP, rules.saves_per_three * saves, 0.0)
     threshold = np.array([rules.defensive_threshold.get(p, 0) for p in position])
-    dispersion = np.array([prior["dispersion"].get(p, FALLBACK_DISPERSION) for p in position])
-    # Match-to-match spread plus the uncertainty in the player's own rate.
-    shape = np.maximum(rates["defensive_shape"].to_numpy(), 1e-6)
-    dispersion = 1 / (1 / dispersion + 1 / shape)
+    dispersion = defensive_dispersion(position, rates, prior)
     defensive90 = rates["defensive90"].to_numpy()
     hit = p_full * defensive_hit(defensive90 * m_full / 90, threshold, dispersion) + p_short * defensive_hit(
         defensive90 * m_short / 90, threshold, dispersion
     )
     parts["defensive_chance"] = hit
     parts["defensive"] = by_position(rules.defensive_points) * hit
-    parts["bonus"] = rates["bonus90"].to_numpy() * on_pitch
-    parts["cards"] = rules.yellow * rates["yellow90"].to_numpy() * on_pitch + rules.red * by_position(
+    parts["bonus"] = rates["bonus90"].to_numpy() * time
+    parts["cards"] = rules.yellow * rates["yellow90"].to_numpy() * time + rules.red * by_position(
         prior["per90"]["red"]
-    ) * on_pitch
+    ) * time
     parts["other"] = (
         rules.own_goal * by_position(prior["per90"]["own_goals"])
         + rules.penalty_save * by_position(prior["per90"]["penalties_saved"])
         + rules.penalty_miss * by_position(prior["per90"]["penalties_missed"])
-    ) * on_pitch
+    ) * time
     scored = ["appearance", "goals", "assists", "clean_sheet", "conceded", "saves", "defensive", "bonus", "cards", "other"]
     parts["points"] = parts[scored].sum(axis=1)
     parts["p_none"], parts["p_short"], parts["p_full"] = p_none, p_short, p_full

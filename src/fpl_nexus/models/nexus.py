@@ -29,6 +29,7 @@ from fpl_nexus.config import MODEL_DIR
 from fpl_nexus.models import match
 from fpl_nexus.models.components import (
     Settings,
+    club_weights,
     expected_points,
     fit_minutes,
     minutes_class,
@@ -38,7 +39,7 @@ from fpl_nexus.models.components import (
     shrunk_rates,
 )
 from fpl_nexus.models.players import history_features, load_rows, queries_for_rows
-from fpl_nexus.models.scoring import DEF, FWD, GKP, MID, rules_for
+from fpl_nexus.models.scoring import DEF, FWD, GKP, MID, Rules, rules_for
 
 MODEL_NAME = "nexus-components-v1"
 REPORT = "nexus-report.json"
@@ -78,7 +79,7 @@ def fixture_entries(rows: pd.DataFrame, rates: pd.DataFrame) -> pd.DataFrame:
     home = merged["club"] == merged["home_code"]
     merged["team_rate"] = np.where(home, merged["home_rate"], merged["away_rate"])
     merged["against_rate"] = np.where(home, merged["away_rate"], merged["home_rate"])
-    return merged.set_index("index")[["fixture", "team_rate", "against_rate"]]
+    return merged.set_index("index")[["fixture", "club", "team_rate", "against_rate"]]
 
 
 def prepare(conn, settings: Settings, seasons=None) -> Data:
@@ -144,21 +145,56 @@ def aligned(minutes: np.ndarray | pd.DataFrame, index: pd.Index) -> pd.DataFrame
     return pd.DataFrame(np.asarray(minutes), index=index)
 
 
+@dataclass
+class Inputs:
+    """What expected points and the simulation need for player-fixture entries.
+
+    Every frame and array is aligned with `entries`, whose index is the
+    player's row (repeated for a double) and which holds fixture, club,
+    team_rate, against_rate and position.
+    """
+
+    entries: pd.DataFrame
+    history: pd.DataFrame   # history features at the deadline
+    rates: pd.DataFrame     # shrunk shares and per-90 rates (components.shrunk_rates)
+    minutes: np.ndarray     # chances of 0, 1-59 and 60+ minutes
+    prior: dict             # position averages at the deadline (components.priors)
+    rules: Rules
+    season: str
+    cutoff: float
+
+
+def week_inputs(data: Data, week: pd.DataFrame, minutes: pd.DataFrame, settings: Settings) -> Inputs | None:
+    """Inputs for one gameweek's target rows, from what was known at its deadline."""
+    season, cutoff = week["season"].iloc[0], week["deadline"].iloc[0]
+    entries = data.fixtures[data.fixtures.index.isin(week.index)]
+    if entries.empty:
+        return None
+    prior = priors(data.rows, cutoff, settings)
+    rates = shrunk_rates(week, prior, settings)
+    entries = entries.assign(position=week.loc[entries.index, "position"].to_numpy())
+    chances = minutes.loc[entries.index].to_numpy()
+    rates = club_weights(entries, rates.loc[entries.index], chances, prior)
+    return Inputs(entries, week.loc[entries.index], rates, chances, prior, rules_for(season), season, cutoff)
+
+
+def target_weeks(data: Data, target: pd.DataFrame, minutes: np.ndarray | pd.DataFrame, settings: Settings):
+    """Inputs for each gameweek of the target rows, in order."""
+    minutes = aligned(minutes, target.index)
+    for _, week in target.groupby(["season", "gameweek"]):
+        inputs = week_inputs(data, week, minutes, settings)
+        if inputs is not None:
+            yield inputs
+
+
 def predict(data: Data, target: pd.DataFrame, minutes: np.ndarray | pd.DataFrame,
             settings: Settings) -> pd.DataFrame:
     """Expected points per target row (per fixture, averaged over a double)."""
-    minutes = aligned(minutes, target.index)
     out = []
-    for (season, _), week in target.groupby(["season", "gameweek"]):
-        prior = priors(data.rows, week["deadline"].iloc[0], settings)
-        rates = shrunk_rates(week, prior, settings)
-        entries = data.fixtures[data.fixtures.index.isin(week.index)]
-        if entries.empty:
-            continue
-        entries = entries.assign(position=week.loc[entries.index, "position"].to_numpy())
-        parts = expected_points(entries, rates.loc[entries.index], minutes.loc[entries.index].to_numpy(),
-                                prior, rules_for(season))
-        parts["team_rate"], parts["against_rate"] = entries["team_rate"], entries["against_rate"]
+    for inputs in target_weeks(data, target, minutes, settings):
+        parts = expected_points(inputs.entries, inputs.rates, inputs.minutes, inputs.prior, inputs.rules)
+        parts["team_rate"] = inputs.entries["team_rate"]
+        parts["against_rate"] = inputs.entries["against_rate"]
         out.append(parts.groupby(level=0).mean())
     return pd.concat(out).reindex(target.index)
 
@@ -174,16 +210,19 @@ def predict_season(data: Data, season: str, settings: Settings, walk_forward: bo
 HORIZON = 6
 
 
-def forecast(conn, settings: Settings | None = None, now: float | None = None,
+def upcoming(conn, settings: Settings | None = None, now: float | None = None,
              horizon: int = HORIZON) -> dict:
-    """Expected points per player for the open deadline and the gameweeks after.
+    """Inputs for every player's fixtures from the open deadline on.
 
     Everything is fitted on matches known now: the match model's rates, the
     minutes classifier and the position averages. Form is fixed at now; later
-    gameweeks change only the fixture. Doubles sum, blanks are zero. These are
-    raw forecasts: availability (injury flags) is applied when scoring.
+    gameweeks change only the fixture. Returns the season, the first and last
+    gameweek, the players frame and `Inputs` whose entries also carry the
+    gameweek (None as target when no deadline is open).
     """
     from datetime import UTC, datetime
+
+    from fpl_nexus.advisor.gameweeks import LATEST_COMPLETED
 
     settings = settings or Settings()
     now = match._days(datetime.now(UTC)) if now is None else now
@@ -191,7 +230,7 @@ def forecast(conn, settings: Settings | None = None, now: float | None = None,
     season = max(matches.season)
     target = match.open_gameweek(matches, season, now)
     if target is None:
-        return {"season": season, "target": None, "players": {}}
+        return {"season": season, "target": None}
     last = min(target + horizon - 1, 38)
     model = match.fit(matches, now, match.CONFIG)
     index = np.flatnonzero((matches.season == season) & (matches.gameweek >= target)
@@ -200,10 +239,10 @@ def forecast(conn, settings: Settings | None = None, now: float | None = None,
 
     rows = load_rows(conn, matches)
     players = pd.DataFrame(conn.execute(
-        """select p.code, t.code, p.element_type, p.now_cost, p.web_name
+        """select p.code, p.id, t.code, p.element_type, p.now_cost, p.web_name
            from players p join teams t on t.season = p.season and t.id = p.team_id
            where p.season = %s and p.element_type between 1 and 4""", (season,),
-    ).fetchall(), columns=["player_code", "club", "position", "now_cost", "name"])
+    ).fetchall(), columns=["player_code", "player_id", "club", "position", "now_cost", "name"])
     queries = pd.DataFrame({"query_id": players.index, "player_code": players["player_code"], "time": now})
     frame = players.join(history_features(rows, queries, settings.history))
     frame["price"] = frame["price"].fillna(frame["now_cost"] / 10)
@@ -216,19 +255,48 @@ def forecast(conn, settings: Settings | None = None, now: float | None = None,
     rates = shrunk_rates(frame, prior, settings)
 
     entries = []
+    clubs = frame["club"].to_numpy()
     for i, (home, away) in zip(index, zip(home_rate, away_rate)):
-        for club, own, other in ((matches.codes[matches.home[i]], home, away),
-                                 (matches.codes[matches.away[i]], away, home)):
-            for row in np.flatnonzero(frame["club"].to_numpy() == club):
-                entries.append((row, int(matches.gameweek[i]), own, other))
-    entries = pd.DataFrame(entries, columns=["row", "gameweek", "team_rate", "against_rate"])
-    entries["position"] = frame["position"].to_numpy()[entries["row"]]
-    entries.index = entries["row"].to_numpy()
-    parts = expected_points(entries, rates.loc[entries.index], minutes[entries["row"].to_numpy()], prior,
-                            rules_for(season))
-    parts["gameweek"] = entries["gameweek"].to_numpy()
+        home_code, away_code = matches.codes[matches.home[i]], matches.codes[matches.away[i]]
+        for club, own, other, opponent, at_home in ((home_code, home, away, away_code, True),
+                                                    (away_code, away, home, home_code, False)):
+            for row in np.flatnonzero(clubs == club):
+                entries.append((row, int(matches.gameweek[i]), int(matches.fixture[i]), club, own, other,
+                                matches.names[opponent], at_home))
+    entries = pd.DataFrame(entries, columns=["row", "gameweek", "fixture", "club", "team_rate", "against_rate",
+                                             "opponent", "home"])
+    rows_index = entries.pop("row").to_numpy()
+    entries.index = rows_index
+    entries["position"] = frame["position"].to_numpy()[rows_index]
+    rates = club_weights(entries, rates.loc[rows_index], minutes[rows_index], prior)
+    inputs = Inputs(entries, frame.loc[rows_index], rates, minutes[rows_index], prior, rules_for(season), season, now)
+    return {"season": season, "target": target, "last": last, "now": now, "players": frame, "rows": rows,
+            "trained_through": conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0], "inputs": inputs}
+
+
+def forecast(conn, settings: Settings | None = None, now: float | None = None,
+             horizon: int = HORIZON) -> dict:
+    """Expected points per player for the open deadline and the gameweeks after.
+
+    Doubles sum, blanks are zero. These are raw forecasts: availability
+    (injury flags) is applied when scoring.
+    """
+    state = upcoming(conn, settings, now, horizon)
+    if state["target"] is None:
+        return {"season": state["season"], "target": None, "players": {}}
+    return {key: state[key] for key in ("season", "target", "last", "trained_through")} | {
+        "players": per_player(state)}
+
+
+def per_player(state: dict) -> dict:
+    """Expected points by gameweek per player code from `upcoming` inputs."""
+    inputs, frame = state["inputs"], state["players"]
+    target, last = state["target"], state["last"]
+    parts = expected_points(inputs.entries, inputs.rates, inputs.minutes, inputs.prior, inputs.rules)
+    parts["gameweek"] = inputs.entries["gameweek"].to_numpy()
     totals = parts.groupby([parts.index, "gameweek"])["points"].sum()
     counts = parts.groupby([parts.index, "gameweek"]).size()
+    p_full = dict(zip(inputs.entries.index, inputs.minutes[:, 2]))
     result = {}
     for i, player in frame.iterrows():
         points = {gw: 0.0 for gw in range(target, last + 1)}
@@ -237,14 +305,10 @@ def forecast(conn, settings: Settings | None = None, now: float | None = None,
             if (i, gw) in totals.index:
                 points[gw] = float(totals[(i, gw)])
                 if counts[(i, gw)] == 1:
-                    p60[gw] = float(minutes[i, 2])
+                    p60[gw] = float(p_full[i])
         result[int(player["player_code"])] = {"name": player["name"], "position": int(player["position"]),
                                               "points": points, "p60": p60}
-    from fpl_nexus.advisor.gameweeks import LATEST_COMPLETED
-
-    trained_through = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
-    return {"season": season, "target": target, "last": last, "trained_through": trained_through,
-            "players": result}
+    return result
 
 
 def record_forecast(conn, result: dict) -> dict:
