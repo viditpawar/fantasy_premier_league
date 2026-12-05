@@ -505,6 +505,41 @@ Calibration, each gameweek simulated from its deadline (players likely to play):
 
 Blank chances are calibrated across the range (for example 0.55 predicted, 0.54 observed). Simulated means agree with the phase 2 expected points for each player, within a few tenths. Treating teammates as independent would understate the spread of a club's total by half, which is why stacked lineups are riskier than they look. Known gaps: hauls are about 6% under-predicted, mostly among the highest-chance attackers, and bonus leans slightly towards goalkeepers and defenders.
 
+## Multi-week plans (FPL Nexus, in shadow)
+
+The fourth FPL Nexus phase plans transfers, chips and lineups for one to six gameweeks. One integer program covers the whole horizon. Every plan it finds is then checked against FPL's rules and re-scored on simulated gameweeks.
+
+```powershell
+python -m fpl_nexus.optimize                       # six weeks from the open deadline, all three modes
+python -m fpl_nexus.optimize --horizon 3 --mode balanced --chip 3xc:16 --chip freehit:18
+python -m fpl_nexus.optimize --json plans.json     # also save every plan
+```
+
+- **Rules.** The program and the checker apply FPL's rules:
+  - squads of 2 goalkeepers, 5 defenders, 5 midfielders and 3 forwards, with at most three from one club;
+  - transfers priced at FPL's selling prices;
+  - free transfers bank up to five, and a Wildcard or Free Hit keeps them without adding one;
+  - hits cost 4 points each and are off unless `--max-hits` allows them;
+  - each chip is played once, before its window closes (GW19 for the first set);
+  - a Free Hit squad reverts the next week.
+- **Modes.** Each mode values players differently:
+  - *safe*: a player's mean minus 0.3 × his simulated spread, with at most three starters from one match;
+  - *balanced*: the mean;
+  - *aggressive*: the mean plus 0.3 × the spread.
+
+  Each mode also searches an alternative with different first-week moves.
+- **Choosing a plan.** Every plan is replayed by an independent legality check. Then it is simulated on the same draws as every other plan, with automatic substitutions, the vice-captain, chips and hits. Each mode picks by its own measure:
+  - *safe*: the best 10th percentile over the horizon;
+  - *balanced*: the best mean;
+  - *aggressive*: the best 90th percentile.
+
+  `roll` (no moves, pinned chips only) is the baseline for every gain shown.
+- **Chips.** A chip is chosen automatically only when the horizon reaches the end of its window. Otherwise it is played only where `--chip` pins it.
+- **Inputs.** The state file gives the squad, selling prices, bank and chips. A state saved for the previous deadline rolls forward by one free transfer. `--free-transfers` and `--bank` override it.
+- **Differential strategy.** Under `strategy: differential`, ownership tilts which players are bought, as it does in the advisor. It never changes the XI or the armband.
+
+This runs in shadow: the advisor still uses `learned-hgb-v3`. Only the first week's moves are a decision; the later weeks are redone every gameweek. A six-week run takes about three minutes: 30 seconds to forecast and simulate, the rest for seven solves.
+
 ## What “live” means here
 
 The match centre reloads the latest **warehouse snapshot** every minute. Ingestion normally runs every **two hours**, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
@@ -583,6 +618,8 @@ src/fpl_nexus/
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2)
   simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)
+  optimize/             FPL Nexus multi-week transfer and chip plans, legality check and
+                        simulated re-scoring (phase 4)
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans

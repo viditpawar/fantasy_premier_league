@@ -48,7 +48,7 @@ src/fpl_nexus/
   evaluate/            Prediction ledger, scoring, later backtests
   models/              (Phase 1-2) match model, player component models, scoring engine
   simulate/            (Phase 3) Monte Carlo
-  optimize/            (Phase 4) squad, transfer and chip optimization
+  optimize/            (Phase 4) multi-week transfer, chip and lineup plans
   agents/              (Phase 6) news, RAG and the agent workflow
   advisor/             The current decision pipeline; its modules move into the
                        layers above as each layer is rebuilt
@@ -63,7 +63,7 @@ web/                   Dashboard (Next.js)
 | **1. Match model** | Team attack and defence ratings from goals and xG, time-decayed; expected goals for and against, win/draw/loss and clean-sheet probabilities per fixture | Done in December 2026 (see below) |
 | **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Done in December 2026 (see below) |
 | **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Done in December 2026 (see below) |
-| **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Plans are legal and re-scored by simulation |
+| **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Done in December 2026 (see below) |
 | **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Nexus takes over only if it wins |
 | **6. News and agents** | Team news from FPL, RSS and Codex web search; local embeddings in pgvector; news, injury, rotation, captaincy, transfer and verification agents with a supervisor | Ablation shows news improves start-probability calibration |
 | **7. Dashboard** | Points ranges, captaincy odds, fixture stacking, model performance (predicted vs real) | Reads only published, gated data |
@@ -173,3 +173,60 @@ web/                   Dashboard (Next.js)
   by 2025-26 results and adopted only after it also improved 2022-23 to 2024-25. The BPS
   shrinkage check used 2024-25. The tie rule and club scaling follow from FPL's rules and
   internal consistency, not from tuning.
+
+## Phase 4 status (December 2026)
+
+- `fpl_nexus.optimize` (`nexus-plan-v1`) has five modules:
+  - `problem` collects the start state from the advisor's state file, the candidate pool, and each candidate's phase 2 expected points and phase 3 draws for every week;
+  - `solver` runs one mixed-integer program over the horizon (SciPy's HiGHS);
+  - `legal` replays a plan by FPL's rules;
+  - `rescore` scores a plan on the simulated draws;
+  - `plan` is the command line.
+- The integer program has, per week:
+  - kept squad, purchases and sales;
+  - a separate playing squad, allowed to differ only on a Free Hit;
+  - XI and captain;
+  - Triple Captain and Bench Boost terms;
+  - bank, banked free transfers and hits.
+
+  Two rules come from the Premier League's 2024-25 guidance: up to five free transfers bank, and a Wildcard or Free Hit keeps them without adding one. The squad limits are the advisor's constants (`advisor.optimizer`, `advisor.rules`).
+- Objective settings:
+  - later weeks are weighted 0.9 per week;
+  - each purchase must clear 0.5 points (the advisor's retain bonus);
+  - each free transfer still banked after the horizon is worth 1 point;
+  - the bench counts at 0.1.
+- A chip is chosen automatically only when the horizon reaches the end of its window, so the plan sees every week the chip could be saved for. Otherwise it is played only where pinned.
+- Modes:
+  - *safe*: mean − 0.3 × spread, at most 3 starters per match, ranked by the 10th percentile;
+  - *balanced*: the mean, ranked by the mean;
+  - *aggressive*: mean + 0.3 × spread, ranked by the 90th percentile.
+
+  All plans are simulated on the same draws, so a gain over `roll` is measured to about ±1.3 points over six weeks.
+- The legality check shares only the rule constants with the solver. It replays:
+  - moves, prices and the bank;
+  - free transfers and hits;
+  - chip windows and single use;
+  - the club limit;
+  - the Free Hit budget and its revert;
+  - the XI, through the advisor's `validate_lineup`.
+
+  Tests break plans on purpose in nine ways, and the check catches each one.
+- Simulated scoring keeps the XI, bench order and armbands fixed before the deadline:
+  - bench players come on in order when the formation stays legal;
+  - the keeper is replaced only by the reserve keeper;
+  - the vice takes the armband, and a Triple Captain, when the captain does not play.
+- With the differential strategy, ownership tilts only which players are bought. The XI and captain are re-picked on the forecasts alone (the advisor's rule).
+- First live run, GW15-20, about 100 candidates: about 20 seconds per solve, seven solves, every plan legal.
+- **Main finding, for phase 2:** Nexus under-forecasts Haaland.
+  - 2025-26: 5.0 a match forecast against 6.3 actual;
+  - 2026-27: 4.9 against 6.9;
+  - GW15-20 total: 30.7, against 34.7 from `learned-hgb-v3`.
+
+  The £11m+ band as a whole is calibrated (actual/predicted 1.0 and 1.1), so this is one elite finisher shrunk too far, not a price bias. The plans sell him for that reason. Fix it in phase 2, for example with lighter shrinkage of shares for long, consistent records, or more weight on goals than xG for proven finishers. Check the fix on 2022-23 to 2024-25 before phase 5.
+- Known limits:
+  - prices stay fixed over the horizon;
+  - a player sold from the starting squad is not bought back within it (it keeps the selling-price bookkeeping exact);
+  - form is fixed at the deadline for later weeks;
+  - availability uses FPL's flag for every week unless the news gives a return date (the advisor's rule);
+  - modes judge absolute points, not rank against the field.
+

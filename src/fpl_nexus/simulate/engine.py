@@ -243,16 +243,19 @@ def simulate(params: pd.DataFrame, sims: int, rules: Rules, seed: int = 0, keep_
     """Simulate every match in `params`; points per entry as (entries, sims).
 
     Matches are independent; within a match everything is drawn jointly.
+    `minutes` holds each draw's playing state: 0 none, 1 under 60, 2 60+.
     """
     rng = np.random.default_rng(seed)
     points = np.zeros((len(params), sims), dtype=np.int16)
+    minutes = np.zeros((len(params), sims), dtype=np.int8)
     parts = {} if keep_parts else None
     fixtures = params["fixture"].to_numpy()
     for fixture in pd.unique(fixtures):
         locations = np.flatnonzero(fixtures == fixture)
         result = simulate_match(params.iloc[locations], sims, rng, rules)
         points[locations] = result["points"]
+        minutes[locations] = result["minutes"]
         if keep_parts:
             for name, value in result["parts"].items():
                 parts.setdefault(name, np.zeros((len(params), sims), dtype=np.float32))[locations] = value
-    return {"points": points, "parts": parts}
+    return {"points": points, "minutes": minutes, "parts": parts}

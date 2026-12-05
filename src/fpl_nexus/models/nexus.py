@@ -218,7 +218,7 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
     minutes classifier and the position averages. Form is fixed at now; later
     gameweeks change only the fixture. Returns the season, the first and last
     gameweek, the players frame and `Inputs` whose entries also carry the
-    gameweek (None as target when no deadline is open).
+    gameweek and kickoff in days (None as target when no deadline is open).
     """
     from datetime import UTC, datetime
 
@@ -262,9 +262,9 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
                                                     (away_code, away, home, home_code, False)):
             for row in np.flatnonzero(clubs == club):
                 entries.append((row, int(matches.gameweek[i]), int(matches.fixture[i]), club, own, other,
-                                matches.names[opponent], at_home))
+                                matches.names[opponent], at_home, float(matches.kickoff[i])))
     entries = pd.DataFrame(entries, columns=["row", "gameweek", "fixture", "club", "team_rate", "against_rate",
-                                             "opponent", "home"])
+                                             "opponent", "home", "kickoff"])
     rows_index = entries.pop("row").to_numpy()
     entries.index = rows_index
     entries["position"] = frame["position"].to_numpy()[rows_index]
