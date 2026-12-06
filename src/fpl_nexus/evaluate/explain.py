@@ -6,6 +6,10 @@
   by a few hundredths (missing values and the categorical position split). That
   difference is kept as its own line, so the parts always add up. Global
   importance is the mean absolute contribution over every player.
+- **Ensemble (`nexus-ensemble-v1`, shadow):** TreeSHAP for its points model, the
+  same way, over the learned inputs plus Nexus's components (`nx_*`). Stored by
+  the ensemble's own forecast step (`python -m fpl_nexus.models.ensemble predict
+  --save`), which already holds the fitted model.
 - **Nexus:** the forecast split into its scoring parts (appearance, goals,
   assists, clean sheet, goals conceded, saves, defensive contributions, bonus,
   cards). These add up to the total by construction.
@@ -46,6 +50,14 @@ LABELS = {
     "team_xga_season": "club xG against this season", "opponent_scored_season": "opponent goals scored this season",
     "opponent_conceded_season": "opponent goals conceded this season", "opponent_xg_season": "opponent xG this season",
     "opponent_xga_season": "opponent xG against this season", "xg_share_5": "share of club xG, last 5",
+    # the ensemble's Nexus inputs
+    "nx_points": "Nexus expected points", "nx_p_full": "Nexus chance of 60+ minutes",
+    "nx_p_short": "Nexus chance of a short appearance", "nx_appearance": "Nexus appearance points",
+    "nx_expected_goals": "Nexus expected goals", "nx_expected_assists": "Nexus expected assists",
+    "nx_clean_sheet_chance": "Nexus clean-sheet chance", "nx_conceded": "Nexus goals conceded",
+    "nx_saves": "Nexus saves", "nx_defensive_chance": "Nexus defensive-contribution chance",
+    "nx_bonus": "Nexus bonus", "nx_cards": "Nexus card points", "nx_team_rate": "club expected goals (match model)",
+    "nx_against_rate": "opponent expected goals (match model)",
 }
 NEXUS_PARTS = ("appearance", "goals", "assists", "clean_sheet", "conceded", "saves", "defensive", "bonus", "cards", "other")
 NEXUS_LABELS = {"appearance": "appearance", "goals": "goals", "assists": "assists", "clean_sheet": "clean sheet",
@@ -140,8 +152,50 @@ def nexus_parts(conn) -> dict:
     return {"target": state["target"], "trained_through": state.get("trained_through"), "players": result}
 
 
+def ensemble(bundle: dict, examples: list[dict], keys: list[tuple[int, int]], target: int) -> dict:
+    """SHAP explanations of a fitted ensemble (`models.ensemble.fit`) for the target gameweek's examples."""
+    from fpl_nexus.models.ensemble import _matrix
+
+    chosen = [(code, example) for (code, gameweek), example in zip(keys, examples) if gameweek == target]
+    if not chosen:
+        return {"players": {}, "importance": []}
+    columns = bundle["columns"]
+    X = _matrix([example for _, example in chosen], columns)
+    X[:, bundle["empty"]] = 0.0
+    predictions = bundle["model"].predict(X)
+    base, values = tree_contributions(bundle["model"], X)
+    players = {int(code): summarise(columns, row, contribution, base, float(prediction), example["fixture_count"])
+               for (code, example), row, contribution, prediction in zip(chosen, X, values, predictions)}
+    weight = np.abs(values).mean(axis=0)
+    importance = [{"feature": columns[i], "label": LABELS.get(columns[i], columns[i]), "mean_abs": round(float(weight[i]), 4)}
+                  for i in np.argsort(-weight)]
+    return {"players": players, "importance": importance}
+
+
+def store(conn, season: str, target: int, source: str, model: str | None, players: dict,
+          importance: list | None = None, trained_through: int | None = None) -> int:
+    """Replace one source's explanations (and importance) for a gameweek."""
+    conn.execute("delete from player_explanations where season = %s and gameweek = %s and source = %s",
+                 (season, target, source))
+    for code, item in players.items():
+        conn.execute(
+            """insert into player_explanations (season, gameweek, player_code, source, model, base, prediction, parts)
+               values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (season, target, code, source, model, item.get("base"), item["prediction"],
+             json.dumps({k: item[k] for k in ("parts", "rest", "residual") if k in item})))
+    if importance:
+        conn.execute(
+            """insert into model_importance (season, gameweek, source, model, trained_through, importance)
+               values (%s, %s, %s, %s, %s, %s)
+               on conflict (season, gameweek, source) do update set model = excluded.model,
+                   trained_through = excluded.trained_through, importance = excluded.importance, generated_at = now()""",
+            (season, target, source, model, trained_through, json.dumps(importance)))
+    return len(players)
+
+
 def publish(conn, season: str, target: int, champ: dict, parts: dict) -> dict:
-    conn.execute("delete from player_explanations where season = %s and gameweek = %s", (season, target))
+    conn.execute("delete from player_explanations where season = %s and gameweek = %s and source in ('learned', 'nexus')",
+                 (season, target))
     stored = 0
     for source, players, model in (("learned", champ["players"], champ.get("model")),
                                    ("nexus", parts["players"], "nexus-components-v1")):

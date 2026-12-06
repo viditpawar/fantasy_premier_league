@@ -25,6 +25,12 @@ from fpl_nexus.simulate import bps as bps_model
 
 MATCH_MINUTES = 90.0
 BONUS = (3, 2, 1)
+# Calibration settings (backlog D5; see docs/nexus-roadmap.md). RATE_SHAPE:
+# each player's goal and assist weights are multiplied per simulation by a
+# gamma draw with mean 1 and this shape (None: off). BPS_OFFSET: a fixed BPS
+# amount per position (1 GKP .. 4 FWD) added to every simulated score.
+RATE_SHAPE: float | None = None
+BPS_OFFSET: dict[int, float] = {}
 
 
 def parameters(inputs, bps: dict) -> pd.DataFrame:
@@ -153,13 +159,14 @@ def simulate_match(p: pd.DataFrame, sims: int, rng: np.random.Generator, rules: 
     clubs = p["club"].to_numpy()
     sides = list(dict.fromkeys(clubs))
     timing = {}
+    spread = (rng.gamma(RATE_SHAPE, 1 / RATE_SHAPE, (n, sims)) if RATE_SHAPE else np.ones((n, sims)))
     for club in sides:
         team = np.flatnonzero(clubs == club)
         scored = rng.poisson(p["team_rate"].to_numpy()[team[0]], sims)
         slots = max(int(scored.max()), 1)
         valid = np.arange(slots)[None, :] < scored[:, None]
         # A goal goes to a player in proportion to his share and minutes played.
-        played90 = minutes[team] / 90
+        played90 = minutes[team] / 90 * spread[team]
         scorer = _draw((p["goal_w"].to_numpy()[team][:, None] * played90)[:, :, None]
                        * np.ones((1, 1, slots)), rng)
         # The assist goes to a teammate: the club's assist chance for the goal
@@ -217,6 +224,8 @@ def simulate_match(p: pd.DataFrame, sims: int, rng: np.random.Generator, rules: 
     for term, value in events.items():
         score = score + p[f"bps_{term}"].to_numpy()[:, None] * value
     score = score + rng.standard_normal((n, sims)) * p["bps_noise"].to_numpy()[:, None] * np.sqrt(on90)
+    if BPS_OFFSET:
+        score = score + np.array([BPS_OFFSET.get(int(v), 0.0) for v in position])[:, None] * played
     bonus = award_bonus(np.where(played, np.round(score), -np.inf))
 
     def by_position(table):

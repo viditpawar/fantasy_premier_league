@@ -1,30 +1,44 @@
 import type { PlayerExplanation } from "@/lib/nexus-queries";
 
-/** Two explanations of one forecast: the champion's SHAP contributions and Nexus's scoring parts. */
+/** SHAP rows for a tree model: the largest contributions, the rest pooled, and any rounding. */
+function shapRows(item: PlayerExplanation) {
+  return [
+    ...item.parts.map((part) => ({ key: part.feature, label: part.label, detail: part.value == null ? "missing" : String(part.value), points: part.points })),
+    ...(item.rest != null && Math.abs(item.rest) >= 0.005 ? [{ key: "rest", label: "Everything else", detail: "", points: item.rest }] : []),
+    ...(item.residual != null && Math.abs(item.residual) >= 0.005 ? [{ key: "residual", label: "Rounding in the explanation", detail: "", points: item.residual }] : []),
+  ];
+}
+
+/** Explanations of one forecast: the champion's SHAP contributions, Nexus's scoring parts and the ensemble's SHAP. */
 export function ForecastExplanation({ items }: { items: PlayerExplanation[] }) {
-  const learned = items.find((item) => item.source === "learned");
-  const nexus = items.find((item) => item.source === "nexus");
-  if (!learned && !nexus) return null;
-  const gameweek = (learned ?? nexus)!.gameweek;
+  const latest = Math.max(...items.map((item) => item.gameweek));
+  const current = items.filter((item) => item.gameweek === latest);
+  const learned = current.find((item) => item.source === "learned");
+  const nexus = current.find((item) => item.source === "nexus");
+  const ensemble = current.find((item) => item.source === "ensemble");
+  if (!learned && !nexus && !ensemble) return null;
+  const gameweek = latest;
   return <section className="mb-6" aria-labelledby="why-forecast">
     <div className="mb-3"><h2 id="why-forecast" className="text-[15px] font-bold">Why this forecast, GW{gameweek}</h2>
       <p className="text-[11px] text-fg-muted">What moves each model&apos;s number for this player. Explanations describe the models; they do not show the models are right.</p></div>
-    <div className="grid gap-4 md:grid-cols-2">
+    <div className={`grid gap-4 md:grid-cols-2 ${ensemble ? "xl:grid-cols-3" : ""}`}>
       {learned && <ExplanationCard
         title="Current model"
         note={`${learned.model ?? "learned"}: average forecast ${learned.base?.toFixed(2) ?? "-"}, plus each input's SHAP contribution`}
         total={learned.prediction}
-        rows={[
-          ...learned.parts.map((part) => ({ key: part.feature, label: part.label, detail: part.value == null ? "missing" : String(part.value), points: part.points })),
-          ...(learned.rest != null && Math.abs(learned.rest) >= 0.005 ? [{ key: "rest", label: "Everything else", detail: "", points: learned.rest }] : []),
-          ...(learned.residual != null && Math.abs(learned.residual) >= 0.005 ? [{ key: "residual", label: "Rounding in the explanation", detail: "", points: learned.residual }] : []),
-        ]}
+        rows={shapRows(learned)}
       />}
       {nexus && <ExplanationCard
         title="Nexus"
         note="nexus-components-v1: expected points from each way to score, before FPL's playing chance"
         total={nexus.prediction}
         rows={nexus.parts.map((part) => ({ key: part.feature, label: part.label, detail: "", points: part.points }))}
+      />}
+      {ensemble && <ExplanationCard
+        title="Ensemble (shadow)"
+        note={`${ensemble.model ?? "nexus-ensemble-v1"}: average forecast ${ensemble.base?.toFixed(2) ?? "-"}, plus each input's SHAP contribution (the current model's inputs and Nexus's parts)`}
+        total={ensemble.prediction}
+        rows={shapRows(ensemble)}
       />}
     </div>
   </section>;

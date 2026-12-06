@@ -36,6 +36,17 @@ A candidate replaces `learned-hgb-v3` only if, over 2025-26 and this season, it 
 
 A different rule may be adopted only if it is written here first, with its reason, and then tested on gameweeks not yet played.
 
+## Prospective check (fixed 6 December 2026, before any ledger gameweek was scored)
+
+The ledger's gameweeks (GW15 onwards) are the only ones no design decision has seen. `python -m fpl_nexus.evaluate.prospective` applies the same three tests to them alone:
+1. a replay from a fresh £100m squad at the first ledger deadline (the phase 5 replay rules otherwise) scores more points than `learned`'s;
+2. the pooled top five per position return at least as much as `learned`'s;
+3. the average error is no more than 0.01 worse.
+
+- It reports nothing until **10 ledger gameweeks** are scored. Until then the status is "waiting".
+- A challenger that passes all three is **prospectively validated**. That is a status, not a promotion: promotion still follows the rule above. Changing the promotion rule, for example to let a prospective pass outweigh a narrow historical miss, is the user's decision and must be written here first.
+- Forecasts are used as recorded before each deadline, availability included, for every source alike.
+
 ## Experiment record
 
 | Date | Experiment | Tuned on | Result | Decision |

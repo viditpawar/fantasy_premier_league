@@ -485,6 +485,11 @@ Status: **implemented and tested; shadow only, not a model input.** Package `src
   - **When:** after at least 10 gameweeks of stored news.
   - **Pass:** Brier lower by at least 0.002, with calibration error still below 0.02.
   - **Until then:** news is shown beside the forecasts and never changes them.
+  - **Mechanism (fixed 6 December 2026, before any ablation week existed):**
+    - the start chance stored before each deadline (`nexus_minutes`) is adjusted on the log-odds scale by `b_out × out + b_doubt × doubt + b_back × back`, where each term is the combined news confidence for that status in the 4 days before the deadline (0 when there is none);
+    - the three amounts are fitted by likelihood on earlier ablation gameweeks only (walk-forward), and need 2 earlier gameweeks;
+    - labels are FPL's `starts` in single-fixture weeks;
+    - `python -m fpl_nexus.evaluate.ablation news` reports "waiting" until 10 gameweeks can be judged (12 qualifying gameweeks, since the first two only fit).
 
 
 ## Decision pipeline (6 December 2026)
@@ -543,6 +548,20 @@ The champion's minutes features read a served ban as a lost match: a player back
   - The live model picks this up at its next retrain. The manual row drops are no longer needed for bans; an illness cameo (a few minutes) is still a judgement call.
   - The Nexus components keep their own history and are unchanged, so the phase 5 results stand.
 
+## Haul and bonus calibration (D5; plan fixed 6 December 2026, before any run)
+
+The simulator under-counts hauls (10+ points), mostly among the likeliest scorers, and its bonus leans towards goalkeepers and defenders.
+
+- **Candidates,** each adopted or rejected on its own:
+  1. **Rate uncertainty:** in each simulation, a player's goal and assist weights are multiplied by one gamma draw with mean 1 and shape k, for k = 4, 8 or 16 (now: none). A forecast rate is an estimate, so goals spread more than Poisson.
+  2. **BPS offsets by position:** a fixed BPS amount per position, fitted on the tuning seasons so that simulated bonus per position matches actual bonus.
+- **Tuning:** 2023-24 and 2024-25, each simulated from one fit on earlier seasons. k is chosen by the pooled haul count closest to actual.
+- **Test:** 2025-26 held out, plus this season walk-forward as a check. A candidate is adopted only if, on 2025-26:
+  - the haul count is within 3% of actual (rate uncertainty), or bonus by position is within 10% of actual for every position (BPS offsets);
+  - haul and blank Brier scores are no worse by more than 0.0005;
+  - the share of points inside the 10-90% range stays within 1 point of now.
+  Otherwise the simulator stays as it is.
+
 ## Season replay of the phase 4 optimizer (D1; plan fixed 6 December 2026, before any run)
 
 Phase 5 replayed every source through the advisor's one-week optimizer, with no chips and no hits. D1 replays the phase 4 multi-week optimizer the same way, to see whether planning ahead and timing chips earn points.
@@ -559,6 +578,18 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - the chip gain is the chips-on run minus the chips-off run.
   - The phase 4 optimizer is preferred only if the planning gain is positive in total over both seasons.
   - Neither result changes the live advice: the optimizer is tested on Nexus forecasts, and Nexus is not promoted.
+- **Result (6 December 2026,** `python -m fpl_nexus.evaluate.plan_replay`**, about 9 minutes a season):** the phase 4 optimizer is preferred by the fixed reading, but the gain is within noise.
+
+  | Season | Control: one-week optimizer | Phase 4, chips off | Phase 4, chips on |
+  | --- | --- | --- | --- |
+  | 2025-26 | 2,105 | 2,091 | 2,160 |
+  | This season (GW1-13) | 662 | 709 | 709 |
+  | Total | 2,767 | 2,800 | 2,869 |
+
+  - **Planning gain:** +33 points, with a 95% interval from resampling gameweeks of −136 to +203.
+  - **Chip gain:** +69 points (2025-26 only: this season has not reached a chip window yet), with an interval of −72 to +234.
+  - The as-of forecasts reproduce the walk-forward Nexus forecasts (correlation 0.9994 on a sample deadline).
+  - **Chip timing is a weakness.** Chips are chosen only once the 4-week horizon reaches the end of their window, so all four land in the last four weeks of each half (GW16-19 and GW35-38), including a Wildcard in GW38. A longer horizon or a season-level chip plan is the next thing to test.
 
 ## Blueprint coverage (December 2026)
 
@@ -584,7 +615,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
 | 05 Multi-agent system with a supervisor and verification | ✅ | `python -m fpl_nexus.agents brief`: freshness, champion, challengers, market, news, minutes and verification steps; an optional model critique stored as opinion (`docs/decision-engine.md`) |
 | 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
-| 06 SHAP explanations, clustering, anomaly detection | ◐ | TreeSHAP for the champion and Nexus scoring parts per player, on player pages and `/nexus/accuracy` (`evaluate/explain.py`); clustering and anomaly detection not built |
+| 06 SHAP explanations, clustering, anomaly detection | ◐ | TreeSHAP for the champion and the shadow ensemble, and Nexus scoring parts, per player on player pages and `/nexus/accuracy` (`evaluate/explain.py`); clustering and anomaly detection not built |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
 | 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |
@@ -597,4 +628,4 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 10 Experiment tracking, data-quality suite, monitoring | ✅/◐ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow |
 | 11 Evaluation metrics (MAE, RMSE, Brier, log loss, Spearman, calibration, captaincy, transfer ROI, cumulative points) | ✅ | `evaluate/backtest.py`, `evaluate/ledger.py` |
 | 11 Baselines: highest scorers, recent form, FPL's pre-deadline expected points, no transfers | ✅/◐ | All in the backtest except FPL's forecast, which is in the ledger from GW15 (the archive's copy leaks results) |
-| 11 Ablation of LLM news | ✗ | Rule fixed (phase 6 status); needs 10+ gameweeks of stored news |
+| 11 Ablation of LLM news | ◐ | Harness built with the mechanism and rule fixed (`python -m fpl_nexus.evaluate.ablation news`); waiting for 12 qualifying gameweeks from GW16 |

@@ -28,7 +28,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Ensemble | `nexus-ensemble-v1`: boosted trees over learned features plus Nexus components | Backtested; fails the top-five test by 0.002 with odds; in shadow | `models/ensemble.py` |
 | Simulation | 10,000 correlated gameweeks, BPS bonus with FPL's tie rule, blank and haul chances, captaincy odds | Historically validated (80% interval coverage); in shadow | `simulate/` |
 | Optimization (champion) | MILP squad plans over 4 weeks: transfers, Wildcard, captain, bench, club and budget rules | Tested, **promoted** | `advisor/optimizer.py` |
-| Optimization (challenger) | 1-6 week plans, banked transfers, all four chips, hits, safe/balanced/aggressive modes, legality replay | Tested; not replayed over a season; in shadow | `optimize/` |
+| Optimization (challenger) | 1-6 week plans, banked transfers, all four chips, hits, safe/balanced/aggressive modes, legality replay | Season-replayed (D1): +33 planning and +69 chip points over the one-week optimizer, within noise; in shadow | `optimize/`, `evaluate/plan_replay.py` |
 | Evaluation | Deadline-by-deadline backtest with season replays and a pre-registered promotion rule | Tested | `evaluate/backtest.py` |
 | LLM | Codex (ChatGPT) team-news scout: schema-checked, sourced, can only lower availability | Tested, used manually | `advisor/news.py` |
 | Advice | Rules checks, evidence check, ban risk, dossier, elite benchmark, differential strategy | Tested, promoted | `advisor/` |
@@ -45,7 +45,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Starting XI prediction | Start, bench and no-appearance chances, 60+ given a start (calibrated, published in shadow); Nexus's points keep the 0/1-59/60+ classifier, which the start model did not beat | Team news as an input (needs stored history) |
 | Team news in models | FPL availability flags; the Codex scout lowers availability by rule | Stored history of news; calibrated adjustments; ablation (A1 started the history) |
 | Penalty and set-piece duties | FPL publishes the current order; snapshots began on 6 Dec 2026 | Deadline-safe history before 6 Dec; any model use (needs history to validate) |
-| Explainability | Champion SHAP and Nexus parts per player; global importance; disagreement in the brief | SHAP for the shadow ensemble |
+| Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief | Clustering and anomaly detection |
 | Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
 | Mini-league and rank | League standings, top-50 benchmark | Effective ownership, rival simulation, rank-gain odds |
@@ -54,7 +54,6 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 
 - **Full football calendar:** Champions League, Europa League, Conference League, FA Cup and EFL Cup fixtures and minutes. See section 8 for the data blocker.
 - **Manager DNA and football roles:** these need lineup and position data that the free FPL API does not give (formation, tactical position).
-- **Decision-level replay of the phase 4 optimizer with chips and hits** (backlog D1).
 - **Effective ownership and rank simulation** (backlog D3).
 - **Price-change prediction** and adaptive (scenario-tree) planning.
 
@@ -73,7 +72,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Codex default model changed silently | Default became gpt-6.2-sol | Low | Fixed: `FPL_CODEX_MODEL`, default gpt-6.2-astra |
 | Scheduled ingest runs every 6-24 hours, not every 2 | GitHub throttles scheduled runs | Medium before deadlines | Ingest by hand before advice; the training workflow refreshes odds |
 | 2025-26 shaped some design choices | Both models' features chosen with it known | Methodological | Treated as development evidence; ledger is the clean test |
-| Replays have no chips, hits or news | By design (phase 5) | Medium | Backlog D1 |
+| Replays have no chips, hits or news | By design (phase 5) | Medium | D1 replayed chips; hits and news still not replayed |
 
 ## 5. Reuse as is
 
@@ -124,9 +123,10 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | B4 | Decision pipeline and gameweek brief | A2, B3 | Runs end to end; fails safe per step; legality verified | Tested (`agents/brief.py`, `docs/decision-engine.md`) |
 | C1 | Website: decision, odds, news and minutes pages | B4 | Pages show only stored data, with shadow labels | Tested (`/nexus/decision`, `/nexus/matches`, `/nexus/news`, `/nexus/minutes`) |
 | C3 | Monitoring and decision ledger | B4 | Every finished gameweek scored automatically; health checks with thresholds; alerts in CI and the brief | Tested (`evaluate/monitor.py`); first scores after GW15 |
-| C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Tested (`evaluate/explain.py`: TreeSHAP for the champion, Nexus parts; on the website) |
-| D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Planned |
-| D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Blocked on data history |
+| C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Tested (`evaluate/explain.py`: TreeSHAP for the champion and the ensemble, Nexus parts; on the website) |
+| C4 | Prospective check on ledger gameweeks | Ledger from GW15 | The promotion tests on unseen gameweeks; nothing judged before 10 | Tested (`evaluate/prospective.py`); waiting for data |
+| D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Historically replayed: planning gain +33 (95% interval −136 to +203), chip gain +69; preferred by the fixed reading, not significant. Hits not replayed |
+| D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Harness built, mechanism and rule fixed (`evaluate/ablation.py`); waiting for 12 qualifying gameweeks from GW16 |
 | D3 | Effective ownership and rank odds | Elite samples | EO estimate within 5 points of the top-10k sample | Planned |
 | D4 | Calendar and congestion features | football-data.org key | Minutes log loss improves | Blocked on a free key |
 | D5 | Haul and bonus calibration fixes | – | Haul count within 3%; bonus by position within 10% | Planned |

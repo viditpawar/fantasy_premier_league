@@ -210,7 +210,7 @@ def live_components(state: dict) -> pd.DataFrame:
     return means.rename(columns={name: f"nx_{name}" for name in COMPONENTS}).drop(columns="row")
 
 
-def forecast(conn, config: dict, log=print) -> dict:
+def forecast(conn, config: dict, log=print, explain: bool = False) -> dict:
     """Expected points per player for the open deadline and the gameweeks after.
 
     Fitted on every finished gameweek since FIRST_SEASON; the live rows get the
@@ -247,8 +247,13 @@ def forecast(conn, config: dict, log=print) -> dict:
         result[code]["points"][gameweek] = float(points) * example["fixture_count"]
         if example["fixture_count"] == 1 and (code, gameweek) in p_full:
             result[code]["p60"][gameweek] = float(p_full[code, gameweek])
-    return {"season": season, "target": target, "last": last, "trained_through": state["trained_through"],
-            "config": config["name"], "players": result}
+    out = {"season": season, "target": target, "last": last, "trained_through": state["trained_through"],
+           "config": config["name"], "players": result}
+    if explain:     # SHAP for the open gameweek, while the fitted model is at hand
+        from fpl_nexus.evaluate import explain as explanations
+
+        out["explanations"] = explanations.ensemble(bundle, examples, keys, target)
+    return out
 
 
 def record_forecast(conn, result: dict) -> dict:
@@ -306,7 +311,7 @@ def main() -> None:
             print("No settings chosen yet: run `python -m fpl_nexus.models.ensemble select` first.")
             return
         with get_connection() as conn:
-            result = forecast(conn, config)
+            result = forecast(conn, config, explain=args.save)
             if result["target"] is None:
                 print("No upcoming deadline.")
                 return
@@ -319,6 +324,13 @@ def main() -> None:
                 print(f"  {label}: " + ", ".join(f"{row['name']} {row['points'][target]:.2f}" for row in best))
             if args.save:
                 print(f"Ledger: {record_forecast(conn, result)}")
+                from fpl_nexus.evaluate import explain as explanations
+
+                shap_part = result.get("explanations") or {}
+                stored = explanations.store(conn, result["season"], target, "ensemble",
+                                            f"{ENSEMBLE_VERSION} ({config['name']})", shap_part.get("players", {}),
+                                            shap_part.get("importance"), result["trained_through"])
+                print(f"Explanations: {stored} players")
                 conn.commit()
         return
 

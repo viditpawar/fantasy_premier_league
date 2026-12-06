@@ -36,3 +36,22 @@ def test_treeshap_explains_a_gradient_boosting_model():
     base, values = explain.tree_contributions(model, X[:20])
     assert np.allclose(base + values.sum(axis=1), model.predict(X[:20]), atol=1e-6)
     assert np.abs(values[:, 0]).mean() > np.abs(values[:, 2]).mean()   # the strongest input matters most
+
+
+def test_ensemble_explanations_cover_only_the_target_week_and_add_up():
+    pytest.importorskip("shap")
+    from sklearn.ensemble import HistGradientBoostingRegressor
+
+    rng = np.random.default_rng(1)
+    columns = ["price", "nx_points", "minutes_5"]
+    X = rng.normal(size=(200, 3))
+    model = HistGradientBoostingRegressor(max_iter=30).fit(X, X[:, 1] * 2 + X[:, 0])
+    bundle = {"model": model, "columns": columns, "empty": []}
+    examples = [dict(zip(columns, row), fixture_count=1) for row in X[:6]]
+    keys = [(10 + i, 15 if i < 4 else 16) for i in range(6)]
+    result = explain.ensemble(bundle, examples, keys, target=15)
+    assert sorted(result["players"]) == [10, 11, 12, 13]
+    item = result["players"][10]
+    total = item["base"] + sum(p["points"] for p in item["parts"]) + item["rest"] + item["residual"]
+    assert total == pytest.approx(item["prediction"], abs=0.005)     # parts are stored to 3 decimals
+    assert result["importance"][0]["label"] == "Nexus expected points"

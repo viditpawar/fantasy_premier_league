@@ -410,7 +410,7 @@ export async function getMarketOdds(sb: SupabaseClient, season: string, fixtureI
 
 export interface ExplanationPart { feature: string; label: string; value?: string | number | null; points: number }
 export interface PlayerExplanation {
-  source: "learned" | "nexus";
+  source: "learned" | "nexus" | "ensemble";
   model: string | null;
   gameweek: number;
   base: number | null;
@@ -423,7 +423,7 @@ export interface PlayerExplanation {
 /** Why the champion and Nexus forecast what they do for one player in the open gameweek. */
 export async function getPlayerExplanations(sb: SupabaseClient, season: string, playerCode: number): Promise<PlayerExplanation[]> {
   const { data } = await sb.from("player_explanations").select("gameweek, source, model, base, prediction, parts")
-    .eq("season", season).eq("player_code", playerCode).order("gameweek", { ascending: false }).limit(2);
+    .eq("season", season).eq("player_code", playerCode).order("gameweek", { ascending: false }).limit(3);
   return (data ?? []).map((row) => ({
     source: row.source, model: row.model, gameweek: row.gameweek, base: num(row.base), prediction: num(row.prediction) ?? 0,
     parts: (row.parts?.parts ?? []) as ExplanationPart[], rest: num(row.parts?.rest), residual: num(row.parts?.residual),

@@ -364,8 +364,9 @@ python -m fpl_nexus.evaluate.explain publish        # store them for the website
 
 - **Current model:** SHAP values (TreeSHAP, the `shap` package in the `ml` extra). A forecast is the average forecast plus one contribution per input. The small gap between TreeSHAP's sum and the model's output is shown on its own line.
 - **Nexus:** expected points split into appearance, goals, assists, clean sheet, goals conceded, saves, defensive contributions, bonus and cards. The parts add up exactly.
+- **Ensemble (shadow):** TreeSHAP over the current model's inputs plus Nexus's parts, stored by the ensemble's own forecast step (`python -m fpl_nexus.models.ensemble predict --save`).
 
-Player pages show both. `/nexus/accuracy` shows the inputs that move the current model most. Explanations describe a model; they do not show it is right.
+Player pages show all three. `/nexus/accuracy` shows the inputs that move the current model most. Explanations describe a model; they do not show it is right.
 
 ### Gameweek brief (decision pipeline)
 
@@ -480,7 +481,14 @@ python -m fpl_nexus.evaluate.monitor run      # score finished gameweeks, score 
 python -m fpl_nexus.evaluate.monitor health   # print the health checks only
 ```
 
-The training workflow runs it daily. It stores three things:
+Two checks wait for data, with their rules already fixed:
+
+```bash
+python -m fpl_nexus.evaluate.prospective     # the promotion tests on ledger gameweeks only (judged from 10)
+python -m fpl_nexus.evaluate.ablation news   # does stored news improve start chances? (judged from GW16 + 12)
+```
+
+The training workflow runs the monitor daily. It stores three things:
 - each ledger source's score for every finished gameweek;
 - the decision ledger: the last brief before each deadline, scored with automatic substitutions, against the best XI the same 15 could have fielded (regret);
 - health checks on freshness, data quality, forecast drift, champion-challenger disagreement and bias.

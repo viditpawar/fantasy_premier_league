@@ -225,16 +225,19 @@ def combine(claims: list[dict]) -> dict:
     }
 
 
-def player_signals(conn, season: str, days: int = 4, player_codes: list[int] | None = None) -> list[dict]:
-    """Combined signals per player and kind over the last `days` days."""
-    since = datetime.now(UTC) - timedelta(days=days)
+def player_signals(conn, season: str, days: int = 4, player_codes: list[int] | None = None,
+                   now: datetime | None = None) -> list[dict]:
+    """Combined signals per player and kind over the `days` days before `now` (default: the present)."""
+    now = now or datetime.now(UTC)
+    since = now - timedelta(days=days)
     query = """select s.player_code, p.web_name, s.kind, s.status, s.expected_return, s.confirmed, s.quote,
                       i.source, i.credibility, i.title_key, i.url, coalesce(i.published_at, i.retrieved_at)
                from news_signals s
                join news_items i on i.id = s.item_id
                join players p on p.season = s.season and p.code = s.player_code
-               where s.season = %s and coalesce(i.published_at, i.retrieved_at) >= %s"""
-    params: list = [season, since]
+               where s.season = %s and coalesce(i.published_at, i.retrieved_at) >= %s
+                 and coalesce(i.published_at, i.retrieved_at) < %s and i.retrieved_at < %s and s.created_at < %s"""
+    params: list = [season, since, now, now, now]
     if player_codes:
         query += " and s.player_code = any(%s::int[])"
         params.append(player_codes)
