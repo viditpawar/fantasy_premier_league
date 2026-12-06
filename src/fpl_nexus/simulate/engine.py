@@ -64,19 +64,27 @@ def parameters(inputs, bps: dict) -> pd.DataFrame:
     return p
 
 
-def systematic(chances: np.ndarray, sims: int, rng: np.random.Generator) -> np.ndarray:
+def systematic(chances: np.ndarray, sims: int, rng: np.random.Generator,
+               blocks: np.ndarray | None = None) -> np.ndarray:
     """(players, sims) selections with exactly these chances and a near-fixed count.
 
     Ordered systematic sampling: shuffle the players, lay their chances end to
     end and take the points u, u + 1, u + 2, ... Each player is picked with his
     own chance, and the number picked is the floor or ceiling of the total, so
     a club never fields seven or sixteen players at once.
+
+    With `blocks` (one label per player), players are laid out block by block
+    (shuffled within a block only), so each block also gets the floor or
+    ceiling of its own total.
     """
     n = len(chances)
     if n == 0:
         return np.zeros((0, sims), dtype=bool)
     chances = np.clip(np.asarray(chances, dtype=float), 0.0, 1.0)
-    order = np.argsort(rng.random((n, sims)), axis=0)
+    keys = rng.random((n, sims))
+    if blocks is not None:
+        keys = keys + np.unique(np.asarray(blocks), return_inverse=True)[1].reshape(-1)[:, None]
+    order = np.argsort(keys, axis=0)
     ordered = chances[order]
     upper = np.cumsum(ordered, axis=0)
     lower = upper - ordered
@@ -87,22 +95,40 @@ def systematic(chances: np.ndarray, sims: int, rng: np.random.Generator) -> np.n
     return selected
 
 
-def lineups(p: pd.DataFrame, sims: int, rng: np.random.Generator) -> np.ndarray:
+# How 60+ appearances are grouped within a club: "ordered" (outfield players in position blocks under one grid;
+# adopted 6 Dec 2026 under audit R7's rule), "outfield" (all outfield players together; the earlier sampler) or
+# "position" (each position apart; rejected: more impossible draws). Rules and results in docs/nexus-roadmap.md.
+LINEUP_GROUPS = "ordered"
+
+
+def lineups(p: pd.DataFrame, sims: int, rng: np.random.Generator, groups: str | None = None) -> np.ndarray:
     """Minutes states per player and simulation: 0 none, 1 for 1-59, 2 for 60+.
 
     Within each club, 60+ appearances are drawn first (goalkeepers apart from
-    outfield players), then 1-59 among the rest with chance
-    p_short / (1 - p_full), so every player keeps his own three chances.
+    outfield players; by LINEUP_GROUPS, outfield positions together, apart, or
+    in position blocks under one grid), then 1-59 among the rest of the
+    keepers or outfield players with chance p_short / (1 - p_full), so every
+    player keeps his own three chances.
     """
+    groups = groups or LINEUP_GROUPS
+    if groups not in ("outfield", "position", "ordered"):
+        raise ValueError(f"Unknown line-up grouping: {groups}")
     state = np.zeros((len(p), sims), dtype=np.int8)
-    clubs, keepers = p["club"].to_numpy(), p["position"].to_numpy() == GKP
+    clubs, position = p["club"].to_numpy(), p["position"].to_numpy()
+    keepers = position == GKP
     full, short = p["p_full"].to_numpy(), p["p_short"].to_numpy()
     rest = np.divide(short, 1 - full, out=np.zeros_like(short), where=(1 - full) > 1e-9)
     for club in pd.unique(clubs):
-        for group in (np.flatnonzero((clubs == club) & keepers), np.flatnonzero((clubs == club) & ~keepers)):
-            starts = systematic(full[group], sims, rng)
-            subs = systematic(rest[group], sims, rng) & ~starts
-            state[group] = np.where(starts, 2, np.where(subs, 1, 0))
+        for side in (np.flatnonzero((clubs == club) & keepers), np.flatnonzero((clubs == club) & ~keepers)):
+            starts = np.zeros((len(side), sims), dtype=bool)
+            parts = [side] if groups == "outfield" else [side[position[side] == v] for v in pd.unique(position[side])]
+            if groups == "ordered":
+                starts = systematic(full[side], sims, rng, blocks=position[side])
+            else:
+                for part in parts:
+                    starts[np.isin(side, part)] = systematic(full[part], sims, rng)
+            subs = systematic(rest[side], sims, rng) & ~starts
+            state[side] = np.where(starts, 2, np.where(subs, 1, 0))
     return state
 
 

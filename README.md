@@ -614,7 +614,7 @@ The price-based bonus rate (December 2026) replaced a flat position average, whi
 The third FPL Nexus phase turns expected points into ranges by simulating each gameweek 10,000 times. In every simulated match:
 
 - each club's goals are drawn from the match model's expected goals;
-- each club's lineup is drawn so every player keeps his own chances of no minutes, 1–59 and 60+, and about eleven start (goalkeepers drawn apart);
+- each club's lineup is drawn so every player keeps his own chances of no minutes, 1–59 and 60+, about eleven start (goalkeepers drawn apart), and each position gets a realistic number of players (outfield players are drawn in position blocks; adopted in December 2026 after a fixed-rule test against the line-ups clubs fielded);
 - each goal goes to a player who played, weighted by his goal share and minutes, at a time inside his spell on the pitch, and an assist to a teammate likewise;
 - clean sheets and goals conceded follow from the goals scored while he was on, so teammates and opponents move together;
 - bonus goes 3-2-1 (ties as FPL does) to the top three of a simulated BPS score. The BPS amounts per event are fitted from the data and come out close to FPL's published table: a forward's goal about 26, a midfielder's 20, a defender's 15, an assist 11, a clean sheet 12, each goal conceded −4.

@@ -169,7 +169,8 @@ The champion-challenger rule holds throughout: nothing reaches the live advice u
 - Design choices, each found by checking simulated means against phase 2:
   - Lineups use ordered systematic sampling. Independent draws put 7 to 16 players
     on the pitch; now every player keeps his three minute chances and about eleven
-    start.
+    start. Since 6 Dec 2026 (audit R7) the outfield players are laid out in position
+    blocks, so each position's count is realistic too.
   - Goals go by share × minutes played, timed inside the scorer's spell. Weights by
     instant on-pitch status overflowed because 60+ starters and late substitutes
     overlap.
@@ -662,6 +663,27 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
 - **Second candidate (rule fixed 6 December 2026, after the first candidate's run and before this one's).** The first candidate's result is recorded below. *Position-ordered sampling*: each club's outfield players are laid end to end in position blocks (shuffled within a block only), and one systematic grid is taken across them all. A block of total chance L always catches ⌊L⌋ or ⌈L⌉ grid points, so each position's count stays as tight as in the first candidate, while the club's total, and so its impossible draws, are exactly those of the current sampler. Every player keeps his chances.
   - This was designed after seeing 2024-25, 2025-26 and this season, so its structural test runs on seasons R7 has not used: **2022-23 and 2023-24**, with the same measure and seed.
   - Adopted only if the summed distance is lower in both seasons, impossible draws do not increase in either, and the points calibration on 2025-26 and this season passes the same check as above.
+- **Results (6 December 2026).** Distance is the total variation distance between simulated and observed counts of 60-minute players per club-match, summed over defenders, midfielders and forwards; impossible means eleven or more outfield players past 60 minutes (observed: never).
+
+  | Season | Club-matches | Current: distance, impossible | Sampling by position | Position-ordered blocks |
+  | --- | ---: | --- | --- | --- |
+  | 2022-23 | 676 | 0.530, 5.55% | not run | **0.323, 5.55%** |
+  | 2023-24 | 714 | 0.440, 0.42% | not run | **0.243, 0.42%** |
+  | 2024-25 | 740 | 0.380, 0.85% | 0.270, 3.76% | not run |
+  | 2025-26 | 740 | 0.365, 1.91% | 0.236, 5.50% | not run |
+  | 2026-27 | 280 | 0.416, 1.68% | 0.187, 4.50% | not run |
+
+  Points calibration (`simulate evaluate`; 80% interval coverage, then blank-rate and haul-rate errors in percentage points of the scored rows):
+
+  | Season | Current | Sampling by position | Position-ordered blocks |
+  | --- | --- | --- | --- |
+  | 2025-26 | 80.52%, +1.18, −0.22 | 80.63%, +1.11, −0.22 | 80.49%, +1.12, −0.21 |
+  | 2026-27 | 79.92%, +2.10, −0.19 | 79.60%, +2.07, −0.18 | 79.76%, +2.08, −0.17 |
+
+  - **Sampling by position: rejected.** The distance fell in all three seasons, but impossible draws rose in all three: each position is rounded up or down on its own, so the club's total overshoots more often.
+  - **Position-ordered blocks: adopted** as the simulator's line-up sampling (`simulate/engine.py`, `LINEUP_GROUPS = "ordered"`). The distance fell in both unseen seasons, impossible draws were unchanged, and calibration held: coverage moved by 0.03 and 0.16 points, and both rate errors shrank slightly.
+  - **Limitations:** midfielder counts fit worse in both unseen seasons (distance 0.117 → 0.183 and 0.092 → 0.136), and in 2022-23 too few draws have no forward past 60 minutes (7.8% against 17.5%); the improvement is in defenders and forwards. The keepers' chances still do not sum to one per club (no keeper past 60 minutes in 2.2% of draws against under 1%), which is untouched.
+  - **What changes:** each player's chances, and so every expected-points forecast and the live advice, are unchanged. Simulated ranges, haul and blank chances, the website's simulated outlook and the phase 4 optimizer's re-scoring (shadow) use the new sampler from the next run. Replays recorded earlier (D1, R3) used the previous one.
 
 ## Realistic optimizer replay (audit R3; plan fixed 6 December 2026, before any run)
 
