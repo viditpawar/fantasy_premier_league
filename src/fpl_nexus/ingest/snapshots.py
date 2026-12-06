@@ -86,24 +86,28 @@ def record(conn, season: str, bootstrap: dict, taken_at: datetime | None = None)
     return {"season": season, "players": len(bootstrap["elements"]), "recorded": len(rows)}
 
 
-# Transfer flow for a future price-change model: FPL's running totals for the
-# current gameweek, kept for the players moving most (net either way) so the
-# table stays small (about 150 rows an ingest).
-TRANSFER_PLAYERS = 150
+# Transfer flow for a nightly price-change model: FPL's running totals for the
+# current gameweek. Every player is kept (about 700 rows an ingest). Until
+# 6 Dec 2026 only the 150 biggest movers were, which misses the start of a move
+# (audit V11); those earlier rows are a biased sample.
+TRANSFER_PLAYERS = None
 
 
-def transfer_rows(bootstrap: dict, limit: int = TRANSFER_PLAYERS) -> list[dict]:
-    """The `limit` players with the largest net transfers this gameweek, with price and ownership."""
+def transfer_rows(bootstrap: dict, limit: int | None = TRANSFER_PLAYERS) -> list[dict]:
+    """Every player's transfers this gameweek, with price and ownership, largest net movers first.
+
+    `limit` keeps only the biggest movers; the ingest keeps everyone.
+    """
     rows = [{"player_code": e["code"], "transfers_in": int(e.get("transfers_in_event") or 0),
              "transfers_out": int(e.get("transfers_out_event") or 0), "now_cost": e.get("now_cost"),
              "selected_by_percent": _value(e, "selected_by_percent"),
              "cost_change_event": e.get("cost_change_event")} for e in bootstrap["elements"]]
     rows.sort(key=lambda r: (-abs(r["transfers_in"] - r["transfers_out"]), r["player_code"]))
-    return rows[:limit]
+    return rows if limit is None else rows[:limit]
 
 
 def record_transfers(conn, season: str, bootstrap: dict, taken_at: datetime | None = None) -> int:
-    """Append this ingest's transfer flow (largest movers only)."""
+    """Append this ingest's transfer flow for every player."""
     taken_at = taken_at or datetime.now(UTC)
     rows = transfer_rows(bootstrap)
     conn.cursor().executemany(

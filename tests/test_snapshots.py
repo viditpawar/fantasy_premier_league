@@ -51,3 +51,13 @@ def test_transfer_flow_keeps_the_biggest_movers_either_way():
                 for i, (t_in, t_out) in enumerate([(10, 0), (0, 500), (300, 0), (5, 5)])]
     rows = transfer_rows({"elements": elements}, limit=2)
     assert [r["player_code"] for r in rows] == [1, 2]
+
+
+def test_transfer_flow_keeps_every_player_by_default():
+    from fpl_nexus.ingest.snapshots import transfer_rows
+
+    elements = [{"code": c, "transfers_in_event": c, "transfers_out_event": 0, "now_cost": 50,
+                 "selected_by_percent": "1.0", "cost_change_event": 0} for c in range(1, 401)]
+    rows = transfer_rows({"elements": elements})
+    assert len(rows) == 400                                # no sample of the biggest movers (audit V11)
+    assert rows[0]["player_code"] == 400

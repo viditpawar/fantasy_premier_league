@@ -22,7 +22,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Data | Bookmaker odds per fixture, deadline-checked (2022-23 onwards, plus coming fixtures) | Historically validated (match model) | `ingest/odds.py`, `fixture_odds` |
 | Data | Timestamped player snapshots: status, news, chance of playing, penalty and set-piece order, price, ownership | Tested; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_snapshots` |
 | Data | Prediction ledger (every source's pre-deadline forecast, scored after the gameweek) | Tested; live from GW15 | `evaluate/ledger.py` |
-| Data | Transfer flow: FPL's running transfer totals for the ~150 biggest movers at every ingest (for a future price-change model) | Implemented; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_transfer_flow` |
+| Data | Transfer flow: FPL's running transfer totals for every player at every ingest (for a nightly price-change model; the 150 biggest movers only until 6 Dec 2026, see V11) | Implemented; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_transfer_flow` |
 | Minutes | Club rotation profiles: XI changes, players used, early substitutions, substitutes per match | Tested; descriptive, on `/nexus/minutes` | `models/rotation.py`, `club_rotation` |
 | Analysis | Similar players (k-means groups, five nearest neighbours) and unusual finishing (players and clubs, Poisson tails) | Similarity historically checked (beats price neighbours in 2023-26); reports only, on `/nexus/profiles` | `models/profiles.py`, `player_profiles`, `club_finishing` |
 | Champion model | `learned-hgb-v3`: gradient boosting over 40 features, held-out gate, daily retraining | Historically validated, **promoted** | `advisor/learned.py`, `train.yml` |
@@ -337,6 +337,7 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
 - **Where:** `ingest/snapshots.py` `transfer_rows()` (`TRANSFER_PLAYERS = 150`).
 - **Cause:** players enter the sample only after they are already moving, so a nightly price model trained on it would miss the start of a move. The weekly price model does not use this table: it uses the archive and each player's FPL history, the full universe.
 - **Fix:** record every player each ingest (about 700 rows; well within the free tier).
+- **Verification (6 Dec):** `transfer_rows` keeps everyone by default; regression test in `tests/test_snapshots.py`. Rows before the fix stay as they are, a documented biased sample.
 
 ### Other items in the brief
 
@@ -364,7 +365,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V8 | P1 | News evidence independence and contradictions | Open |
 | V9 | P1 | Claim-level RAG grounding | Open |
 | V10 | P1 | Confirmed news only warns | Open |
-| V11 | P1 | Transfer flow sample of 150 movers | Open |
+| V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Open (after V4) |
 | R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Open |
 | R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Open |
