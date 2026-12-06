@@ -116,8 +116,25 @@ def stored_option(option: dict, players: dict[int, dict], known: dict[int, dict]
             "positions": {str(i): (known.get(i) or players.get(i) or {}).get("position") for i in ids}}
 
 
+def plan_forecast(decision: dict, target: int, player_id: int) -> dict | None:
+    """A plan buy's forecast as the plan recorded it (`incoming`: per-week scores from the target week)."""
+    for plan in (decision.get("squad_plans") or {}).get("plans", []):
+        for detail in plan.get("incoming", []):
+            if detail["player_id"] == player_id:
+                weeks = range(target, target + len(detail["scores"]))
+                return {"predicted_points": dict(zip(weeks, detail["scores"])), "p60": detail.get("p60"),
+                        "sample_matches": None, "recent_minutes": detail.get("recent_minutes")}
+    return None
+
+
 def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]:
-    """The squad after the recommended moves, in the advisor's player format where known."""
+    """The squad after the recommended moves, in the advisor's player format where known.
+
+    A plan can buy a player outside the truncated candidate lists. His raw
+    player row has no forecast, so the plan's own record of his scores is
+    attached; otherwise the brief would show no prediction for him and its
+    what-ifs would count him as zero.
+    """
     known = {p["player_id"]: p for p in context["squad"]}
     for pool in context.get("transfer_candidates", {}).values():
         for p in pool:
@@ -128,9 +145,14 @@ def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]
         incoming = out.get(p["player_id"])
         if incoming is None:
             squad.append(p)
-        else:
-            row = known.get(incoming) or players.get(incoming)
-            squad.append({**row, "squad_position": p["squad_position"]})
+            continue
+        row = known.get(incoming)
+        if row is None:
+            row = dict(players.get(incoming) or {"player_id": incoming})
+            forecast = plan_forecast(context["decision"], context["for_gameweek"], incoming)
+            if forecast is not None:
+                row["performance"] = forecast
+        squad.append({**row, "squad_position": p["squad_position"]})
     return squad
 
 
