@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Outfit } from "next/font/google";
+import localFont from "next/font/local";
 import { DataFreshness } from "@/components/DataFreshness";
 import { Nav } from "@/components/Nav";
 import { Sidebar } from "@/components/Sidebar";
@@ -11,8 +11,9 @@ import { getGameweekMeta, getPlayers } from "@/lib/queries";
 import Link from "next/link";
 import "./globals.css";
 
-const inter = Inter({ variable: "--font-inter", subsets: ["latin"], display: "swap" });
-const display = Outfit({ variable: "--font-display", subsets: ["latin"], weight: ["500", "600", "700", "800"], display: "swap" });
+// Bundled variable fonts (SIL Open Font License, see app/fonts): builds never depend on a font download.
+const inter = localFont({ src: "./fonts/inter-latin-wght-normal.woff2", variable: "--font-inter", weight: "100 900", display: "swap" });
+const display = localFont({ src: "./fonts/outfit-latin-wght-normal.woff2", variable: "--font-display", weight: "100 900", display: "swap" });
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: { default: "Overview · FPL Nexus", template: "%s · FPL Nexus" },
