@@ -45,7 +45,7 @@ busy times, so advice always starts with a manual ingest.
 ```text
 src/fpl_nexus/
   api/, ingest/, db/   Data engineering: FPL API, archive backfill, warehouse schema
-  evaluate/            Prediction ledger, scoring, later backtests
+  evaluate/            Prediction ledger, scoring, season backtest (phase 5)
   models/              (Phase 1-2) match model, player component models, scoring engine
   simulate/            (Phase 3) Monte Carlo
   optimize/            (Phase 4) multi-week transfer, chip and lineup plans
@@ -74,7 +74,9 @@ web/                   Dashboard (Next.js)
   format id and calendar event ids keep their old values for compatibility.
 - `player_gameweek_stats` now stores starts, expected goals conceded, defensive
   contribution, clearances/blocks/interceptions, recoveries and tackles (live ingest
-  and archive), plus the archive's FPL expected points as a backtest baseline.
+  and archive), plus the archive's FPL expected points. Phase 5 found that the archive
+  recorded those after each gameweek, so they include its result and are not a fair
+  baseline.
 - The **prediction ledger** (`ledger_runs`, `ledger_predictions`) keeps the last
   pre-deadline forecast per source: `learned` (recorded even when its gate fails) and
   `fpl-ep` (FPL's `ep_next`, captured by each live ingest). Score a gameweek with
@@ -241,3 +243,64 @@ web/                   Dashboard (Next.js)
 
   So the phase 4 plans may still sell him. Treat that as a known model gap, not a signal.
 - **Website.** Rebuilt in the FPL Nexus identity: a Premier League-inspired palette (purple, magenta, cyan, volt green), Outfit display type, dark by default, and a new N-node mark. New pages: `/nexus` (projections, ranges, haul and blank chances against the current model and FPL's forecast), `/nexus/matches` (match model) and `/nexus/accuracy` (ledger scoreboard). New public table `nexus_outlook`, filled by `python -m fpl_nexus.simulate publish` in the training workflow. Chart colours were checked for colour-blind separation and contrast in both themes.
+
+## Phase 5 plan (fixed on 6 December 2026, before the first run)
+
+Replayed seasons: 2025-26 (all 38 gameweeks) and this season (every finished gameweek). Every source forecasts each gameweek from what was known at its deadline:
+
+| Source | Forecast |
+| --- | --- |
+| `nexus` | `nexus-components-v1` as deployed; minutes classifier refitted before every gameweek, match model fitted at each deadline |
+| `learned` | `learned-hgb-v3` refitted before every gameweek on earlier seasons plus the season's finished weeks; configuration chosen as in live training, from seasons before the replayed one |
+| `blend` | the mean of `nexus` and `learned` (no tuned weight) |
+| `form` | points per match over the last five gameweeks (last season's average before a player's first match) |
+| `season` | points per match so far this season: the highest scorers |
+| `fpl` | FPL's own expected points, in the 11 gameweeks of 2025-26 the archive recorded them. **Dropped after the first run:** the archive recorded them after each gameweek (see the phase 5 status) |
+
+Tests (`python -m fpl_nexus.evaluate.backtest`):
+
+- **Forecasts:** average error, error for regular starters, top five per position (the learned gate's pool and method), rank correlation per gameweek, captaincy (actual points of each source's top pick among regular starters), and the 60-minute chance where a source gives one (Brier score, calibration).
+- **Decisions:** each source plays each season through one identical rule: the advisor's squad optimizer (`advisor.optimizer.solve_squad`, its retain bonus, pool and club limit), a £100m squad at GW1, then one free transfer a week, banking up to five, no hits and no chips. The XI, captain and vice follow the source's forecast; points are actual, with automatic substitutions and selling prices by FPL's rules. The same squad kept all season, with no transfers, is the transfer baseline.
+
+**Promotion rule.** `nexus` or `blend` replaces `learned-hgb-v3` in the advisor only if, over the replayed seasons, all three hold:
+
+1. its season replays score more points in total than the learned model's;
+2. its top five per position return at least as many points, pooled over both seasons;
+3. its average error is no more than 0.01 worse than the learned model's in either season.
+
+If both qualify, the one with more replay points wins. Otherwise `learned-hgb-v3` keeps advising, and the ledger keeps scoring every source live. The other measures are reported but decide nothing. A replay is one path through a season, so its total is noisy: the report gives an approximate interval from resampling gameweeks.
+
+## Phase 5 status (6 December 2026)
+
+**Result: no switch.** `learned-hgb-v3` keeps advising. Nexus stays in shadow, and the ledger keeps scoring every source live. Run in 17 minutes; a rerun from the cached forecasts takes about 75 seconds.
+
+| 2025-26 (38 gameweeks) | Average error | Top five | Rank correlation | Captain | Replay | No transfers |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nexus` | **0.966** | 4.29 | **0.303** | 5.46 | 2,090 | 1,352 |
+| `learned` | 0.977 | **4.54** | 0.274 | **6.30** | 2,038 | 1,770 |
+| `blend` | 0.969 | 4.44 | 0.300 | 6.19 | **2,103** | 1,390 |
+| form | 1.045 | 3.88 | 0.141 | 5.11 | 1,985 | 1,482 |
+| season | 1.062 | 4.05 | 0.173 | 6.22 | 1,964 | 1,526 |
+
+| 2026-27 (GW1-13) | Average error | Top five | Rank correlation | Captain | Replay | No transfers |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nexus` | 1.159 | 4.47 | 0.270 | **5.17** | 625 | 645 |
+| `learned` | 1.162 | 4.44 | 0.257 | 3.83 | **650** | 676 |
+| `blend` | **1.157** | **4.71** | **0.284** | **5.17** | 602 | 641 |
+| form | 1.255 | 4.35 | 0.152 | 3.42 | 643 | 579 |
+| season | 1.262 | 4.29 | 0.144 | 3.25 | 618 | 580 |
+
+Top five is the actual points per pick of each source's top five per position; captain is the actual points of its top pick among regular starters (before doubling).
+
+- **Promotion checks:**
+  - `nexus` passes on replay points (2,715 against 2,688 over both seasons) and error. It fails on the top five: 4.33 against 4.51 pooled, and the 2025-26 gap is beyond noise (95% interval −0.44 to −0.04).
+  - `blend` passes on replay points (2,705) and error. It fails on the top five by 0.013 (4.501 against 4.514, interval −0.17 to +0.15).
+- **Nexus forecasts better on average.** It has lower error and higher rank correlation in both seasons, and its 60-minute chance is better calibrated: calibration error 0.004 against 0.009 in 2025-26, and 0.009 against 0.013 this season.
+- **Its weakness is the top of the ranking.** In 2025-26 its top-five picks and captains trailed the learned model (captain 5.46 against 6.30 a week). This is the elite under-forecast found in phase 4: Haaland and players like him are ranked too low. This season, Nexus leads on both measures.
+- **Replays cannot separate the sources.** The 95% interval for any difference is about ±200 points over the two seasons.
+- **This season, every replay scored below the average manager** (learned 650, Nexus 625, average 687 over GW1-13). The replay has no chips, no injury news and only a one-week horizon.
+  - This season, transfers cost every model 20-45 points against keeping the GW1 squad.
+  - Over 2025-26, transfers gained 270-740 points, because a squad kept for 38 weeks decays.
+- **FPL's archived expected points were dropped as a source.** The archive recorded them after each gameweek, so they include its result: they correlate 0.60-0.66 with that week's points and only 0.23-0.25 with the next week's. FPL's real pre-deadline forecast (`fpl-ep`) is in the ledger from GW15.
+- **Use of the seasons:** 2025-26 is not fully clean for either model. Nexus's xG-to-FPL scale and learned's v3 inputs were both chosen while 2025-26 results were known. This season is clean, but has only 13 gameweeks.
+- **Next:** fix the elite under-forecast in phase 2, validated on 2022-23 to 2024-25 only. Then rerun this backtest with the rule unchanged. Phase 6 (news) addresses the other gap every source shares: no injury information.

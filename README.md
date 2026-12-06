@@ -547,6 +547,38 @@ python -m fpl_nexus.optimize --json plans.json     # also save every plan
 
 This runs in shadow: the advisor still uses `learned-hgb-v3`. Only the first week's moves are a decision; the later weeks are redone every gameweek. A six-week run takes about three minutes: 30 seconds to forecast and simulate, the rest for seven solves.
 
+## Backtest and switch (FPL Nexus phase 5)
+
+The fifth phase decides whether Nexus replaces `learned-hgb-v3` in the advisor. It replays 2025-26 and this season's finished gameweeks deadline by deadline. Every source forecasts each gameweek from what was known at that deadline.
+
+```powershell
+python -m fpl_nexus.evaluate.backtest            # build missing forecasts (about 25 minutes the first time), then report
+python -m fpl_nexus.evaluate.backtest --rebuild  # refit every forecast
+```
+
+- **Sources:**
+  - `nexus`;
+  - `learned`, refitted before every gameweek;
+  - `blend` (their mean);
+  - recent form;
+  - season points per match.
+
+  FPL's own expected points are left out: the archive recorded them after each gameweek, so they include its result. The ledger holds FPL's real pre-deadline forecast from GW15 of this season.
+- **Forecast tests:** average error, top five per position, rank correlation, captaincy and the chance of playing 60 minutes.
+- **Decision test:** each source manages each season under one identical rule:
+  - the advisor's squad optimizer picks a £100m squad at GW1;
+  - one free transfer a week, banking up to five;
+  - no hits or chips;
+  - actual points, with automatic substitutions and FPL's selling prices.
+
+  Keeping the GW1 squad all season is the no-transfer baseline.
+- **Promotion rule** (fixed in [docs/nexus-roadmap.md](docs/nexus-roadmap.md) before the first run): `nexus` or `blend` replaces the learned model only if, over both seasons, it has all three of:
+  - more replay points;
+  - a top five per position at least as good;
+  - average error no more than 0.01 worse in any season.
+
+Forecasts are cached per season in the model directory, so a rerun takes about a minute and rebuilds only a season with newly finished gameweeks. The report is saved as `nexus-backtest.json`.
+
 ## What “live” means here
 
 The match centre reloads the latest **warehouse snapshot** every minute. Ingestion normally runs every **two hours**, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
@@ -621,7 +653,7 @@ src/fpl_nexus/
   api/                  FPL client
   ingest/               Current-season ingestion and historical backfills
   db/                   Connections, schema and read-only views
-  evaluate/             Prediction ledger and gameweek scoring
+  evaluate/             Prediction ledger, gameweek scoring, season backtest
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2)
   simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)

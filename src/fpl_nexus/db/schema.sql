@@ -128,8 +128,9 @@ ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS defensive_contributio
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS clearances_blocks_interceptions INT;
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS recoveries INT;
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS tackles INT;
--- FPL's own expected points, from the historical archive only (capture time
--- undocumented). A baseline for backtests, never a model input.
+-- FPL's expected points from the historical archive, recorded after each
+-- gameweek, so they include its result. Not a fair baseline and never a model
+-- input; the ledger's fpl-ep is FPL's real pre-deadline forecast.
 ALTER TABLE player_gameweek_stats ADD COLUMN IF NOT EXISTS fpl_xp NUMERIC;
 
 -- `selected` holds FPL's selected_by_percent (e.g. 42.3), not a raw count —

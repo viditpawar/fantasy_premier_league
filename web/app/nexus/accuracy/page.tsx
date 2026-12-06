@@ -65,7 +65,7 @@ export default async function AccuracyPage() {
     <section className="nx-section nx-kpis" aria-label="Match model and method">
       <div className="card nx-kpi"><span>Match model</span><strong>{matches ? points(matches.model, 3) : "-"}</strong><small>{matches ? `Brier score over ${matches.matches} matches (lower is better); a flat one-third guess scores ${points(matches.flat, 3)}.` : "Scored once a recorded gameweek is final."}</small></div>
       <div className="card nx-kpi"><span>Promotion rule</span><strong>Shadow</strong><small>Nexus replaces the current model only after it wins a deadline-by-deadline backtest and keeps winning here.</small></div>
-      <div className="card nx-kpi"><span>Backtest (5 Dec)</span><strong>Level</strong><small>On 2025-26 held out and this season, Nexus and the current model were within noise of each other on error and top-5 picks.</small></div>
+      <div className="card nx-kpi"><span>Backtest (6 Dec)</span><strong>No switch</strong><small>Replayed 2025-26 and this season deadline by deadline: Nexus had lower error and better-calibrated minutes, but its top picks trailed the current model, which keeps advising.</small></div>
       <div className="card nx-kpi"><span>Free stack</span><strong>£0</strong><small>Supabase, GitHub Actions and Vercel free tiers; models trained with open-source Python.</small></div>
     </section>
   </main>;

@@ -21,8 +21,10 @@ from fpl_nexus.ingest.stats import (
 
 DATA_BASE_URL = "https://raw.githubusercontent.com/vaastav/Fantasy-Premier-League/master/data"
 
-# The archive's `xP` is FPL's own expected points for the match. The time it
-# was captured is not documented, so treat it as a rough baseline only.
+# The archive's `xP` is FPL's expected points as recorded after the gameweek:
+# it includes that week's result (correlation 0.60-0.66 with the week's points,
+# 0.23-0.25 with the next week's, checked December 2026). Never use it as a
+# pre-deadline forecast; the ledger's `fpl-ep` is the real one.
 ARCHIVE_SUMMED = (*ADDITIVE_STATS, *UNDERLYING_STATS, "xP")
 HISTORICAL_COLUMNS = (*COLUMNS, "fpl_xp")
 
