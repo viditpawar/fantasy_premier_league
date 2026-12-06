@@ -732,10 +732,12 @@ Every candidate is tested under a rule written down before it runs, and every re
 ```powershell
 python -m fpl_nexus.evaluate.experiments list        # every experiment and its decision
 python -m fpl_nexus.evaluate.sequence run            # the GRU sequence model (needs torch; not a dependency)
+python -m fpl_nexus.evaluate.premium                 # premium-player error by component (diagnosis)
 python -m fpl_nexus.models.calendar check            # the football calendar (needs FOOTBALL_DATA_API_KEY)
 ```
 
 - **Sequence model (GRU), rejected.** A recurrent network over each player's last 8 gameweeks, joined with the learned model's features. On 2025-26 its average error was slightly lower (0.969 against 0.977), but its top five per position was worse (4.37 against 4.535), so it ranks the best players worse and is not used. Re-judged against the A4 champion (4.479), it is still rejected.
+- **Premium-player diagnosis (no change).** `python -m fpl_nexus.evaluate.premium` splits the error on £10m+ players by component. The learned model is unbiased on them overall. It runs 0.3 to 0.6 points low only for nailed starters who then played 60 minutes. Nexus's bonus for these players is too high in all five seasons, a candidate for its own fixed-rule test. Team goals, goal share and finishing show no stable bias.
 - **Weekly price changes, passed.** From five seasons of weekly prices, ownership and transfers, a boosted-tree model gives each player's chance of a rise or fall in the week after the deadline. On held-out 2024-25 and 2025-26 its log loss was 0.187 and 0.181, against 0.280 and 0.275 for a transfer-threshold rule, with well-calibrated chances. Published daily at `/nexus/prices` (`python -m fpl_nexus.models.prices publish`), as information only.
 - **Football calendar (D4), rejected.** Champions League dates from football-data.org (free key) as congestion features in the minutes model. On the rows next to a European match it helped in 2025-26 but hurt in 2024-25, so the fixed rule rejected it. The calendar is still collected.
 - The full record, with dates and what each was tuned on, is in [docs/model-evaluation.md](docs/model-evaluation.md).

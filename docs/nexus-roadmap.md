@@ -770,6 +770,36 @@ When it gives a rise 50% or more, 59-65% of those players rose; it flags about a
 
 **Live inputs.** This season's rows come from each player's FPL history (the archive's own source), so they match the training data. The open window uses its transfers so far. **Fix before the first publish was kept:** ownership for the open window first came from FPL's live percentage, which is rounded to 0.1% (thousands of managers); lightly owned players then looked as if they had lost most of their owners, and got fall chances up to 87% that the archive does not support (1.7% for such players). The open window now uses the player's exact owner count from his history plus the window's net transfers. This changed only the live inputs, not the tested model.
 
+## Premium-player diagnosis (audit R2, 6 December 2026)
+
+`python -m fpl_nexus.evaluate.premium` (report `data/models/premium-diagnosis.json`) splits the forecast error for players priced at £10.0m or more at the deadline. It uses single-fixture gameweeks, the backtest's walk-forward forecasts (fingerprinted caches only) and the tuning seasons for Nexus alone. **Diagnosis only: no forecast was changed.**
+
+| Test seasons, £10m+ | Rows (players) | Actual | `learned` bias | `nexus` bias | `ensemble` bias |
+| --- | --- | --- | --- | --- | --- |
+| 2025-26, all rows | 176 (6) | 3.76 | −0.03 | +0.59 | +0.35 |
+| 2025-26, nailed and played 60+ | 44 | 6.32 | −0.62 | +0.15 | −0.28 |
+| This season, all rows | 26 (2) | 5.42 | +0.04 | +0.50 | +0.23 |
+| This season, nailed and played 60+ | 22 | 6.14 | −0.28 | −0.08 | −0.31 |
+
+"Nailed" means both models gave a 60-minute chance of at least 0.85. Bias is forecast minus actual.
+
+Nexus's points by component, actual minus forecast per match:
+
+| £10m+, Nexus | 2022-23 | 2023-24 | 2024-25 | 2025-26 | This season |
+| --- | --- | --- | --- | --- | --- |
+| Bonus | −0.05 | −0.11 | −0.16 | −0.34 | −0.36 |
+| Goals | +0.03 | −0.17 | −0.20 | −0.27 | +0.46 |
+| Assists | +0.10 | +0.09 | +0.06 | +0.09 | −0.56 |
+| Team goals, match model / actual | 396 / 412 | 309 / 330 | 309 / 285 | 328 / 305 | 48 / 41 |
+| Goals / actual xG | (xG incomplete) | 46 / 47.9 | 69 / 68.5 | 49 / 49.9 | 15 / 13.6 |
+
+Findings:
+- **The champion has no unconditional bias on premium players.** The reported under-forecast "when they appear" is mostly a comparison artefact: a forecast that includes the chance of not playing, set against outcomes from games played. For nailed starters who did play 60 minutes, it is low by 0.62 (44 rows) and 0.28 (22 rows). Those are captaincy candidates, but the samples are too small to justify a correction.
+- **Nexus's bonus is too high for £10m+ players in every season**, and increasingly so. The likely cause is the price-based bonus prior kept on 6 December, which acts on exactly the top of the price range. Nexus runs high overall on these players (+0.5 a match in both test seasons).
+- **No stable bias** in team goals, the goal share or finishing: each swings both ways across seasons, and goals track xG from 2023-24 on.
+- Availability is calibrated within 0.05, except this season's 60-minute rate for the two premium players: 0.91 forecast, 0.96 actual, 26 rows.
+- **Next (hypothesis, not applied):** a fixed-rule test of a cap or extra shrinkage on the price-based bonus prior for the top price band. Settings would be chosen on 2022-23 to 2024-25 bonus deviance only, then judged by the unchanged backtest rule. Nothing player-specific.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").

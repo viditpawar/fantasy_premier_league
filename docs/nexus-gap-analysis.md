@@ -321,6 +321,7 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - Each stage's own output is copied into the run log.
   - An interrupted, cancelled or timed-out run is closed as failed (SIGTERM is handled), so it cannot block later runs.
   - Two more tests cover this.
+  - First CI run through the pipeline (6 Dec, GitHub run 47698722284): all 13 stages ok in 955 s, the gate passed, and each stage's output is in the log.
 
 ### V7. Personal strategy is publicly readable (P0, confirmed; fix needs approval)
 
@@ -425,7 +426,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V10 | P1 | Confirmed news only warns | Fixed 6 Dec: a confirmed out for a starter or incoming player blocks the brief until it is rerun |
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |
-| R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Open |
+| R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Diagnosed 6 Dec: champion unbiased unconditionally (low by 0.3-0.6 for nailed starters who play); Nexus bonus too high for £10m+ in all five seasons; fix needs a fixed-rule test; nothing changed |
 | R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Open |
 | R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |
 | R5 | P1 | Price timing in transfer advice | Not before validation |
