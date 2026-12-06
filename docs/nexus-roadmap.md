@@ -55,6 +55,23 @@ src/fpl_nexus/
 web/                   Dashboard (Next.js)
 ```
 
+## Upgrade brief (December 2026)
+
+The user's full upgrade brief (6 December 2026) extends this roadmap. It does not replace it. Its stages map onto the backlog in [nexus-gap-analysis.md](nexus-gap-analysis.md):
+
+| Brief stage | Backlog | Where it stands |
+| --- | --- | --- |
+| 1. Audit and evaluation foundation | Audit, [model-evaluation.md](model-evaluation.md), [data-sources.md](data-sources.md) | Done 6 Dec |
+| 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 needs a free key |
+| 3. Minutes and rotation | A3 start model, A4 suspension weeks | In progress |
+| 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Ensemble and odds done; others planned |
+| 5. LLM, RAG and agents | B1-B4 (phase 6 below) | In progress |
+| 6. Simulation and optimization | Phase 3-4 done; D3 ownership and rank, scenario planning | Planned |
+| 7. Validation and promotion | Phase 5 rule, D1 replay of the phase 4 optimizer, the ledger | Rule fixed; ledger live from GW15 |
+| 8. Dashboard and automation | C1, the decision page and new tabs | In progress |
+
+The champion-challenger rule holds throughout: nothing reaches the live advice until it passes a rule fixed before its test.
+
 ## Phases
 
 | Phase | Deliverable | Done when |

@@ -1,0 +1,68 @@
+# FPL Nexus model evaluation
+
+How models are judged, what counts as evidence, and every experiment so far, kept and rejected. The roadmap holds the full tables. This page holds the rules and the record.
+
+## Principles
+
+1. **The champion advises until a challenger passes a rule fixed before its test.** The champion is `learned-hgb-v3` with `advisor/optimizer.py`. Rules are never relaxed because a preferred model fails.
+2. **Deadline safety.** Every forecast in an evaluation uses only what was known before that gameweek's deadline. Fits are refitted walk-forward, and odds and snapshots are checked against the deadline.
+3. **Tune on old seasons, test on new ones.** Settings are chosen on 2022-23 to 2024-25. 2025-26 and this season are test seasons, but both have now been looked at several times. They are development evidence, not pristine tests.
+4. **The ledger is the clean test.** From GW15 of 2026-27, every source's forecast is stored before the deadline and scored after it. No design decision has seen those gameweeks.
+5. **Decisions over averages.** A lower average error does not justify a switch if the top picks, captains or transfers get worse.
+
+## Status ladder
+
+Planned → Implemented → Tested → Historically validated → Prospectively validated → Promoted. Definitions are in [nexus-gap-analysis.md](nexus-gap-analysis.md).
+
+## Metrics
+
+| Question | Metric | Where |
+| --- | --- | --- |
+| How far off are point forecasts? | MAE, RMSE, bias (all players; regular starters) | `evaluate/backtest.py`, `evaluate/ledger.py` |
+| Does it rank players well? | Spearman rank correlation per gameweek | backtest |
+| Are the top picks good? | Actual points per pick of the top five per position each week | backtest (`advisor.evaluation`) |
+| Are captains good? | Actual points of the top pick among regular starters | backtest |
+| Are the probabilities right? | Brier score, log loss, calibration error (10 bins) | match model, minutes, simulation |
+| Are ranges honest? | Share of actual points inside the 10-90% range (target 80%) | `simulate evaluate` |
+| Does it make better decisions? | Season replay points under one fixed rule (no hits, no chips) | backtest |
+| Is a gap real? | 95% interval from resampling whole gameweeks | everywhere |
+
+## Promotion rule (fixed 6 December 2026, unchanged since)
+
+A candidate replaces `learned-hgb-v3` only if, over 2025-26 and this season, it has **all three** of:
+1. more replay points in total;
+2. a pooled top five per position at least as high;
+3. average error no more than 0.01 worse in either season.
+
+A different rule may be adopted only if it is written here first, with its reason, and then tested on gameweeks not yet played.
+
+## Experiment record
+
+| Date | Experiment | Tuned on | Result | Decision |
+| --- | --- | --- | --- | --- |
+| 5 Dec | Match model (Poisson, time decay, 75% xG) | 2022-25 | 2025-26 held out beats the league average on goals, results and clean sheets | Kept (shadow) |
+| 5 Dec | Nexus components | 2022-25 | Level with learned (MAE 0.967 against 0.976 in 2025-26) | Kept (shadow) |
+| 5 Dec | Monte Carlo simulation | 2022-25 | 80% interval coverage on both test seasons; hauls 6% low | Kept (shadow) |
+| 6 Dec | Bonus prior from price | 2022-25 | Slightly lower error in all four seasons | Kept |
+| 6 Dec | Precision club scaling, prior-only scaling, price-based BPS rate | 2022-25 | No gain | Rejected |
+| 6 Dec | Phase 5 backtest: nexus, blend | – | Top five 4.33 and 4.501 against 4.514 | No switch |
+| 6 Dec | Finishing skill (goals minus xG, shrunk) | 2022-25 | Goal deviance worse at every strength | Rejected |
+| 6 Dec | Price-sloped goal conversion | 2022-25 | Goal deviance worse; slopes unstable | Rejected |
+| 6 Dec | Nexus ensemble (3 settings) | 2023-25 | Chose ensemble-smoother; test top five 4.40 against 4.51 | No switch |
+| 6 Dec | Bookmaker odds in the match model (weights 0-1) | 2022-25 | Weight 0.75; 2025-26 goals log loss 1.449 → 1.435 | Kept (shadow) |
+| 6 Dec | Backtest with odds | – | Ensemble top five 4.512 against 4.514; replay 2,765 against 2,688 | No switch (fails by 0.002) |
+
+## Experiment tracking
+
+- MLflow is not adopted yet. Every evaluation writes a JSON report to the model directory (`nexus-backtest.json`, `match-model-report.json`, `nexus-ensemble-selection.json` and others).
+- Every decision is recorded in this table and in the roadmap, rejected ones included.
+- A local MLflow server would add a service to keep running without changing any decision. Revisit it if the number of experiments grows past what this table can hold.
+
+## Ablations
+
+| Added information | Measured on | Effect |
+| --- | --- | --- |
+| Bookmaker odds (match model) | Match gate, 2025-26 | Goals log loss −0.014, result log loss −0.020, clean-sheet Brier −0.004 |
+| Bookmaker odds (Nexus) | Backtest, both seasons | Top five 4.330 → 4.464; replay 2,715 → 2,766 |
+| Bookmaker odds (ensemble) | Backtest, both seasons | Top five 4.404 → 4.512; replay 2,723 → 2,765 |
+| Team news | – | Not measurable yet. Snapshots began on 6 December 2026, and an ablation needs 10 or more gameweeks of stored news |

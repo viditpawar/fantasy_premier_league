@@ -1,0 +1,68 @@
+# FPL Nexus data sources
+
+Every source is free. Each entry says what it gives, whether it is deadline-safe, how it is used, and its limits. A source is used in a backtest only if its values were known before the deadline being replayed.
+
+## In use
+
+### FPL API (official, public)
+
+- **Endpoints:** `bootstrap-static` (players, clubs, gameweeks, prices, ownership, status, news, chance of playing, penalty and set-piece order), `fixtures`, `element-summary`, `event/{gw}/live`, `entry/{id}`, `leagues-classic`.
+- **Deadline safety:** values are current only. Per-gameweek history (points, minutes, starts, xG, xA, xGC, defensive contribution) is final once the gameweek ends. Status, news and set-piece order are overwritten, so they are kept in `player_snapshots` from 6 December 2026: a row whenever any of them changes.
+- **Used for:** everything. Ingested by `fpl_nexus.ingest.live` (scheduled, plus by hand before advice).
+- **Limits:** unofficial use of a public API; no published rate limit. The client sends a generic user agent and spaces requests. The manager picks endpoint returns 503 for about 30 minutes after a deadline.
+
+### Historical archive (vaastav/Fantasy-Premier-League on GitHub)
+
+- **Gives:** per-gameweek player history from 2016-17.
+- **Deadline safety:** the stats are final results. The archive's `xP` column was recorded **after** each gameweek, so it includes the result. It correlates 0.60-0.66 with that week's points and 0.23-0.25 with the next week's. It is never used as a forecast.
+- **Used by:** `fpl_nexus.ingest.historical`. The 2022-23 GW1-15 expected stats were stored as 0 instead of unknown; the import now marks them unknown.
+
+### football-data.co.uk (free files)
+
+- **Gives:** a CSV per season (`mmz4281/{yyyy}/E0.csv`) with results, match stats and odds from several bookmakers, plus `fixtures.csv` for the coming week. Used columns: average pre-closing 1X2 odds (`AvgH`, `AvgD`, `AvgA`) and over/under 2.5 goals odds (`Avg>2.5`, `Avg<2.5`).
+- **Deadline safety:** the publisher collects pre-closing odds on Friday afternoon for weekend matches and on Tuesday afternoon for midweek ones. Each match's odds are treated as collected at 16:00 UTC that day, and used only if that time is no later than its gameweek deadline. In 2022-23 to 2026-27, 90 of 1,657 matches fail the check and fall back to the model. **Closing odds (`...C...` columns) are never read.**
+- **Used by:** `fpl_nexus.ingest.odds` → `fixture_odds` → `match-poisson-odds-v1` (weight 0.75).
+- **Limits:**
+  - no player-level odds (anytime scorer, assists, cards), so none are used and none are invented;
+  - the files are updated about twice a week.
+
+### openfootball (public domain)
+
+- **Gives:** fixtures and results for major leagues by season (`football.json`), and the Champions League up to 2025-26 (`champions-league`).
+- **Status:** checked, not integrated. There is no 2026-27 Champions League file, and no domestic cups.
+
+### RSS headlines (major outlets)
+
+- **Gives:** headline, short summary, link and publication time.
+- **Use:** stored as excerpts with source, URL and times. Full articles are never copied. See the news pipeline.
+
+### ChatGPT through the Codex CLI (existing subscription)
+
+- **Gives:** live web research for team news with cited URLs (`advisor/news.py`).
+- **Model:** `FPL_CODEX_MODEL`, default `gpt-6.2-astra` (Codex lists it as its most capable model).
+- **Limits:** optional. Nothing depends on it, and it counts against the user's own plan.
+
+### Local models (Ollama, free, on this laptop)
+
+- `qwen2.5:3b` for structured news extraction, and `nomic-embed-text` for embeddings.
+- They run on the RTX 3050 (4 GB). They are not available in GitHub Actions, so news jobs run locally.
+
+## Possible with a free key (user action needed)
+
+- **football-data.org free tier:** fixtures and results for 12 competitions, including the Premier League and the Champions League, at 10 requests a minute. It needs a free registration and an API key in `.env` as `FOOTBALL_DATA_API_KEY`. It would give each club's Champions League dates (fixture congestion). It has no player minutes and does not cover the domestic cups.
+
+## Not used, and why
+
+| Source | Reason |
+| --- | --- |
+| FBref, WhoScored, Sofascore, FotMob, Transfermarkt | The terms forbid automated scraping, or there is no stable public API |
+| Understat | No official API; scraping it is fragile and unlicensed |
+| StatsBomb open data | Does not cover recent Premier League seasons |
+| Player prop odds | No free historical source |
+| Paid feeds (Opta, Sportmonks paid tiers, API-Football paid) | Paid |
+| Community sentiment (Reddit, X) | Low reliability, and access limits |
+
+## Not reconstructible
+
+- **Team news, penalty order and price-change pressure before 6 December 2026.** Snapshots start then, so news-based models can be validated only on later gameweeks.
+- **Confirmed line-ups:** they arrive about an hour before kickoff, after the FPL deadline.
