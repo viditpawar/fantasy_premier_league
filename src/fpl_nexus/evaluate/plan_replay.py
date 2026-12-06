@@ -39,6 +39,11 @@ SIMS = 1000
 CHIP_SPLIT = 19          # first set of chips must be played by this gameweek
 CONTROL = "plan-replay-control.json"
 RUN = "plan-replay-{season}-{variant}.json"
+CONTROL_TUNING = "plan-replay-control-tuning.json"
+TUNING = ("2023-24", "2024-25")        # R3 chooses its setting here only
+TEST = ("2025-26", "2026-27")
+R3_HORIZONS = (1, 3, 4, 6)
+R3_HITS = (0, 1)              # most hits a week
 POSITION_NAMES = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 MINUTE = 1 / 1440        # in days, the match model's time unit
 
@@ -285,27 +290,104 @@ def replay_season(ctx: Context, season: str, opening: dict, chips: bool, max_hit
             "weeks": log_rows}
 
 
+def _control_entry(table: pd.DataFrame, season: str, log=print) -> dict:
+    """The phase 5 one-week replay on `nexus` for one season table: its points and GW1 squad."""
+    from fpl_nexus.evaluate.backtest import replay
+
+    run = replay(table, "nexus")
+    first = run["weeks"][0]
+    gw1 = table[table["gameweek"] == first["gameweek"]]
+    value = dict(zip(gw1["player_code"].astype(int), gw1["value"].astype(int)))
+    log(f"{season}: control (phase 5 Nexus replay) {run['points']} points")
+    return {"points": run["points"], "weekly": [w["points"] for w in run["weeks"]],
+            "opening": {"gameweek": first["gameweek"], "bank": first["bank"], "points": first["points"],
+                        "bought": {str(c): value[c] for c in first["squad"]},
+                        "gameweeks": [w["gameweek"] for w in run["weeks"]]}}
+
+
 def control(conn, log=print) -> dict:
     """The phase 5 Nexus replay, rerun: its points and each season's GW1 squad."""
     from fpl_nexus.advisor.features import load_dataset
-    from fpl_nexus.evaluate.backtest import load_tables, replay, replayed_seasons
+    from fpl_nexus.evaluate.backtest import load_tables, replayed_seasons
 
     learned_data = load_dataset(conn)
     seasons = replayed_seasons(learned_data)
     tables, _ = load_tables(conn, learned_data, seasons, log=log)
+    return {season: _control_entry(tables[season], season, log) for season in seasons}
+
+
+def tuning_control(conn, log=print) -> dict:
+    """Opening squads for the tuning seasons (audit R3): the phase 5 one-week replay on Nexus forecasts.
+
+    The learned model's walk-forward frames are not kept for these seasons, so
+    Nexus stands in for both models in the purchase pool (`core`).
+    """
+    from fpl_nexus.advisor.features import load_dataset
+    from fpl_nexus.evaluate import backtest as bt
+
+    data = load_dataset(conn)
     result = {}
-    for season in seasons:
-        table = tables[season]
-        run = replay(table, "nexus")
-        first = run["weeks"][0]
-        gw1 = table[table["gameweek"] == first["gameweek"]]
-        value = dict(zip(gw1["player_code"].astype(int), gw1["value"].astype(int)))
-        result[season] = {"points": run["points"], "weekly": [w["points"] for w in run["weeks"]],
-                          "opening": {"gameweek": first["gameweek"], "bank": first["bank"], "points": first["points"],
-                                      "bought": {str(c): value[c] for c in first["squad"]},
-                                      "gameweeks": [w["gameweek"] for w in run["weeks"]]}}
-        log(f"{season}: control (phase 5 Nexus replay) {run['points']} points")
+    for season in TUNING:
+        weeks = {e["gameweek"] for e in data[season]["examples"]}
+        part = bt.cached("nexus", season, weeks, lambda s=season: (bt.nexus_forecasts(conn, s), None), log=log,
+                         fingerprint=bt.fingerprint("nexus", season, conn=conn))
+        stand_in = part["frame"][["player_code", "gameweek", "nexus", "p60_nexus"]].rename(
+            columns={"nexus": "learned", "p60_nexus": "p60_learned"})
+        result[season] = _control_entry(bt.season_table(data[season], part["frame"], stand_in), season, log)
     return result
+
+
+def variant_name(chips: bool, horizon: int = HORIZON, max_hits: int = 0) -> str:
+    """D1's file names for its own setting; R3 variants carry their horizon and hits."""
+    base = "chips" if chips else "no-chips"
+    return base if (horizon, max_hits) == (HORIZON, 0) else f"h{horizon}-hits{max_hits}-{base}"
+
+
+def r3_report(directory: Path) -> dict:
+    """R3's fixed reading (docs/nexus-roadmap.md): choose on the tuning seasons, test once against D1's setting."""
+    from fpl_nexus.evaluate.backtest import paired_interval
+
+    def run(season, horizon, hits):
+        path = directory / RUN.format(season=season, variant=variant_name(True, horizon, hits))
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+    def summary(runs):
+        weeks = [w for r in runs for w in r["weeks"]]
+        transfers = sum(w.get("transfers", 0) for w in weeks)
+        return {"points": sum(r["points"] for r in runs), "by_season": {r["season"]: r["points"] for r in runs},
+                "transfers": transfers, "hits": sum(w.get("hits", 0) for w in weeks),
+                "chips": {r["season"]: r["chips_played"] for r in runs}}
+
+    tuning, missing = {}, []
+    for horizon in R3_HORIZONS:
+        for hits in R3_HITS:
+            runs = [run(season, horizon, hits) for season in TUNING]
+            if any(r is None for r in runs):
+                missing.append(f"h{horizon}-hits{hits}")
+                continue
+            tuning[(horizon, hits)] = summary(runs)
+    out = {"tuning": {f"h{h}-hits{m}": v for (h, m), v in tuning.items()}, "missing": missing}
+    if missing:
+        return out
+    best = max(v["points"] for v in tuning.values())
+    close = [k for k, v in tuning.items() if v["points"] >= best * 0.99]
+    chosen = min(close)          # the shorter horizon, then fewer hits
+    out["chosen"] = f"h{chosen[0]}-hits{chosen[1]}"
+    out["value_of_one_hit"] = {f"h{h}": tuning[(h, 1)]["points"] - tuning[(h, 0)]["points"] for h in R3_HORIZONS}
+    baseline = [run(season, HORIZON, 0) for season in TEST]
+    test = [run(season, *chosen) for season in TEST]
+    if chosen == (HORIZON, 0):
+        out["verdict"] = "D1's setting chosen on the tuning seasons; nothing changes."
+    elif any(r is None for r in baseline + test):
+        out["test"] = "not run yet"
+    else:
+        diff = [a - b for r, d in zip(test, baseline) for a, b in zip(r["weekly"], d["weekly"])]
+        total, reference = sum(r["points"] for r in test), sum(r["points"] for r in baseline)
+        out["test"] = {"chosen": summary(test), "d1": summary(baseline), "difference": total - reference,
+                       "difference_95": paired_interval(diff, scale=len(diff))}
+        out["verdict"] = (f"h{chosen[0]}-hits{chosen[1]} replaces D1's setting as the phase 4 default (shadow)"
+                          if total >= reference else "D1's setting stays")
+    return out
 
 
 def report(directory: Path) -> dict:
@@ -343,13 +425,16 @@ def report(directory: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Season replay of the phase 4 optimizer (D1).")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("control", help="rerun the phase 5 Nexus replay; save GW1 squads and points")
+    ctl = sub.add_parser("control", help="rerun the phase 5 Nexus replay; save GW1 squads and points")
+    ctl.add_argument("--tuning", action="store_true", help="R3: opening squads for the tuning seasons")
     run = sub.add_parser("run", help="replay one season with the phase 4 optimizer")
     run.add_argument("--season", required=True)
     run.add_argument("--no-chips", action="store_true")
     run.add_argument("--sims", type=int, default=SIMS)
     run.add_argument("--horizon", type=int, default=HORIZON)
+    run.add_argument("--max-hits", type=int, default=0, help="most hits a week (R3)")
     sub.add_parser("report", help="planning and chip gains from the saved runs")
+    sub.add_parser("r3", help="R3's fixed reading: choose on the tuning seasons, test against D1's setting")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
@@ -358,18 +443,24 @@ def main() -> None:
     if args.command == "report":
         print(json.dumps(report(directory), indent=2))
         return
+    if args.command == "r3":
+        print(json.dumps(r3_report(directory), indent=2))
+        return
     from fpl_nexus.db.connection import get_connection
 
     with get_connection() as conn:
         if args.command == "control":
-            result = control(conn)
-            (directory / CONTROL).write_text(json.dumps(result, indent=2), encoding="utf-8")
+            result = tuning_control(conn) if args.tuning else control(conn)
+            (directory / (CONTROL_TUNING if args.tuning else CONTROL)).write_text(json.dumps(result, indent=2),
+                                                                                    encoding="utf-8")
             return
-        opening = json.loads((directory / CONTROL).read_text(encoding="utf-8"))[args.season]["opening"]
+        source = CONTROL_TUNING if args.season in TUNING else CONTROL
+        opening = json.loads((directory / source).read_text(encoding="utf-8"))[args.season]["opening"]
         ctx = load_context(conn)
-    variant = "no-chips" if args.no_chips else "chips"
+    variant = variant_name(not args.no_chips, args.horizon, args.max_hits)
     started = time.time()
-    result = replay_season(ctx, args.season, opening, chips=not args.no_chips, horizon=args.horizon, sims=args.sims)
+    result = replay_season(ctx, args.season, opening, chips=not args.no_chips, max_hits=args.max_hits,
+                           horizon=args.horizon, sims=args.sims)
     result["seconds"] = round(time.time() - started, 1)
     (directory / RUN.format(season=args.season, variant=variant)).write_text(json.dumps(result, indent=2),
                                                                            encoding="utf-8")
