@@ -381,6 +381,12 @@ The blueprint lists market-implied probabilities as a data source. Bookmaker pri
 - **Deadline safety:** the site collects pre-closing odds on Friday afternoon for matches from Friday to Monday, and on Tuesday afternoon for matches from Tuesday to Thursday. A match's odds count as collected at 16:00 UTC on that day. They are used only if that time is no later than the gameweek's deadline, so a rearranged midweek match in a double gameweek falls back to the model.
 - **Implied expected goals:** for each match, the two Poisson rates whose scorelines best reproduce the home-win, away-win and over-2.5 probabilities, by least squares. This uses the same independent-Poisson scorelines as the match model.
 - **Blend:** on the log scale, `log rate = w * log odds rate + (1 - w) * log model rate` for matches with usable odds. Matches without usable odds keep the model rate.
+- **Timing audit (6 Dec 2026, V2; not a re-tune).** `python -m fpl_nexus.models.match odds-timing` reruns the fixed model with estimated timing, with collection a day later (conservative) and with no odds. Results:
+  - Held-out 2025-26 goals log loss: 1.4350, 1.4498 and 1.4491.
+  - This season: 1.4766, 1.4730 and 1.4730.
+  - Usable odds: 373, 10 and 0 matches in 2025-26.
+
+  The odds results above are therefore **reconstructed**. They hold only if the publisher's Friday and Tuesday schedule is right to within hours. The weight 0.75 is not changed: the prospective ledger, with odds downloaded before each deadline, is the test.
   - Candidates for `w`: 0, 0.25, 0.5, 0.75 and 1.
   - It is chosen by the phase 1 criterion: lowest mean goals log loss over 2022-23 to 2024-25. The model's other settings stay as they are.
   - The phase 1 gate must then pass on 2025-26 and this season.

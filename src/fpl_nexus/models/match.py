@@ -173,9 +173,19 @@ def build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows=()) -> Matches
     return data
 
 
-def attach_odds(data: Matches, odds_rows) -> None:
-    """Implied rates per fixture, usable only if collected by its gameweek's deadline."""
-    odds = {(season, fixture): (_days(collected), float(home), float(away))
+# Odds timing assumptions (audit V2). The archive's collection times are the
+# publisher's schedule, not measured: "estimated" takes them at face value,
+# "conservative" assumes collection up to a day later (so odds estimated within
+# a day of the deadline are dropped), "none" uses no odds at all (the fallback
+# when no deadline-safe odds exist).
+ODDS_TIMINGS = {"estimated": 0.0, "conservative": 1.0, "none": None}
+
+
+def attach_odds(data: Matches, odds_rows, delay_days: float | None = 0.0) -> None:
+    """Implied rates per fixture, usable only if collected (plus `delay_days`) by its gameweek's deadline."""
+    if delay_days is None:
+        odds_rows = []
+    odds = {(season, fixture): (_days(collected) + (delay_days or 0.0), float(home), float(away))
             for season, fixture, collected, home, away in odds_rows}
     n = len(data)
     data.odds_home, data.odds_away = np.full(n, np.nan), np.full(n, np.nan)
@@ -189,7 +199,7 @@ def attach_odds(data: Matches, odds_rows) -> None:
         data.odds_usable[i] = deadline is not None and collected <= deadline and home > 0 and away > 0
 
 
-def load_matches(conn) -> Matches:
+def load_matches(conn, odds_timing: str = "estimated") -> Matches:
     fixture_rows = conn.execute(
         """
         select f.season, f.id, f.gameweek, f.kickoff_time, th.code, ta.code,
@@ -217,7 +227,27 @@ def load_matches(conn) -> Matches:
     odds_rows = conn.execute(
         "select season, fixture_id, collected_at, home_goals, away_goals from fixture_odds"
     ).fetchall()
-    return build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows)
+    data = build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows)
+    if odds_timing != "estimated":
+        attach_odds(data, odds_rows, ODDS_TIMINGS[odds_timing])
+    return data
+
+
+def odds_timing_check(conn, current: str) -> dict:
+    """The fixed model under each odds-timing assumption: how much do the results depend on it?
+
+    Settings stay at CONFIG; nothing is selected or tuned here.
+    """
+    report = {"config": CONFIG, "timings": {}}
+    for timing in ODDS_TIMINGS:
+        data = load_matches(conn, timing)
+        result = evaluate(data, current, config=CONFIG, search=False)
+        usable = data.odds_usable if data.odds_usable is not None else np.zeros(len(data), dtype=bool)
+        report["timings"][timing] = {
+            "matches_with_usable_odds": {season: int((usable & (data.season == season) & data.done).sum())
+                                         for season in (HOLDOUT, current)},
+            "holdout": result["holdout"], "current": result["current"], "gate": result["gate"]}
+    return report
 
 
 # --- model -------------------------------------------------------------------
@@ -692,7 +722,22 @@ def main() -> None:
     grade = sub.add_parser("score", help="score saved forecasts for a played gameweek")
     grade.add_argument("--gameweek", type=int, required=True)
     sub.add_parser("odds", help="choose the bookmaker-odds weight on the validation seasons")
+    sub.add_parser("odds-timing", help="the fixed model under estimated, conservative and no odds timing")
     args = parser.parse_args()
+
+    if args.command == "odds-timing":
+        with get_connection() as conn:
+            season = conn.execute("select max(season) from gameweeks").fetchone()[0]
+            report = odds_timing_check(conn, season)
+        for timing, part in report["timings"].items():
+            print(f"{timing}: usable odds {part['matches_with_usable_odds']}; gate "
+                  f"{'PASSED' if part['gate']['passed'] else 'FAILED'}")
+            _print_summary(f"  held out {HOLDOUT}", part["holdout"])
+            _print_summary(f"  current {season}", part["current"])
+        path = Path(MODEL_DIR) / "match-odds-timing.json"
+        path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+        print(f"Report saved to {path}")
+        return
 
     with get_connection() as conn:
         data = load_matches(conn)

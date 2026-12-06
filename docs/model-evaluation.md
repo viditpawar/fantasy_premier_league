@@ -73,6 +73,7 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Sequence model (GRU) on 2025-26 | none (fixed design) | MAE 0.9691 vs 0.977; top five 4.37 vs 4.535 | Rejected |
 | 6 Dec | Football calendar in the minutes classifier (D4) | none (fixed design) | Affected-row log-loss gain 2024-25 -0.0048, 2025-26 0.00204 (95% -0.00267 to 0.0013); overall 2024-25 0.00148, 2025-26 0.00179 | Rejected |
 | 6 Dec | Weekly price changes (gradient boosting) | none (copied settings) | 2024-25: log loss 0.18731 vs no-change 0.31146, threshold 0.2797; 2025-26: log loss 0.18127 vs no-change 0.30992, threshold 0.27468 | Passed: publish chances (shadow, information only) |
+| 6 Dec | Odds timing sensitivity (audit V2): fixed match model with estimated, conservative (+24 h) and no odds | none (fixed settings) | 2025-26 goals log loss 1.4350 estimated, 1.4498 conservative, 1.4491 none; 2026-27 1.4766, 1.4730, 1.4730; usable odds 373/10/0 and 137/0/0 | Historical odds gain depends on the schedule estimate: labelled reconstructed; live odds kept (downloaded before the deadline) |
 
 ## Experiment tracking
 

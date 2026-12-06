@@ -216,6 +216,10 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - re-reading an unchanged file adds nothing;
   - the strict selection rejects inferred or post-deadline rows;
   - the quality checks catch bad sums, missing odds, duplicates and extreme goal rates.
+- **Verification (6 Dec):**
+  - `tests/test_odds_snapshots.py`: 8 tests, 3 on an isolated Postgres, all pass.
+  - Production migration applied. The first ingest stored 1,660 snapshots, all `inferred` (every file was downloaded after its matches' deadlines) and with no quality issues.
+  - Timing sensitivity, fixed settings (`match odds-timing`): with collection a day later than estimated, almost no odds are deadline-safe (10 of 380 in 2025-26) and the 2025-26 gain disappears (goals log loss 1.4350 against 1.4491 with no odds). This season the odds did not help (1.4766 against 1.4730). Odds-based historical results are labelled reconstructed. The live forecasts stay deadline-safe because they read odds downloaded before the deadline.
 
 ### V3. Prospective evaluation counts calendar weeks and compares unequal samples (P0, confirmed in part)
 
@@ -351,7 +355,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | ID | Priority | Issue | Status |
 | --- | --- | --- | --- |
 | V1 | P0 | Start chances deleted on publish | Fixed 6 Dec: `minutes_forecasts` ledger (append-only trigger), migration tested on an isolated Postgres, applied; GW15 recorded |
-| V2 | P0 | Odds overwritten; inferred timing treated as observed | Open |
+| V2 | P0 | Odds overwritten; inferred timing treated as observed | Fixed 6 Dec: `odds_snapshots` (append-only), time basis, quality checks, strict selection; timing sensitivity reported |
 | V3 | P0 | Prospective eligibility and unequal samples | Open |
 | V4 | P0 | Stale backtest caches (pre-A4 champion) | Open |
 | V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Open |
