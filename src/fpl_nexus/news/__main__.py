@@ -65,6 +65,8 @@ def main() -> None:
             result = retrieve.ask(conn, season, args.question, use=args.use)
             print(f"({result.get('model', '')})")
             print(result["answer"])
+            for removed in result["check"].get("removed", []):
+                print(f"  removed: \"{removed['text']}\" ({removed['reason']})")
             if result.get("facts"):
                 print("\nFPL facts:\n  " + "\n  ".join(result["facts"]))
             if result["sources"]:

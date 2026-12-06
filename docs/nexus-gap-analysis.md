@@ -359,6 +359,21 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - checks that each cited item names the player, that the quote appears in it and is no later than the question time, and that `[FPL]` cites facts actually supplied;
   - unsupported claims removed or qualified;
   - a small labelled evaluation set.
+- **Verification (6 Dec):**
+  - `ask` now asks the model for its answer as claims. Each claim carries its text, the items it cites, a word-for-word quote and a certainty (confirmed, reported or speculation): Ollama with a JSON schema, or Codex with the same instruction.
+  - `claim_problem()` checks each claim. It must:
+    - cite only items that exist, and cite `[FPL]` only when FPL facts were supplied;
+    - cite only items published before the question;
+    - carry a quote of three or more words that appears word for word in a cited item;
+    - name only players that a cited item also names, in its text or its linked players;
+    - state only numbers, injury terms and clubs (aliases included) that a cited item states.
+  - Failing claims are removed and listed with their reason. Speculation is kept but marked "Unconfirmed". The answer is rebuilt from the claims that pass, or says the evidence does not support one.
+  - Player names in questions and claims are now also matched loosely, as whole words. Short names such as "Saka" were missed before, so a question about him got no FPL facts.
+  - Live check on 6 Dec with the local model, asked "Is Saka fit for the weekend?":
+    - before the fix, it answered from an item about another player;
+    - after it, the supported claim was kept and "a thigh injury", taken from FPL facts the claim did not cite, was removed.
+  - `tests/data/news_grounding_cases.json` holds 24 hand-labelled claims. The check agrees with every label (`tests/test_news_grounding.py`).
+  - **Limit:** presence is checked, not meaning. A claim can still misread an item it quotes correctly. The labelled set tests the check, not the model's answers.
 
 ### V10. Confirmed news only warns (P1, confirmed)
 
@@ -406,7 +421,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Fixed 6 Dec: manifest (applied to production), mandatory stages, deadline readiness; the train workflow runs through it |
 | V7 | P0 | Personal strategy publicly readable | Proposal; needs approval |
 | V8 | P1 | News evidence independence and contradictions | Fixed 6 Dec: evidence clusters, a score per status (heuristic), contradictions kept, newer reports flagged |
-| V9 | P1 | Claim-level RAG grounding | Open |
+| V9 | P1 | Claim-level RAG grounding | Fixed 6 Dec: structured claims; citation, time, quote, player and specifics checks; unsupported claims removed; 24-case labelled set |
 | V10 | P1 | Confirmed news only warns | Fixed 6 Dec: a confirmed out for a starter or incoming player blocks the brief until it is rerun |
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |

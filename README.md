@@ -358,7 +358,12 @@ python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
   - the quote is not an instruction.
   Sentences that try to instruct the model are removed before it reads anything.
 - **Credibility:** claims are combined per player. An outlet's several articles, one syndicated headline and one quote repeated by other outlets each count once. Every status (out, doubt, available, back) gets its own evidence score from the outlets' reliability, so a report that disagrees never adds to it. The score is a heuristic, not a probability. FPL's own status decides. A newer confirmed report that disagrees with it is flagged, not dropped. Contradictions stay flagged until a confirmed report newer than all of them settles them.
-- **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status. Every claim in the answer must cite `[n]` or `[FPL]`. An answer citing evidence that does not exist is rejected. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
+- **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status, and asks for the answer as separate claims. Each claim carries its citations (`[n]` or `[FPL]`), a word-for-word quote and a certainty. Code keeps a claim only if:
+  - it cites items that exist and were published before the question;
+  - its quote is in a cited item;
+  - the players, numbers, injuries and clubs it names are in a cited item.
+
+  Other claims are removed and listed with the reason, and speculation is marked unconfirmed. This checks that the evidence contains what a claim says, not that the claim reads it correctly. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
 - **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
 
 ### Why a forecast is what it is

@@ -1,0 +1,47 @@
+{
+  "about": "Labelled claims for the news answer grounding check (audit V9). Each case is one claim a model might make, labelled by hand with the verdict a careful reader would give. Players and items are invented for the test; codes: 7 Saka, 8 Rice, 9 Odegaard, 10 Mings. The last item is linked to no player, as short names often are not.",
+  "asked_at": "2026-12-11T12:00:00+00:00",
+  "players": {"saka": 7, "rice": 8, "odegaard": 9, "mings": 10},
+  "clubs": {"arsenal": 3, "gunners": 3, "tottenham": 6, "spurs": 6},
+  "evidence": [
+    {"source": "bbc", "published_at": "2026-12-10T09:00:00+00:00", "title": "Saka ruled out of north London derby",
+     "summary": "Arteta confirmed Saka will miss Sunday's derby with a hamstring strain.", "player_codes": [7]},
+    {"source": "sky", "published_at": "2026-12-10T12:00:00+00:00", "title": "Rice trains fully ahead of derby",
+     "summary": "Declan Rice trained fully on Thursday, the club said.", "player_codes": [8]},
+    {"source": "espn", "published_at": "2026-12-12T10:00:00+00:00", "title": "Saka back in training",
+     "summary": "Saka was spotted back in training on Saturday.", "player_codes": [7]},
+    {"source": "fpl", "published_at": "2026-12-06T10:00:00+00:00", "title": "Mings: Hamstring injury - 75% chance of playing",
+     "summary": "", "player_codes": []},
+    {"source": "football-london", "published_at": "2026-12-09T18:00:00+00:00", "title": "Arsenal team news",
+     "summary": "Saka misses the trip to Spurs.", "player_codes": [7], "club_codes": [3, 6]}
+  ],
+  "facts": [
+    {"code": 7, "name": "Saka", "line": "Saka: FPL status 'i', chance of playing 0%, FPL news: Hamstring injury - Expected back 20 Dec"}
+  ],
+  "cases": [
+    {"id": "supported-confirmed", "claim": {"text": "Saka will miss the derby.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "no-citation", "claim": {"text": "Saka will miss the derby.", "cites": [], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "no citation"},
+    {"id": "missing-item", "claim": {"text": "Saka will miss the derby.", "cites": ["9"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "does not exist"},
+    {"id": "fpl-not-supplied", "facts": [], "claim": {"text": "Saka is injured.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "FPL facts that were not supplied"},
+    {"id": "fpl-supported", "claim": {"text": "FPL gives Saka no chance of playing.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "quote-from-another-item", "claim": {"text": "Saka will miss the derby.", "cites": ["2"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "quote is not in the cited items"},
+    {"id": "wrong-player", "claim": {"text": "Odegaard will miss the derby.", "cites": ["1"], "quote": "will miss Sunday's derby", "certainty": "confirmed"}, "label": "do not name the player"},
+    {"id": "published-after-question", "claim": {"text": "Saka is back in training.", "cites": ["3"], "quote": "Saka was spotted back in training", "certainty": "reported"}, "label": "published after the question"},
+    {"id": "quote-too-short", "claim": {"text": "Saka will miss the derby.", "cites": ["1"], "quote": "Saka", "certainty": "confirmed"}, "label": "no supporting quote"},
+    {"id": "two-sources", "claim": {"text": "Saka is out with a hamstring problem.", "cites": ["1", "FPL"], "quote": "hamstring strain", "certainty": "confirmed"}, "label": "no supporting quote"},
+    {"id": "two-sources-long-quote", "claim": {"text": "Saka is out with a hamstring problem.", "cites": ["1", "FPL"], "quote": "with a hamstring strain", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "speculation-kept", "claim": {"text": "Saka might be back for the next match.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "speculation"}, "label": "keep"},
+    {"id": "bracketed-citation", "claim": {"text": "Saka is out of the derby.", "cites": ["[1]"], "quote": "ruled out of north London derby", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "partial-word-quote", "claim": {"text": "Rice trained fully.", "cites": ["2"], "quote": "ice trains fully", "certainty": "reported"}, "label": "quote is not in the cited items"},
+    {"id": "rice-supported", "claim": {"text": "Rice is fit for the derby.", "cites": ["2"], "quote": "Declan Rice trained fully on Thursday", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "seen-live-other-players-item", "claim": {"text": "Saka is likely to be fit for the weekend.", "cites": ["4"], "quote": "Hamstring injury - 75% chance of playing", "certainty": "reported"}, "label": "do not name the player"},
+    {"id": "named-in-text-not-linked", "claim": {"text": "Mings has a 75% chance of playing.", "cites": ["4"], "quote": "75% chance of playing", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "seen-live-injury-from-uncited-facts", "claim": {"text": "Saka's injury is a thigh injury.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "reported"}, "label": "do not mention 'thigh'"},
+    {"id": "injury-in-cited-item", "claim": {"text": "Saka has a hamstring strain.", "cites": ["1"], "quote": "with a hamstring strain", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "number-not-in-item", "claim": {"text": "Saka has a 75% chance of playing.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "reported"}, "label": "do not mention '75'"},
+    {"id": "date-in-fpl-facts", "claim": {"text": "Saka is expected back on 20 December.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "club-by-alias", "claim": {"text": "Saka misses the match against Tottenham.", "cites": ["5"], "quote": "Saka misses the trip to Spurs", "certainty": "reported"}, "label": "keep"},
+    {"id": "club-not-in-item", "claim": {"text": "Saka will miss the game against Spurs.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "do not mention a club"},
+    {"id": "fpl-cited-for-other-player", "claim": {"text": "Rice is injured.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "do not name the player"}
+  ]
+}
