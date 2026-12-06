@@ -14,7 +14,14 @@ import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
-from .model import MIN_GAIN, best_lineup, captain_order, lineup_evidence, week_score
+from .model import (
+    MIN_GAIN,
+    armband,
+    best_lineup,
+    captain_order,
+    lineup_evidence,
+    week_score,
+)
 from .rules import available
 
 SQUAD_SHAPE = {"GKP": 2, "DEF": 5, "MID": 5, "FWD": 3}
@@ -193,14 +200,6 @@ def plan_moves(squad: list[dict], new_squad: list[dict]) -> list[dict]:
     return moves
 
 
-def armband(by_id: dict[int, dict], lineup: dict, gameweek: int) -> float:
-    """The captain's second score: the best available starter that week."""
-    return max(
-        (week_score(by_id[i], gameweek) for i in lineup["starters"] if available(by_id[i])),
-        default=0.0,
-    )
-
-
 def describe_plan(
     plan_id: str,
     kind: str,
@@ -370,7 +369,7 @@ def squad_plans(
         "differential_tilt": tilt,
         "differential_plan_cost": DIFFERENTIAL_PLAN_COST,
         "note": "Each plan is one complete set of moves made together. weekly_scores are the best XI plus the "
-        "captain's second score (unlike single transfer_options, which exclude the armband); horizon_gain "
+        "captain's second score, as single transfer_options are; horizon_gain "
         "compares the same totals with keeping the current squad. A Wildcard plan is eligible only when it "
         "beats the best eligible free-transfer plan by wildcard_margin.",
     }

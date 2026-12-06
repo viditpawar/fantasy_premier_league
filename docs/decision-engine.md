@@ -34,7 +34,7 @@ The same rules as the advisor, applied without a chat model:
 1. **Candidates:**
    - single transfers that gain at least 1.5 predicted points over the horizon (four gameweeks) and at least 0.25 next gameweek;
    - free-transfer plans that gain at least 1.5 per transfer and at least 0.25 next gameweek.
-   The evidence check has already removed unsupported buys, and points hits are never proposed.
+   The evidence check has already removed unsupported buys, and points hits are never proposed. A gain is the best XI plus the captain's second score, summed over the horizon, against keeping the squad: selling the captain loses his armband, and buying a better captain gains one. (Before 6 Dec, single transfers left the armband out while plans counted it, so selling the captain looked about 3.8 points better over four weeks than it was.)
 2. The largest gain wins. Options within 1.5 points of it (the transfer tie margin) go to the fewest transfers, then to the advisor's own order, which prefers usable bench cover.
 3. With no candidate, roll the free transfers.
 4. The XI, bench and captain are the advisor's for the chosen squad. Chips are the advisor's chip advice.

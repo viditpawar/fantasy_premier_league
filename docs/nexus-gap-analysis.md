@@ -438,3 +438,4 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | R11 | P2 | Ensemble refits on every run | Open |
 | R12 | P2 | More free competition data (Europa, cups) and manager tenure | Open |
 | R13 | P3 | Decision center consolidation and labels | Open |
+| V12 | P1 | Single transfers valued without the captain's armband (plans counted it; `choose` compared them) | Fixed 6 Dec: found while building R9; single moves now count the captain's second score. GW15's pick unchanged; selling the captain now shows −10.82 instead of −7.01 over four weeks |

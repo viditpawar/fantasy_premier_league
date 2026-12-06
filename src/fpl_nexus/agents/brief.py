@@ -343,8 +343,7 @@ def decisions(conn, state: dict | None, context: dict, context_players: list[dic
     Prediction and decision policy are kept apart: the squad, bank, free transfers,
     evidence check and transfer bar are the champion's, and only the forecasts
     change (the ledger's last record for this deadline). Both picks are then
-    valued under both forecasts with `value_moves`, in the same units (the
-    optimizer's own gains differ: single moves leave out the armband).
+    valued under both forecasts with `value_moves`, in the advisor's own units.
     `context_players` are the champion context's enriched players. The
     challengers are not promoted, so nothing here changes the recommendation.
     """

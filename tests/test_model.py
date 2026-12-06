@@ -444,7 +444,9 @@ def test_no_differential_captain_beyond_the_margin_or_without_ownership():
 def test_differential_transfer_stays_within_tie_margin_and_keeps_main_order():
     owned = [rated(p, 5, 30.0) for p in squad()]
     popular = rated(player(100), 9, 40.0)
-    rare = rated(player(101), 8.8, 3.0)
+    # Both would be captain, so a rating gap counts twice (single moves include the armband since 6 Dec):
+    # 0.1 a week over four weeks costs 0.8, inside the 1.5 tie margin.
+    rare = rated(player(101), 8.9, 3.0)
     weak = rated(player(102), 6.5, 1.0)  # low-owned but far behind
     decision = decision_context(owned, {"MID": [popular, rare, weak]}, 6, 0)
     assert decision["transfer_options"][0]["in_id"] == 100

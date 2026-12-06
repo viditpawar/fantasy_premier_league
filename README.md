@@ -259,7 +259,7 @@ Single moves can't show combinations where one sale funds another purchase, or w
 - **The Wildcard plan** has no transfer limit. It is eligible only when it beats the best eligible free-transfer plan by `wildcard_margin` (5.0).
 - **When a Wildcard or Free Hit is already active**, there is one unlimited plan from the current squad, plus a differential version under that strategy. A Free Hit squad is optimized for its single gameweek.
 
-Near-ties go to the player you already own. Plans are re-scored with the same weekly best-XI scoring as single moves. To adopt one, a reply sets `"transfer_plan": {"plan_id": "ft-1", "reasoning": "..."}` and leaves `recommended_transfers` empty. The Transfers page then shows every move to make together.
+Near-ties go to the player you already own. Plans and single moves are scored the same way: the weekly best XI plus the captain's second score, so selling the captain counts his lost armband. To adopt one, a reply sets `"transfer_plan": {"plan_id": "ft-1", "reasoning": "..."}` and leaves `recommended_transfers` empty. The Transfers page then shows every move to make together.
 
 A gameweek counts as completed once all of its fixtures are provisionally finished (`fixtures.finished_provisional`), so advice can use a weekend's results before FPL's final data check. The current gameweek's manager points come from the live entry summary. The next ingest after FPL's check replaces both with the final values.
 

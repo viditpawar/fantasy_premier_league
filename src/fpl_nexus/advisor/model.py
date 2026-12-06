@@ -689,13 +689,28 @@ def differential_picks(
     }
 
 
+def armband(by_id: dict[int, dict], lineup: dict, gameweek: int) -> float:
+    """The captain's second score: the best available starter that week."""
+    return max(
+        (week_score(by_id[i], gameweek) for i in lineup["starters"] if available(by_id[i])),
+        default=0.0,
+    )
+
+
 def decision_context(
     squad: list[dict], candidates: dict, target: int, bank: int | None
 ) -> dict:
-    """Compare independent moves with rolling and optimizing the existing XI."""
+    """Compare independent moves with rolling and optimizing the existing XI.
+
+    A move's value is the best XI plus the captain's second score, as FPL
+    scores it and as squad plans are valued: selling the captain loses his
+    armband, and buying a better captain gains one.
+    """
     horizon = min(HORIZON, 39 - target)
     baseline = [best_lineup(squad, gw) for gw in range(target, target + horizon)]
-    baseline_score = sum(row["score"] for row in baseline)
+    owned = {p["player_id"]: p for p in squad}
+    before = [row["score"] + armband(owned, row, row["gameweek"]) for row in baseline]
+    baseline_score = sum(before)
     options = []
     compared_candidates = 0
     for pool in candidates.values():
@@ -715,9 +730,10 @@ def decision_context(
                 lineups = [
                     best_lineup(changed, gw) for gw in range(target, target + horizon)
                 ]
-                scores = [lineup["score"] for lineup in lineups]
+                after = {p["player_id"]: p for p in changed}
+                scores = [lineup["score"] + armband(after, lineup, lineup["gameweek"]) for lineup in lineups]
                 gain = sum(scores) - baseline_score
-                immediate = scores[0] - baseline[0]["score"]
+                immediate = scores[0] - before[0]
                 # A transfer must clear the opportunity cost of rolling and
                 # help the coming XI. Index thresholds are NOT point costs.
                 eligible = gain >= MIN_GAIN and immediate >= 0.25
