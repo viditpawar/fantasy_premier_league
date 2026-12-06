@@ -56,7 +56,10 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/fixtures` | The fixture difficulty ticker |
 | `/transfers` | Saved transfer, captaincy, lineup and chip advice |
 | `/nexus` | FPL Nexus projections: expected points, simulated ranges, haul and blank chances, next six gameweeks, side by side with the current model and FPL's own forecast (shadow) |
-| `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks |
+| `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements and an optional critique |
+| `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks, with bookmaker odds beside them once published |
+| `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance |
+| `/nexus/news` | Stored headlines and combined availability signals per player, with quotes, sources and confidence |
 | `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
 | `/dashboard` | Detailed season analytics and CSV export |
 | `/leagues` | Your classic and head-to-head leagues |

@@ -3,6 +3,7 @@
     python -m fpl_nexus.news collect                    # RSS and FPL news (no model; runs in CI too)
     python -m fpl_nexus.news run                        # collect, extract and embed (local, with Ollama)
     python -m fpl_nexus.news signals --days 4           # combined availability signals with sources
+    python -m fpl_nexus.news recheck                    # apply the current evidence rule to stored claims
     python -m fpl_nexus.news ask "Is Haaland fit?"      # answered by ChatGPT (Codex) if installed, with citations
     python -m fpl_nexus.news ask "..." --use local      # the same evidence, answered by the local model
 """
@@ -24,6 +25,7 @@ def main() -> None:
     run_cmd.add_argument("--limit", type=int, default=150, help="most items to read per run")
     signals_cmd = sub.add_parser("signals", help="combined availability signals")
     signals_cmd.add_argument("--days", type=int, default=4)
+    sub.add_parser("recheck", help="apply the current evidence rule to stored claims")
     ask_cmd = sub.add_parser("ask", help="answer a question from stored evidence")
     ask_cmd.add_argument("question")
     ask_cmd.add_argument("--use", choices=("auto", "local", "codex"), default="auto",
@@ -47,6 +49,9 @@ def main() -> None:
                 return
             print(f"  [extract] {extract.extract(conn, season, limit=args.limit)}")
             print(f"  [embed] {retrieve.embed_pending(conn, season)}")
+            return
+        if args.command == "recheck":
+            print(f"  [recheck] {extract.recheck(conn, season)}")
             return
         if args.command == "signals":
             for s in extract.player_signals(conn, season, days=args.days):

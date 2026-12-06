@@ -123,3 +123,14 @@ def test_ranking_prefers_relevant_recent_reliable_named_items():
 def test_fold_removes_accents_and_punctuation():
     assert fold("Ødegaard's") == "odegaard s"
     assert fold("Estêvão") == "estevao"
+
+
+def test_a_quote_about_something_else_is_not_evidence_about_the_player():
+    title = "Bournemouth team news: Tavernier returns"
+    assert extract.supported("available", "Tavernier returns to the squad after illness", title, "Marcus Tavernier")
+    # The headline names him, but the quote is about a match, and the headline has no doubt words.
+    assert not extract.supported("doubt", "There were four 3pm matches today - but one is in doubt", title,
+                                 "Marcus Tavernier")
+    assert not extract.supported("available", "There were four 3pm matches scheduled today", title, "Marcus Tavernier")
+    # A quote that carries the words and the name passes without help from the headline.
+    assert extract.supported("out", "Saka will miss the derby with a hamstring strain", "Arsenal news", "Bukayo Saka")

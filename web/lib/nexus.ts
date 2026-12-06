@@ -138,3 +138,91 @@ export function percent(value: number | null | undefined, digits = 0): string {
 export function points(value: number | null | undefined, digits = 1): string {
   return value == null || Number.isNaN(value) ? "-" : value.toFixed(digits);
 }
+
+/** A brief step's status, as a tone for chips: good, warning, critical or muted. */
+export type StepStatus = "ok" | "warn" | "skipped" | "error" | "fail";
+export function stepTone(status: string): "good" | "warning" | "critical" | "muted" {
+  if (status === "ok" || status === "ready") return "good";
+  if (status === "warn" || status === "check") return "warning";
+  if (status === "fail" || status === "error" || status === "blocked") return "critical";
+  return "muted";
+}
+
+export const STEP_LABELS: Record<string, string> = {
+  freshness: "Data freshness",
+  champion: "Champion decision",
+  challengers: "Challenger models",
+  market: "Market vs model",
+  news: "Team news",
+  minutes: "Start chances",
+  verify: "Verification",
+};
+
+/** How settled a player's place is, from the start model's chance of starting. */
+export function startBand(pStart: number): { label: string; tone: "good" | "warning" | "critical" | "muted" } {
+  if (pStart >= 0.85) return { label: "Nailed", tone: "good" };
+  if (pStart >= 0.6) return { label: "Likely starter", tone: "good" };
+  if (pStart >= 0.3) return { label: "Rotation risk", tone: "warning" };
+  if (pStart >= 0.1) return { label: "Bench option", tone: "critical" };
+  return { label: "Unlikely to play", tone: "muted" };
+}
+
+/** Clean-sheet chance for a side from the goals its opponent is expected to score (Poisson). */
+export function cleanSheetFromRate(opponentGoals: number): number {
+  return Math.exp(-Math.max(opponentGoals, 0));
+}
+
+export interface NewsClaim {
+  source: string;
+  status: string;
+  credibility: number;
+  confirmed: boolean;
+  titleKey: string;
+  publishedAt: string | null;
+  expectedReturn: string | null;
+  url: string;
+  quote: string;
+  title: string;
+}
+
+export interface NewsVerdict {
+  status: string;
+  expectedReturn: string | null;
+  confidence: number;
+  sources: string[];
+  official: boolean;
+  contradiction: boolean;
+  evidence: NewsClaim[];
+}
+
+/**
+ * One verdict from several claims about a player, by the same rules as
+ * `fpl_nexus.news.extract.combine`: independent sources only (a syndicated
+ * headline counts once), confidence 1 - Π(1 - reliability), unconfirmed
+ * claims at 60% weight, FPL's own status decides, contradictions flagged.
+ */
+export function combineClaims(claims: NewsClaim[]): NewsVerdict | null {
+  if (!claims.length) return null;
+  const sorted = [...claims].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
+  const chosen = new Map<string, NewsClaim>();
+  for (const claim of sorted) {
+    const key = claim.source === "fpl" ? "fpl|" : `${claim.source}|${claim.titleKey}`;
+    const syndicated = [...chosen.values()].some((c) => c.source !== claim.source && c.titleKey === claim.titleKey);
+    if (syndicated || chosen.has(key)) continue;
+    chosen.set(key, claim);
+  }
+  const list = [...chosen.values()];
+  const official = list.filter((c) => c.source === "fpl");
+  const latest = official[0] ?? list[0];
+  const statuses = new Set(list.map((c) => c.status));
+  const doubtFree = list.reduce((product, c) => product * (1 - c.credibility * (c.confirmed ? 1 : 0.6)), 1);
+  return {
+    status: latest.status,
+    expectedReturn: latest.expectedReturn,
+    confidence: Math.round((1 - doubtFree) * 1000) / 1000,
+    sources: [...new Set(list.map((c) => c.source))].sort(),
+    official: official.length > 0,
+    contradiction: statuses.has("out") && statuses.has("available"),
+    evidence: list.slice(0, 5),
+  };
+}

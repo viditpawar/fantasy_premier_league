@@ -1,0 +1,159 @@
+import type { Metadata } from "next";
+import { getWorkspace } from "@/lib/workspace";
+import { getLatestBrief, type BriefPlayer, type BriefStep } from "@/lib/nexus-queries";
+import { STEP_LABELS, SOURCE_LABELS, points, stepTone, type LedgerSource } from "@/lib/nexus";
+import { NexusHeader, formatWhen } from "@/components/NexusHeader";
+import { money } from "@/lib/format";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Gameweek decision" };
+
+const ORDER = ["freshness", "champion", "challengers", "market", "news", "minutes", "verify"];
+const STATUS_TEXT: Record<string, string> = { ready: "Ready", check: "Check first", blocked: "Blocked" };
+
+interface ChampionStep extends BriefStep {
+  action?: string;
+  moves?: Array<{ player_out: string; player_in: string }>;
+  horizon?: number;
+  horizon_gain?: number;
+  next_gameweek_gain?: number;
+  bank_after?: number | null;
+  free_transfers?: number | null;
+  free_transfers_after?: number | null;
+  formation?: string;
+  starters?: BriefPlayer[];
+  bench?: BriefPlayer[];
+  captain?: BriefPlayer | null;
+  vice_captain?: BriefPlayer | null;
+  chips?: Record<string, string>;
+  alternatives?: Array<{ kind: string; transfers: number; horizon_gain: number; moves: Array<{ player_out: string; player_in: string }> }>;
+  model?: string;
+}
+
+interface ChallengerRow { player: string; champion: number | null; gap: number | null; [source: string]: string | number | null }
+
+export default async function DecisionPage() {
+  const { sb, season } = await getWorkspace();
+  const data = await getLatestBrief(sb, season).catch(() => null);
+
+  if (!data) {
+    return <main className="page-container animate-fade-in">
+      <NexusHeader active="/nexus/decision" kicker="GAMEWEEK BRIEF" title={<>No brief <em>saved yet.</em></>} description="The brief gathers the current model's recommendation and every check around it before a deadline." stats={[]} />
+      <div className="card nx-empty mt-6"><strong>Run the decision pipeline</strong><code>python -m fpl_nexus.agents brief --state current-state.json --save</code></div>
+    </main>;
+  }
+
+  const { brief, history } = data;
+  const champ = (brief.steps.champion ?? { status: "error", summary: "No decision" }) as ChampionStep;
+  const flagged = ORDER.filter((name) => ["warn", "fail", "error"].includes(brief.steps[name]?.status ?? ""));
+  const challengers = (brief.steps.challengers?.players as ChallengerRow[] | undefined) ?? [];
+  const sources = ((brief.steps.challengers?.sources as string[] | undefined) ?? []);
+  const deadline = new Date(brief.deadline);
+  const lines = ["GKP", "DEF", "MID", "FWD"].map((position) => (champ.starters ?? []).filter((p) => p.position === position));
+
+  return <main className="page-container animate-fade-in">
+    <NexusHeader
+      active="/nexus/decision"
+      kicker={`GAMEWEEK BRIEF · GW${brief.gameweek}`}
+      title={<>The GW{brief.gameweek} call, <em>checked seven ways.</em></>}
+      description={<>The current model ({data.championModel ?? "learned"}) makes the call with the advisor&apos;s rules: no points hits, and a transfer needs a real gain over four gameweeks and next week. Nexus, the bookmakers, the news and the start model only raise flags; a failed legality check blocks the brief. Generated {formatWhen(brief.generated_at)}, deadline {formatWhen(brief.deadline)}.</>}
+      stats={[
+        { value: <span className="nx-chip" data-tone={stepTone(brief.status)} style={{ fontSize: 13 }}>{STATUS_TEXT[brief.status] ?? brief.status}</span>, label: "brief status" },
+        { value: champ.moves?.length ?? 0, label: "transfers" },
+        { value: flagged.length, label: "checks to look at" },
+      ]}
+    />
+
+    <section className="nx-section nx-grid-2">
+      <div className="card nx-call" aria-label="Recommendation">
+        <div>
+          <span className="section-label">THE CALL</span>
+          <h2>{brief.headline}</h2>
+        </div>
+        {!!champ.moves?.length && <div className="nx-moves">{champ.moves.map((m) => <span className="nx-move" key={`${m.player_out}-${m.player_in}`}><span className="out">{m.player_out}</span><span aria-hidden="true">→</span><span className="in">{m.player_in}</span></span>)}</div>}
+        <div className="nx-facts">
+          <div className="nx-fact"><span>Gain, {champ.horizon ?? 4} GWs</span><strong>{champ.action === "roll" ? "Roll" : `+${points(champ.horizon_gain, 2)}`}</strong></div>
+          <div className="nx-fact"><span>Free transfers left</span><strong>{champ.free_transfers_after ?? "?"}{brief.free_transfers_confirmed === false ? " *" : ""}</strong></div>
+          <div className="nx-fact"><span>Bank after</span><strong>{champ.bank_after != null ? money(champ.bank_after) : "?"}</strong></div>
+          <div className="nx-fact"><span>Captain</span><strong>{champ.captain?.player ?? "-"}</strong></div>
+        </div>
+        {brief.free_transfers_confirmed === false && <p className="workspace-footnote">* The free-transfer count was not confirmed in the FPL app when this brief was made. Check it before acting.</p>}
+        {champ.chips && Object.keys(champ.chips).length > 0 && <p className="workspace-footnote"><strong>Chip:</strong> {Object.entries(champ.chips).map(([name, reason]) => `${name.replace("_", " ")}: ${reason}`).join(" ")}</p>}
+      </div>
+      <div className="card nx-call" aria-label="Starting XI">
+        <div><span className="section-label">STARTING XI · {champ.formation}</span></div>
+        <div className="nx-xi">
+          {lines.map((line, index) => <div className="nx-xi-row" key={index}>{line.map((p) => <XiPlayer key={p.player_id} player={p} role={p.player_id === champ.captain?.player_id ? "captain" : p.player_id === champ.vice_captain?.player_id ? "vice" : undefined} />)}</div>)}
+          <div className="nx-xi-row nx-xi-bench" aria-label="Bench, in order">{(champ.bench ?? []).map((p, index) => <XiPlayer key={p.player_id} player={p} prefix={`${index + 1}. `} />)}</div>
+        </div>
+        <p className="workspace-footnote">Numbers are the current model&apos;s predicted points for GW{brief.gameweek}. (C) captain, (V) vice-captain; the faded row is the bench in substitution order.</p>
+      </div>
+    </section>
+
+    <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">CHECKS</span><h2>Seven steps, one brief</h2><p>Each step runs on its own: one failing never stops the others. Only the champion decides.</p></div></div>
+      <div className="nx-steps">{ORDER.filter((name) => brief.steps[name]).map((name) => <StepCard key={name} name={name} step={brief.steps[name]} />)}</div>
+    </section>
+
+    {challengers.length > 0 && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">MODEL DISAGREEMENT</span><h2>Same players, four forecasts</h2><p>GW{brief.gameweek} predicted points from the current model and each challenger. Gaps of 1.5 points or more are flagged.</p></div></div>
+      <div className="card overflow-x-auto">
+        <table className="nx-table">
+          <caption className="sr-only">Forecasts for the recommended squad by source</caption>
+          <thead><tr><th>Player</th><th className="num">Current model</th>{sources.map((source) => <th className="num" key={source}>{SOURCE_LABELS[source as LedgerSource] ?? source}</th>)}<th className="num">Gap</th></tr></thead>
+          <tbody>{challengers.map((row) => <tr key={row.player}>
+            <td><span className="nx-player"><strong>{row.player}</strong></span></td>
+            <td className="num"><span className="nx-points">{points(row.champion)}</span></td>
+            {sources.map((source) => <td className="num" key={source}>{points(row[source] as number | null)}</td>)}
+            <td className="num">{row.gap == null ? "-" : <span className={Math.abs(row.gap) >= 1.5 ? (row.gap > 0 ? "nx-delta-up" : "nx-delta-down") : ""}>{row.gap > 0 ? "+" : ""}{row.gap.toFixed(1)}</span>}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p className="workspace-footnote mt-3">Gap is the current model minus the challengers&apos; average. A large gap is a reason to look closer, not a verdict: the current model passed the backtest and the challengers have not yet.</p>
+    </section>}
+
+    {(champ.alternatives?.length ?? 0) > 0 && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">ALTERNATIVES</span><h2>Other options that passed the bar</h2></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <thead><tr><th>Moves</th><th className="num">Transfers</th><th className="num">Gain, {champ.horizon ?? 4} GWs</th></tr></thead>
+        <tbody>{champ.alternatives!.map((alt, index) => <tr key={index}><td>{alt.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ")}</td><td className="num">{alt.transfers}</td><td className="num">+{points(alt.horizon_gain, 2)}</td></tr>)}</tbody>
+      </table></div>
+    </section>}
+
+    {brief.critique && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">SECOND OPINION · {brief.critique.model}</span><h2>A model&apos;s critique</h2><p>Opinion only. It read the brief and nothing else, and it cannot change the recommendation.</p></div></div>
+      <div className="card nx-quote"><pre>{brief.critique.text}</pre></div>
+    </section>}
+
+    {history.length > 1 && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">HISTORY</span><h2>Earlier briefs for GW{brief.gameweek}</h2></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <thead><tr><th>Generated</th><th>Status</th><th>Headline</th></tr></thead>
+        <tbody>{history.map((row) => <tr key={row.generatedAt}><td>{formatWhen(row.generatedAt)}</td><td><span className="nx-chip" data-tone={stepTone(row.status)}>{STATUS_TEXT[row.status] ?? row.status}</span></td><td style={{ whiteSpace: "normal" }}>{row.headline}</td></tr>)}</tbody>
+      </table></div>
+    </section>}
+
+    <p className="workspace-footnote mt-6">Advice only: nothing here changes your FPL team. {deadline > new Date() ? "Make any transfer in the FPL app before the deadline." : "This deadline has passed."}</p>
+  </main>;
+}
+
+function XiPlayer({ player, role, prefix = "" }: { player: BriefPlayer; role?: "captain" | "vice"; prefix?: string }) {
+  return <div className="nx-xi-player" data-role={role}>
+    {prefix}{player.player}{role === "captain" ? " (C)" : role === "vice" ? " (V)" : ""}
+    <small>{player.team} · {points(player.predicted)}{player.chance != null && player.chance < 100 ? ` · ${player.chance}%` : ""}</small>
+  </div>;
+}
+
+function StepCard({ name, step }: { name: string; step: BriefStep }) {
+  const failures = step.failures ?? [];
+  const checks = ((step.checks as Array<{ check: string; status: string; detail?: string | null; age_hours?: number | null }> | undefined) ?? [])
+    .filter((check) => check.status !== "ok")
+    .map((check) => `${check.check}: ${check.detail ?? (check.age_hours != null ? `${check.age_hours} hours old` : check.status)}`);
+  const notes = [...(step.flags ?? []), ...(step.warnings ?? []), ...checks];
+  return <article className="card nx-step">
+    <header><h3>{STEP_LABELS[name] ?? name}</h3><span className="nx-chip" data-tone={stepTone(step.status)}>{step.status}</span></header>
+    <p>{step.summary}</p>
+    {failures.length > 0 && <ul className="nx-flags" data-tone="critical">{failures.map((text) => <li key={text}>{text}</li>)}</ul>}
+    {notes.length > 0 && <ul className="nx-flags">{notes.slice(0, 8).map((text) => <li key={text}>{text}</li>)}</ul>}
+  </article>;
+}

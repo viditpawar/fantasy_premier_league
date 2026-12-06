@@ -58,3 +58,30 @@ test("the match model is compared with a flat one-third forecast", () => {
   assert.ok(result.model < result.flat);
   assert.equal(matchBrier([]), null);
 });
+
+const extra = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+
+const claim = (source, status, extras = {}) => ({ source, status, credibility: 0.8, confirmed: true, titleKey: `${source}-${status}`,
+  publishedAt: "2026-12-10T10:00:00Z", expectedReturn: null, url: `https://${source}`, quote: "q", title: "t", ...extras });
+
+test("news claims combine across independent sources, FPL decides and contradictions are flagged", () => {
+  const one = extra.combineClaims([claim("bbc", "out")]);
+  const two = extra.combineClaims([claim("bbc", "out"), claim("sky", "out")]);
+  assert.ok(two.confidence > one.confidence);
+  const syndicated = extra.combineClaims([claim("bbc", "out", { titleKey: "same" }), claim("espn", "out", { titleKey: "same" })]);
+  assert.equal(syndicated.confidence, one.confidence);
+  const official = extra.combineClaims([claim("sky", "out", { publishedAt: "2026-12-11T10:00:00Z" }), claim("fpl", "doubt", { credibility: 1 })]);
+  assert.equal(official.status, "doubt");
+  assert.ok(official.official);
+  assert.ok(extra.combineClaims([claim("bbc", "out"), claim("sky", "available")]).contradiction);
+  assert.equal(extra.combineClaims([]), null);
+});
+
+test("start bands, step tones and clean sheets from a goal rate", () => {
+  assert.equal(extra.startBand(0.9).label, "Nailed");
+  assert.equal(extra.startBand(0.45).tone, "warning");
+  assert.equal(extra.stepTone("fail"), "critical");
+  assert.equal(extra.stepTone("check"), "warning");
+  assert.equal(extra.stepTone("skipped"), "muted");
+  assert.equal(Math.round(extra.cleanSheetFromRate(1) * 1000), 368);
+});

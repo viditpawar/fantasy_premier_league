@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPlayers } from "./queries";
 import type { PlayerSeasonRow } from "./types";
-import { afterAvailability, type LedgerSource, type OutlookRow, type ScoredPrediction } from "./nexus";
+import { afterAvailability, combineClaims, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
 
 /** Supabase returns NUMERIC columns as numbers or strings depending on size; read both. */
 const num = (value: unknown): number | null => (value == null || value === "" ? null : Number(value));
@@ -228,4 +228,180 @@ export async function getNexusTopPicks(sb: SupabaseClient, season: string, limit
       name: names.get(row.player_code)?.web_name ?? "Player", team: names.get(row.player_code)?.team_short_name ?? "",
     })),
   };
+}
+
+// --- Gameweek brief ----------------------------------------------------------------------------------------
+
+export interface BriefPlayer {
+  player_id: number;
+  player_code: number | null;
+  player: string;
+  team: string | null;
+  position: string | null;
+  predicted: number | null;
+  status: string | null;
+  chance: number | null;
+}
+
+export interface BriefStep {
+  status: string;
+  summary: string;
+  flags?: string[];
+  failures?: string[];
+  warnings?: string[];
+  [key: string]: unknown;
+}
+
+export interface Brief {
+  generated_at: string;
+  status: string;
+  season: string;
+  gameweek: number;
+  deadline: string;
+  headline: string;
+  state_verified: boolean;
+  free_transfers_confirmed: boolean | null;
+  strategy?: string;
+  to_check?: string[];
+  steps: Record<string, BriefStep>;
+  critique?: { model: string; text: string } | null;
+}
+
+/** The latest saved gameweek brief, with earlier briefs for the same gameweek. */
+export async function getLatestBrief(sb: SupabaseClient, season: string): Promise<{ brief: Brief; championModel: string | null; history: Array<{ generatedAt: string; status: string; headline: string }> } | null> {
+  const { data: latest, error } = await sb.from("gameweek_briefs").select("gameweek, generated_at, status, champion_model, headline, brief")
+    .eq("season", season).order("generated_at", { ascending: false }).limit(1).maybeSingle();
+  if (error || !latest) return null;
+  const { data: history } = await sb.from("gameweek_briefs").select("generated_at, status, headline")
+    .eq("season", season).eq("gameweek", latest.gameweek).order("generated_at", { ascending: false }).limit(12);
+  return {
+    brief: latest.brief as Brief,
+    championModel: latest.champion_model,
+    history: (history ?? []).map((row) => ({ generatedAt: row.generated_at, status: row.status, headline: row.headline })),
+  };
+}
+
+// --- Start chances -----------------------------------------------------------------------------------------
+
+export interface StartChance {
+  player: PlayerSeasonRow;
+  pStart: number;
+  pSub: number;
+  pNone: number;
+  p60Start: number;
+  minutesStart: number;
+  expectedMinutes: number;
+}
+
+/** The start model's chances for the open gameweek. */
+export async function getStartChances(sb: SupabaseClient, season: string, squadCodes: Set<number>): Promise<{ gameweek: number; model: string; generatedAt: string; rows: StartChance[] } | null> {
+  const { data: latest } = await sb.from("nexus_minutes").select("gameweek, model, generated_at")
+    .eq("season", season).order("gameweek", { ascending: false }).order("generated_at", { ascending: false }).limit(1).maybeSingle();
+  if (!latest) return null;
+  const [rows, players] = await Promise.all([
+    allRows<Record<string, unknown>>((from, to) => sb.from("nexus_minutes")
+      .select("player_code, p_start, p_sub, p_none, p60_start, minutes_start, expected_minutes")
+      .eq("season", season).eq("gameweek", latest.gameweek).order("player_code").range(from, to)),
+    getPlayers(sb, season, squadCodes),
+  ]);
+  const byCode = new Map(players.map((player) => [player.playerCode, player]));
+  return {
+    gameweek: latest.gameweek, model: latest.model, generatedAt: latest.generated_at,
+    rows: rows.flatMap((row) => {
+      const player = byCode.get(row.player_code as number);
+      return player ? [{
+        player, pStart: num(row.p_start) ?? 0, pSub: num(row.p_sub) ?? 0, pNone: num(row.p_none) ?? 0,
+        p60Start: num(row.p60_start) ?? 0, minutesStart: num(row.minutes_start) ?? 0, expectedMinutes: num(row.expected_minutes) ?? 0,
+      }] : [];
+    }),
+  };
+}
+
+// --- News ----------------------------------------------------------------------------------------------------
+
+export interface NewsHeadline {
+  id: number;
+  source: string;
+  title: string;
+  url: string;
+  publishedAt: string | null;
+  players: PlayerSeasonRow[];
+}
+
+export interface PlayerNews {
+  player: PlayerSeasonRow;
+  kind: string;
+  verdict: NewsVerdict;
+}
+
+/** Stored headlines and combined availability signals from the last `days` days. */
+export async function getNews(sb: SupabaseClient, season: string, squadCodes: Set<number>, days = 4): Promise<{ headlines: NewsHeadline[]; signals: PlayerNews[]; collectedAt: string | null; items: number }> {
+  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const [items, players, { data: last }] = await Promise.all([
+    allRows<Record<string, unknown>>((from, to) => sb.from("news_items")
+      .select("id, source, credibility, url, title, title_key, published_at, retrieved_at, player_codes")
+      .eq("season", season).or(`published_at.gte.${since},and(published_at.is.null,retrieved_at.gte.${since})`)
+      .order("id").range(from, to)),
+    getPlayers(sb, season, squadCodes),
+    sb.from("news_items").select("retrieved_at").eq("season", season).order("retrieved_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  const byCode = new Map(players.map((player) => [player.playerCode, player]));
+  const itemBy = new Map(items.map((item) => [item.id as number, item]));
+  const ids = [...itemBy.keys()];
+  const signalRows: Record<string, unknown>[] = [];
+  for (let start = 0; start < ids.length; start += 150) {
+    const { data } = await sb.from("news_signals").select("item_id, player_code, kind, status, expected_return, confirmed, quote")
+      .eq("season", season).in("item_id", ids.slice(start, start + 150));
+    signalRows.push(...(data ?? []));
+  }
+  const groups = new Map<string, { code: number; kind: string; claims: NewsClaim[] }>();
+  for (const row of signalRows) {
+    const item = itemBy.get(row.item_id as number);
+    if (!item) continue;
+    const key = `${row.player_code}|${row.kind}`;
+    const group = groups.get(key) ?? { code: row.player_code as number, kind: row.kind as string, claims: [] };
+    group.claims.push({
+      source: item.source as string, status: row.status as string, credibility: num(item.credibility) ?? 0.5,
+      confirmed: Boolean(row.confirmed), titleKey: item.title_key as string,
+      publishedAt: (item.published_at as string) ?? (item.retrieved_at as string) ?? null,
+      expectedReturn: (row.expected_return as string) ?? null, url: item.url as string, quote: row.quote as string, title: item.title as string,
+    });
+    groups.set(key, group);
+  }
+  const signals = [...groups.values()].flatMap((group) => {
+    const player = byCode.get(group.code);
+    const verdict = combineClaims(group.claims);
+    return player && verdict ? [{ player, kind: group.kind, verdict }] : [];
+  });
+  const headlines = items.filter((item) => item.source !== "fpl")
+    .sort((a, b) => String(b.published_at ?? b.retrieved_at).localeCompare(String(a.published_at ?? a.retrieved_at)))
+    .map((item) => ({
+      id: item.id as number, source: item.source as string, title: item.title as string, url: item.url as string,
+      publishedAt: (item.published_at as string) ?? null,
+      players: ((item.player_codes as number[]) ?? []).flatMap((code) => byCode.get(code) ?? []),
+    }));
+  return { headlines, signals, collectedAt: last?.retrieved_at ?? null, items: items.length };
+}
+
+// --- Bookmaker odds ------------------------------------------------------------------------------------------
+
+export interface MarketOdds {
+  pHome: number;
+  pDraw: number;
+  pAway: number;
+  pOver: number;
+  homeGoals: number;
+  awayGoals: number;
+  collectedAt: string;
+}
+
+/** Margin-free bookmaker probabilities for the given fixtures (football-data.co.uk averages). */
+export async function getMarketOdds(sb: SupabaseClient, season: string, fixtureIds: number[]): Promise<Map<number, MarketOdds>> {
+  if (!fixtureIds.length) return new Map();
+  const { data } = await sb.from("fixture_odds").select("fixture_id, p_home, p_draw, p_away, p_over_2_5, home_goals, away_goals, collected_at")
+    .eq("season", season).in("fixture_id", fixtureIds);
+  return new Map((data ?? []).map((row) => [row.fixture_id as number, {
+    pHome: num(row.p_home) ?? 0, pDraw: num(row.p_draw) ?? 0, pAway: num(row.p_away) ?? 0, pOver: num(row.p_over_2_5) ?? 0,
+    homeGoals: num(row.home_goals) ?? 0, awayGoals: num(row.away_goals) ?? 0, collectedAt: row.collected_at as string,
+  }]));
 }

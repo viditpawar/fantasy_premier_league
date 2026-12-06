@@ -56,7 +56,8 @@ SYSTEM = (
 
 
 # A claim needs words that support its status: playing well in a match report is not news
-# about availability. Checked in the quote, or in a headline that names the player.
+# about availability. The quote must carry those words and name the player, or the headline
+# must name him and carry them too. A sentence about a match, quoted under his name, fails.
 EVIDENCE = {
     "out": re.compile(r"injur|ruled out|miss(es|ed|ing)? |sidelined|suspen|\bban\b|banned|sent off|red card|"
                       r"surgery|illness|absent|\bout\b|dropped(?! points)|benched|left out|omitted", re.IGNORECASE),
@@ -71,10 +72,15 @@ EVIDENCE = {
 
 def supported(status: str, quote: str, title: str, name: str) -> bool:
     pattern = EVIDENCE[status]
-    if pattern.search(quote):
-        return True
-    surname = fold(name).split()[-1] if name else ""
-    return bool(surname) and surname in fold(title) and pattern.search(title) is not None
+    if not pattern.search(quote):
+        return False
+    words = [word for word in fold(name).split() if len(word) >= 3]
+
+    def names(text: str) -> bool:
+        padded = f" {fold(text)} "
+        return any(f" {word} " in padded for word in words)
+
+    return names(quote) or (names(title) and pattern.search(title) is not None)
 
 
 def item_text(item: dict) -> str:
@@ -167,6 +173,21 @@ def extract(conn, season: str, limit: int = 200, model: str = llm.CHAT_MODEL, lo
         conn.execute("update news_items set extracted_at = now() where id = %s", (item["id"],))
         conn.commit()
     return {"items": len(items), "claims": stored, "dropped": dropped, "failed": failed}
+
+
+def recheck(conn, season: str) -> dict:
+    """Apply the current evidence rule to stored model claims; delete those that now fail."""
+    rows = conn.execute(
+        """select s.item_id, s.player_code, s.kind, s.status, s.quote, i.title, p.first_name || ' ' || p.second_name
+           from news_signals s join news_items i on i.id = s.item_id
+           join players p on p.season = s.season and p.code = s.player_code
+           where s.season = %s and s.extractor <> 'fpl-rule'""", (season,)).fetchall()
+    failed = [r for r in rows if not supported(r[3], r[4], r[5], r[6])]
+    for item_id, code, kind, *_ in failed:
+        conn.execute("delete from news_signals where item_id = %s and player_code = %s and kind = %s",
+                     (item_id, code, kind))
+    conn.commit()
+    return {"checked": len(rows), "removed": len(failed)}
 
 
 # --- credibility -------------------------------------------------------------

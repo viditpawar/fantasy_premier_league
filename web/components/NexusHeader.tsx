@@ -2,8 +2,11 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 const TABS = [
+  { href: "/nexus/decision", label: "Decision" },
   { href: "/nexus", label: "Projections" },
   { href: "/nexus/matches", label: "Match odds" },
+  { href: "/nexus/minutes", label: "Minutes" },
+  { href: "/nexus/news", label: "News" },
   { href: "/nexus/accuracy", label: "Model accuracy" },
 ] as const;
 

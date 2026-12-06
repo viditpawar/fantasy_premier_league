@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getWorkspace } from "@/lib/workspace";
-import { getMatchOdds, type MatchOdds } from "@/lib/nexus-queries";
-import { oddsPercents, percent } from "@/lib/nexus";
+import { getMarketOdds, getMatchOdds, type MarketOdds, type MatchOdds } from "@/lib/nexus-queries";
+import { cleanSheetFromRate, oddsPercents, percent } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { PlayerKit } from "@/components/PlayerKit";
 
@@ -17,6 +17,17 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
   const asked = Number(params.gw);
   const gameweek = weeks.includes(asked) ? asked : weeks[0];
   const matches = (gameweek != null && data?.weeks.get(gameweek)) || [];
+  const market = await getMarketOdds(sb, season, matches.map((m) => m.fixtureId)).catch(() => new Map<number, MarketOdds>());
+  const gaps = matches.flatMap((m) => {
+    const odds = market.get(m.fixtureId);
+    if (!odds) return [];
+    return [
+      { key: `${m.fixtureId}-h`, label: `${m.home.short} win v ${m.away.short}`, model: m.pHome, market: odds.pHome },
+      { key: `${m.fixtureId}-a`, label: `${m.away.short} win at ${m.home.short}`, model: m.pAway, market: odds.pAway },
+      { key: `${m.fixtureId}-hcs`, label: `${m.home.short} clean sheet`, model: m.homeCleanSheet, market: cleanSheetFromRate(odds.awayGoals) },
+      { key: `${m.fixtureId}-acs`, label: `${m.away.short} clean sheet`, model: m.awayCleanSheet, market: cleanSheetFromRate(odds.homeGoals) },
+    ];
+  }).sort((a, b) => Math.abs(b.market - b.model) - Math.abs(a.market - a.model)).slice(0, 6);
 
   const sides = matches.flatMap((m) => [
     { club: m.home, opponent: m.away.short, home: true, cleanSheet: m.homeCleanSheet, goals: m.homeGoals },
@@ -31,7 +42,7 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
       active="/nexus/matches"
       kicker={data ? `MATCH MODEL · ${data.model}` : "MATCH MODEL"}
       title={<>Who scores, who keeps <em>a clean sheet.</em></>}
-      description={<>A Poisson model of each club&apos;s attack and defence, fitted on recent matches (three-quarters expected goals, one quarter actual goals). It gives every fixture&apos;s expected goals, result chances and clean-sheet chances.{data ? <> Forecast before the GW{data.deadlineGw} deadline, {formatWhen(data.generatedAt)}.</> : null}</>}
+      description={<>A Poisson model of each club&apos;s attack and defence, fitted on recent matches (three-quarters expected goals, one quarter actual goals), blended with bookmaker odds once they are published (Tuesday and Friday afternoons). The odds lowered the backtest&apos;s goal log loss on held-out 2025-26. Each fixture shows the model and, when priced, the market on its own.{data ? <> Forecast before the GW{data.deadlineGw} deadline, {formatWhen(data.generatedAt)}.</> : null}</>}
       stats={[
         { value: matches.length || "-", label: `fixtures in GW${gameweek ?? "?"}` },
         { value: defences[0] ? percent(defences[0].cleanSheet) : "-", label: defences[0] ? `best clean sheet: ${defences[0].club.short}` : "best clean sheet" },
@@ -50,11 +61,18 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
             <div><h2>Result chances and expected goals</h2><p className="panel-subtitle">Bars show the chance of a home win, a draw and an away win.</p></div>
             <div className="nx-legend" aria-label="Legend"><span><i className="nx-swatch-home" />Home win</span><span><i className="nx-swatch-draw" />Draw</span><span><i className="nx-swatch-away" />Away win</span></div>
           </div>
-          {matches.map((match) => <MatchRow key={match.fixtureId} match={match} />)}
+          {matches.map((match) => <MatchRow key={match.fixtureId} match={match} market={market.get(match.fixtureId)} />)}
         </section>
         <aside className="flex min-w-0 flex-col gap-5">
           <Ranking title="Clean-sheet chances" note="Defenders and keepers of these clubs" rows={defences.map((side) => ({ key: `${side.club.id}-${side.opponent}`, code: side.club.code, name: side.club.name, detail: `${side.home ? "v" : "at"} ${side.opponent}`, value: percent(side.cleanSheet), share: side.cleanSheet }))} />
           <Ranking title="Expected goals" note="Attackers of these clubs" rows={attacks.map((side) => ({ key: `${side.club.id}-${side.opponent}`, code: side.club.code, name: side.club.name, detail: `${side.home ? "v" : "at"} ${side.opponent}`, value: side.goals.toFixed(2), share: Math.min(side.goals / 3, 1) }))} />
+          <section className="card">
+            <div className="panel-heading"><div><h2>Market against model</h2><p className="panel-subtitle">{gaps.length ? "Largest gaps between the bookmakers and the model" : "Bookmaker odds for this gameweek are not published yet"}</p></div></div>
+            {gaps.length ? <ol className="px-5 pb-4 pt-2">{gaps.map((gap) => <li key={gap.key} className="flex items-center justify-between gap-3 border-b border-border py-3 text-[12px] last:border-0">
+              <span className="min-w-0 truncate font-semibold">{gap.label}</span>
+              <span className="text-fg-muted">market <b className="text-fg">{percent(gap.market)}</b> · model <b className="text-fg">{percent(gap.model)}</b></span>
+            </li>)}</ol> : <p className="px-5 pb-5 text-[12px] text-fg-muted">football-data.co.uk publishes average odds for the coming matches on Tuesday and Friday afternoons. The ingest stores them with their collection time, and only odds collected before a deadline are used.</p>}
+          </section>
           {tightest && <section className="card insight-card"><span className="section-label">TIGHTEST MATCH</span><h2>{tightest.home.short} v {tightest.away.short}</h2><p className="insight-copy">The model gives the home side {percent(tightest.pHome)} and the away side {percent(tightest.pAway)}, with a draw at {percent(tightest.pDraw)}. Fixtures this close are where stacking players from one match is riskiest.</p></section>}
         </aside>
       </div>
@@ -62,7 +80,7 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
   </main>;
 }
 
-function MatchRow({ match }: { match: MatchOdds }) {
+function MatchRow({ match, market }: { match: MatchOdds; market?: MarketOdds }) {
   const [home, draw, away] = oddsPercents(match.pHome, match.pDraw, match.pAway);
   const kickoff = match.kickoff ? new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format(new Date(match.kickoff)) + " UTC" : "Date to be confirmed";
   return <div className="nx-match">
@@ -75,6 +93,7 @@ function MatchRow({ match }: { match: MatchOdds }) {
       <span className="away" style={{ width: `${away}%` }} title={`${match.away.name} win: ${away}%`} />
     </div>
     <div className="nx-odds-legend"><span>{match.home.short} {home}%</span><span>Draw {draw}%</span><span>{match.away.short} {away}%</span></div>
+    {market && <div className="nx-market" aria-label="Bookmaker odds"><span>Market: <b>{match.home.short} {percent(market.pHome)}</b> · draw <b>{percent(market.pDraw)}</b> · <b>{match.away.short} {percent(market.pAway)}</b></span><span>Clean sheets <b>{percent(cleanSheetFromRate(market.awayGoals))}</b> / <b>{percent(cleanSheetFromRate(market.homeGoals))}</b> · over 2.5 <b>{percent(market.pOver)}</b></span></div>}
   </div>;
 }
 

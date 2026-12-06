@@ -524,7 +524,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 06 SHAP explanations, clustering, anomaly detection | ✗ | Component breakdowns explain Nexus; SHAP for the boosted models is still to do |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
-| 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐/✗ | `/leagues` shows standings; injury page and assistant come with phase 6 |
+| 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |
 | 09 Rotation intelligence (start / sub / no appearance) | ✅ | Nexus minutes model; calibrated on held-out seasons |
 | 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt |
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
