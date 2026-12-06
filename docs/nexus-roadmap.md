@@ -819,6 +819,7 @@ Findings:
 - **No stable bias** in team goals, the goal share or finishing: each swings both ways across seasons, and goals track xG from 2023-24 on.
 - Availability is calibrated within 0.05, except this season's 60-minute rate for the two premium players: 0.91 forecast, 0.96 actual, 26 rows.
 - **Next (hypothesis, not applied):** a fixed-rule test of a cap or extra shrinkage on the price-based bonus prior for the top price band. Settings would be chosen on 2022-23 to 2024-25 bonus deviance only, then judged by the unchanged backtest rule. Nothing player-specific.
+- **Follow-up (6 December 2026): not pursued.** Before writing the rule, the actual bonus per 90 minutes of £10m+ players was checked by season: 0.83, 0.90, 1.10, 0.83 and 0.93 (2022-23 to this season). That swing between seasons is as large as the gap, and 2024-25 was the high season, so a prior that includes it overshoots the next two. A cap sized on 2022-23 to 2024-25 would face over-forecasts of only 0.05 to 0.16 there and could not be told apart from noise. Sizing it on 2025-26 or this season would tune on the test seasons, which the rule forbids. Nothing changes. The live gap is measured from GW15 by the ledger (Nexus is a source), and the ensemble, which takes Nexus's bonus as one input, already runs lower on these players (+0.35 and +0.23 against Nexus's +0.59 and +0.50).
 
 ## Blueprint coverage (December 2026)
 

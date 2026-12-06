@@ -426,7 +426,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V10 | P1 | Confirmed news only warns | Fixed 6 Dec: a confirmed out for a starter or incoming player blocks the brief until it is rerun |
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |
-| R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Diagnosed 6 Dec: champion unbiased unconditionally (low by 0.3-0.6 for nailed starters who play); Nexus bonus too high for £10m+ in all five seasons; fix needs a fixed-rule test; nothing changed |
+| R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Diagnosed 6 Dec: champion unbiased unconditionally (low by 0.3-0.6 for nailed starters who play); Nexus bonus too high for £10m+ in all five seasons; nothing changed. Follow-up not pursued: premium bonus per 90 swings 0.83-1.10 between seasons, as much as the gap, so a fix sized on the tuning seasons would fit noise (roadmap) |
 | R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Rule fixed 6 Dec (roadmap), before any run; running |
 | R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |
 | R5 | P1 | Price timing in transfer advice | Not before validation |
@@ -435,7 +435,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | R8 | P2 | Learning-to-rank and other targeted experiments | Open |
 | R9 | P2 | Decision-level disagreement and ablation (prediction against optimizer) | Live part done 6 Dec: the brief's `decisions` step runs Nexus and the ensemble through the champion's rules and values both calls under both forecasts; the historical ablation (forecasts × optimizer) is open |
 | R10 | P2 | Ledger keeps only the last forecast per deadline | Fixed 6 Dec: append-only `ledger_history` keeps every changed deadline-week forecast with its time and version (migration tested on an isolated Postgres, applied); the scored copy is unchanged |
-| R11 | P2 | Ensemble refits on every run | Open |
+| R11 | P2 | Ensemble refits on every run | Measured 6 Dec, no change: with the walk-forward cache warm the stage takes about 80 s, of which the refit is 18 s. The first pipeline run took 330 s because a component code change invalidated the CI cache key, so all five seasons' Nexus frames were rebuilt once (252 s) and stored; later runs rebuild only the current season after a gameweek finishes (about 45 s). Caching the fitted model would save 18 s and risk serving a stale fit |
 | R12 | P2 | More free competition data (Europa, cups) and manager tenure | Open |
 | R13 | P3 | Decision center consolidation and labels | Open |
 | V12 | P1 | Single transfers valued without the captain's armband (plans counted it; `choose` compared them) | Fixed 6 Dec: found while building R9; single moves now count the captain's second score. GW15's pick unchanged; selling the captain now shows −10.82 instead of −7.01 over four weeks |
