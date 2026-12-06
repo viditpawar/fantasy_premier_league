@@ -894,11 +894,30 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     PRIMARY KEY (season, fixture_id, source, retrieved_at)
 );
 
+-- Every change to a ledger forecast before its deadline (audit R10). `ledger_runs`
+-- and `ledger_predictions` keep the last forecast per deadline, which is what is
+-- scored; this keeps the history for lead-time checks. Only the open deadline's
+-- own gameweek, and only players whose forecast changed, so a run that changes
+-- nothing adds nothing.
+CREATE TABLE IF NOT EXISTS ledger_history (
+    season TEXT NOT NULL,
+    deadline_gw INT NOT NULL,
+    source TEXT NOT NULL,
+    player_code INT NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    model_version TEXT,
+    predicted_points NUMERIC NOT NULL,
+    p60 NUMERIC,
+    availability NUMERIC,
+    PRIMARY KEY (season, deadline_gw, source, player_code, generated_at)
+);
+
 DO $$
 DECLARE
     t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots'] LOOP
+    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history'] LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %I', t);
         EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I '
                        'FOR EACH ROW EXECUTE FUNCTION forbid_change()', t);
@@ -907,7 +926,7 @@ BEGIN
                        'FOR EACH STATEMENT EXECUTE FUNCTION forbid_change()', t);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots'] LOOP
+        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history'] LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);

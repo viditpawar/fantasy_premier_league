@@ -99,7 +99,8 @@ The champion-challenger rule holds throughout: nothing reaches the live advice u
   `fpl-ep` (FPL's `ep_next`, captured by each live ingest). Score a gameweek with
   `python -m fpl_nexus.evaluate.ledger --gameweek 15`; a `form-5` baseline is added
   automatically. The ledger starts with GW15: GW14's forecast was overwritten before
-  the ledger existed.
+  the ledger existed. Since audit R10, the append-only `ledger_history` also keeps
+  every changed version of the deadline week's forecast, with its time and version.
 - Every lineup the advisor shows includes `fixture_exposure` and warns when three or
   more starters depend on one match.
 

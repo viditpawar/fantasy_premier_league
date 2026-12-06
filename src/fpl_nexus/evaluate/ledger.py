@@ -116,6 +116,18 @@ def record(
     rows = ledger_rows(season, deadline_gw, source, points, p60, availability)
     if not rows:
         return {"recorded": 0, "reason": "no predictions at or after the open deadline"}
+    generated = datetime.now(UTC)
+    # History first (audit R10): appended before the scored copy is replaced.
+    history = history_rows(conn, season, deadline_gw, source, rows, model_version, generated)
+    if history:
+        conn.cursor().executemany(
+            """
+            insert into ledger_history (season, deadline_gw, source, player_code, generated_at, model_version,
+                predicted_points, p60, availability)
+            values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            history,
+        )
     conn.execute(
         "delete from ledger_runs where season = %s and deadline_gw = %s and source = %s",
         (season, deadline_gw, source),
@@ -124,9 +136,9 @@ def record(
         """
         insert into ledger_runs (season, deadline_gw, source, model_version,
             trained_through, gate_passed, deadline_time, generated_at)
-        values (%s, %s, %s, %s, %s, %s, %s, now())
+        values (%s, %s, %s, %s, %s, %s, %s, %s)
         """,
-        (season, deadline_gw, source, model_version, trained_through, gate_passed, deadline_time),
+        (season, deadline_gw, source, model_version, trained_through, gate_passed, deadline_time, generated),
     )
     conn.cursor().executemany(
         """
@@ -137,6 +149,26 @@ def record(
         rows,
     )
     return {"recorded": len(rows), "deadline_gw": deadline_gw}
+
+
+def _same(a: tuple, b: tuple) -> bool:
+    return all((x is None and y is None) or (x is not None and y is not None and abs(float(x) - float(y)) < 1e-4)
+               for x, y in zip(a, b))
+
+
+def history_rows(conn, season: str, deadline_gw: int, source: str, rows: list[tuple], model_version: str | None,
+                 generated: datetime) -> list[tuple]:
+    """`ledger_history` rows (audit R10): the open deadline's own gameweek, players whose forecast changed."""
+    last = {int(code): (points, p60, playing) for code, points, p60, playing in conn.execute(
+        """select distinct on (player_code) player_code, predicted_points, p60, availability
+           from ledger_history where season = %s and deadline_gw = %s and source = %s
+           order by player_code, generated_at desc""", (season, deadline_gw, source)).fetchall()}
+    out = []
+    for _season, _deadline, _source, gameweek, code, points, p60, playing in rows:
+        if gameweek != deadline_gw or (code in last and _same(last[code], (points, p60, playing))):
+            continue
+        out.append((season, deadline_gw, source, code, generated, model_version, points, p60, playing))
+    return out
 
 
 def record_fpl_expected_points(conn, season: str, bootstrap: dict) -> dict:

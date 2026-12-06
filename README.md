@@ -505,7 +505,7 @@ The lineup studio's *Suggest XI* and the research lab's captain shortlist use pu
 
 ### Scoring past forecasts (prediction ledger)
 
-Each training run replaces the published predictions, so the ledger keeps a copy of the last forecast made before every deadline. Sources are `learned` (the model, recorded even when it fails its gate), `fpl-ep` (FPL's own expected points, captured by each live ingest) and `nexus` (FPL Nexus expected points, in shadow). Nothing is recorded once a deadline has passed.
+Each training run replaces the published predictions, so the ledger keeps a copy of the last forecast made before every deadline. Sources are `learned` (the model, recorded even when it fails its gate), `fpl-ep` (FPL's own expected points, captured by each live ingest) and `nexus` (FPL Nexus expected points, in shadow). Nothing is recorded once a deadline has passed. The scored copy is the last one; `ledger_history` (append-only) also keeps every earlier version of the deadline week's forecast that changed, with its time and model version, so a forecast's drift before the deadline can be checked.
 
 ```powershell
 python -m fpl_nexus.evaluate.ledger --gameweek 15             # forecasts made for that deadline

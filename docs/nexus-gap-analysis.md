@@ -232,7 +232,7 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - **Duplicate forecasts:** the ledger's primary key `(season, deadline_gw, source, gameweek, player_code)` allows one forecast per source, player and gameweek, so `aggfunc="last"` never chooses between duplicates.
   - **Post-deadline forecasts:** `ledger.record()` writes nothing once the deadline has passed (checked at record time), so post-deadline forecasts cannot enter the ledger.
   - **Historical backtests:** `available()` drops any source with a missing core row, so historical comparisons use identical samples.
-- **Limitation kept:** `record()` keeps only the last forecast before each deadline per source. That is the forecast the rule scores; earlier same-week versions are not kept (P2).
+- **Limitation kept:** `ledger_predictions` keeps only the last forecast before each deadline per source, and that is the forecast the rule scores. Since R10 (6 Dec), the append-only `ledger_history` also keeps every earlier version of the deadline week's forecast that changed, with its time and model version.
 - **Fix:** eligibility at gameweek and player level. A gameweek qualifies for a comparison only when:
   - the results are complete;
   - the champion and the challenger were both recorded before the deadline, with model versions;
@@ -434,7 +434,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | R7 | P2 | Simulator: formation-aware lineups, joint availability, correlated bonus | Open |
 | R8 | P2 | Learning-to-rank and other targeted experiments | Open |
 | R9 | P2 | Decision-level disagreement and ablation (prediction against optimizer) | Open |
-| R10 | P2 | Ledger keeps only the last forecast per deadline | Open |
+| R10 | P2 | Ledger keeps only the last forecast per deadline | Fixed 6 Dec: append-only `ledger_history` keeps every changed deadline-week forecast with its time and version (migration tested on an isolated Postgres, applied); the scored copy is unchanged |
 | R11 | P2 | Ensemble refits on every run | Open |
 | R12 | P2 | More free competition data (Europa, cups) and manager tenure | Open |
 | R13 | P3 | Decision center consolidation and labels | Open |
