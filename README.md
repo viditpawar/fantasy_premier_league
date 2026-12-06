@@ -56,7 +56,7 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/fixtures` | The fixture difficulty ticker |
 | `/transfers` | Saved transfer, captaincy, lineup and chip advice |
 | `/nexus` | FPL Nexus projections: expected points, simulated ranges, haul and blank chances, next six gameweeks, side by side with the current model and FPL's own forecast (shadow) |
-| `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements and an optional critique |
+| `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements, the call each challenger would make through the same rules, and an optional critique |
 | `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks, with bookmaker odds beside them once published |
 | `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance; each club's XI changes and substitution habits |
 | `/nexus/profiles` | Similar players (groups and the five nearest by per-90 numbers) and unusual finishing for players and clubs; similar players also on each player page |
@@ -66,6 +66,8 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/leagues` | Your classic and head-to-head leagues |
 | `/leagues/[id]` | Classic league standings, rival gaps, and rival swings: your picks against your rivals' after each deadline |
 | `/settings` | Appearance, connection status, data freshness and shortcuts |
+
+Each Nexus page states what its output is for: **production** (the decision page: the current model's call), **shadow** (projections and the match model), **flags only** (start chances), **flags and safety** (news), **information only** (profiles, prices) or **evaluation** (accuracy).
 
 **Keyboard:** `Ctrl + K` / `⌘ + K` searches pages and players. `Esc` closes search and player panels. Inputs, filters and lineup controls work without dragging.
 
