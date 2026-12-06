@@ -244,6 +244,11 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - accuracy uses identical rows;
   - a missing forecast is never scored as zero;
   - finished gameweeks alone do not reach the minimum.
+- **Verification (6 Dec):**
+  - `tests/test_prospective_eligibility.py`: 6 tests, all pass, with the earlier prospective tests unchanged.
+  - Run on production: 0 of 10 ledger gameweeks complete (GW15 not yet played).
+  - The coverage threshold (95%) was fixed before any ledger week was played, and is written next to the rule in `model-evaluation.md`.
+  - A duplicate forecast now raises an error instead of being resolved silently.
 
 ### V4. The champion's backtest forecasts predate the A4 fix (P0, confirmed)
 
@@ -357,7 +362,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | --- | --- | --- | --- |
 | V1 | P0 | Start chances deleted on publish | Fixed 6 Dec: `minutes_forecasts` ledger (append-only trigger), migration tested on an isolated Postgres, applied; GW15 recorded |
 | V2 | P0 | Odds overwritten; inferred timing treated as observed | Fixed 6 Dec: `odds_snapshots` (append-only), time basis, quality checks, strict selection; timing sensitivity reported |
-| V3 | P0 | Prospective eligibility and unequal samples | Open |
+| V3 | P0 | Prospective eligibility and unequal samples | Fixed 6 Dec: per-week eligibility (pre-deadline, versioned, 95% coverage), identical samples, missing counted |
 | V4 | P0 | Stale backtest caches (pre-A4 champion) | Open |
 | V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Open |
 | V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Open |

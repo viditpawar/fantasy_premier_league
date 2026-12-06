@@ -46,6 +46,12 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 - It reports nothing until **10 ledger gameweeks** are scored. Until then the status is "waiting".
 - A challenger that passes all three is **prospectively validated**. That is a status, not a promotion: promotion still follows the rule above. Changing the promotion rule, for example to let a prospective pass outweigh a narrow historical miss, is the user's decision and must be written here first.
 - Forecasts are used as recorded before each deadline, availability included, for every source alike.
+- **Qualifying gameweeks (added 6 December 2026, before any ledger gameweek was played; audit V3).** "Scored" means *qualifying for the pair compared*. A gameweek qualifies for a source when:
+  - its results are complete;
+  - the source's forecast was recorded before the deadline, with a model version;
+  - the forecast covers at least **95%** of the players who played.
+
+  A challenger is judged against `learned` on the gameweeks that qualify for both, and only on the player-gameweeks both forecast. Rows where either is missing are counted and reported, never scored as zero. Both replays buy from the same pool and skip non-qualifying weeks. The minimum stays 10 qualifying gameweeks per pair; finished calendar weeks do not count on their own.
 
 ## Experiment record
 

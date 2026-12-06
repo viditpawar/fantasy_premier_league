@@ -10,8 +10,14 @@ docs/model-evaluation.md before any of them was scored):
 2. the pooled top five per position return at least as much;
 3. the average error is no more than 0.01 worse.
 
-Nothing is judged until MIN_WEEKS ledger gameweeks are complete. A pass is
-the status "prospectively validated", not a promotion.
+Nothing is judged until MIN_WEEKS ledger gameweeks qualify for the pair being
+compared (audit V3). A gameweek qualifies for a source when its results are
+complete, the source's forecast was recorded before the deadline with a model
+version, and it covers at least COVERAGE_MIN of the players who played. A
+challenger is compared with the champion only on gameweeks that qualify for
+both, and only on player-gameweeks both forecast: identical samples. Missing
+forecasts are counted and reported, never scored as zero. A pass is the
+status "prospectively validated", not a promotion.
 
     python -m fpl_nexus.evaluate.prospective
 """
@@ -40,6 +46,62 @@ from fpl_nexus.evaluate.ledger import adjusted
 FIRST_LEDGER_GW = 15
 MIN_WEEKS = 10
 CHALLENGERS = ("nexus", "ensemble", "fpl-ep")
+# Fixed on 6 December 2026, before any ledger gameweek was played (audit V3).
+COVERAGE_MIN = 0.95
+
+
+def eligibility(weeks: list[int], runs: dict, played: dict, forecast: dict, sources) -> dict[str, dict[int, dict]]:
+    """Per source and gameweek: does it qualify, and if not, why.
+
+    runs: (source, gameweek) -> (model_version, generated_at, deadline_time)
+    played: gameweek -> player codes with minutes; forecast: (source, gameweek) -> codes forecast.
+    """
+    out: dict[str, dict[int, dict]] = {}
+    for source in sources:
+        for gameweek in weeks:
+            reasons = []
+            run = runs.get((source, gameweek))
+            if run is None:
+                reasons.append("no forecast recorded")
+            else:
+                version, generated, deadline = run
+                if not version:
+                    reasons.append("model version unknown")
+                if generated >= deadline:
+                    reasons.append("recorded after the deadline")
+            who = played.get(gameweek, set())
+            have = forecast.get((source, gameweek), set())
+            coverage = len(who & have) / len(who) if who else 0.0
+            if not who:
+                reasons.append("no results")
+            elif run is not None and coverage < COVERAGE_MIN:
+                reasons.append(f"covers {coverage:.1%} of players who played (needs {COVERAGE_MIN:.0%})")
+            out.setdefault(source, {})[gameweek] = {
+                "eligible": not reasons, "reasons": reasons, "coverage": round(coverage, 4),
+                "missing": len(who - have), "model_version": run[0] if run else None}
+    return out
+
+
+def week_eligibility(conn, season: str, weeks: list[int], sources) -> dict[str, dict[int, dict]]:
+    runs = {(source, gw): (version, generated, deadline) for source, gw, version, generated, deadline in conn.execute(
+        """select source, deadline_gw, model_version, generated_at, deadline_time from ledger_runs
+           where season = %s and deadline_gw = any(%s)""", (season, weeks)).fetchall()}
+    played: dict[int, set] = {}
+    for gameweek, code in conn.execute(
+            """select gameweek, player_code from player_gameweek_stats where season = %s and gameweek = any(%s)
+               group by gameweek, player_code having sum(minutes) > 0""", (season, weeks)).fetchall():
+        played.setdefault(gameweek, set()).add(code)
+    forecast: dict[tuple, set] = {}
+    for source, gameweek, code in conn.execute(
+            """select source, gameweek, player_code from ledger_predictions
+               where season = %s and deadline_gw = gameweek and gameweek = any(%s)""", (season, weeks)).fetchall():
+        forecast.setdefault((source, gameweek), set()).add(code)
+    return eligibility(weeks, runs, played, forecast, sources)
+
+
+def common_weeks(report: dict, source: str, incumbent: str = INCUMBENT) -> list[int]:
+    return sorted(gw for gw, part in report.get(source, {}).items()
+                  if part["eligible"] and report.get(incumbent, {}).get(gw, {}).get("eligible"))
 
 
 def ledger_frame(conn, season: str, gameweeks: list[int]) -> pd.DataFrame:
@@ -56,6 +118,8 @@ def ledger_frame(conn, season: str, gameweeks: list[int]) -> pd.DataFrame:
     frame = pd.DataFrame(rows, columns=["source", "player_code", "gameweek", "points", "availability", "fixtures"])
     if frame.empty:
         return pd.DataFrame(columns=["player_code", "gameweek"])
+    if frame.duplicated(["source", "player_code", "gameweek"]).any():
+        raise ValueError("A source has two forecasts for one player and gameweek; the ledger's key forbids this.")
     frame["value"] = [adjusted(float(p), None if pd.isna(a) else float(a)) / max(int(n), 1)
                       for p, a, n in zip(frame["points"], frame["availability"], frame["fixtures"])]
     # Only the needed columns: pivot_table drops rows with a missing value in any column (availability).
@@ -82,6 +146,8 @@ def check(conn, season: str, learned_data: dict | None = None) -> dict:
         from fpl_nexus.advisor.features import load_dataset
 
         learned_data = load_dataset(conn)
+    report = week_eligibility(conn, season, weeks, (INCUMBENT, *CHALLENGERS))
+    out["eligibility"] = {source: {gw: part for gw, part in parts.items()} for source, parts in report.items()}
     wide = ledger_frame(conn, season, weeks)
     sources = [s for s in (INCUMBENT, *CHALLENGERS) if s in wide.columns]
     if INCUMBENT not in sources:
@@ -96,32 +162,59 @@ def check(conn, season: str, learned_data: dict | None = None) -> dict:
     part = {"rows": [r for r in data["rows"] if r["gameweek"] in weeks],
             "examples": [e for e in data["examples"] if e["gameweek"] in weeks]}
     table = season_table(part, nexus_frame, learned_frame, extra)
-    sources = [renamed[s] for s in sources]
-    core = table[table["core"]]
-    metrics = accuracy(core, sources)
-    rank_part = ranking_summary(ranking(part["rows"], core, sources))
-    replays = {s: replay(table, s) for s in sources}
-    base = np.array([w["points"] for w in replays[INCUMBENT]["weeks"]], float)
     result = {}
-    for source in sources:
-        if source == INCUMBENT:
+    for original in sources:
+        if original == INCUMBENT:
             continue
-        own = np.array([w["points"] for w in replays[source]["weeks"]], float)
-        tests = {
-            "replay_points": replays[source]["points"] > replays[INCUMBENT]["points"],
-            "top_five": rank_part[source]["return"] >= rank_part[INCUMBENT]["return"],
-            "error": metrics[source]["all"]["mae"] <= metrics[INCUMBENT]["all"]["mae"] + MAE_MARGIN,
-        }
-        result[source] = {"tests": tests, "passed": all(tests.values()),
-                          "replay_points": replays[source]["points"],
-                          "replay_minus_learned_95": paired_interval(own - base, scale=len(base)),
-                          "top_five": rank_part[source]["return"], "mae": metrics[source]["all"]["mae"]}
-    return {**out, "status": "judged", "gameweeks": weeks,
-            "learned": {"replay_points": replays[INCUMBENT]["points"], "top_five": rank_part[INCUMBENT]["return"],
-                        "mae": metrics[INCUMBENT]["all"]["mae"]},
+        source = renamed[original]
+        common = common_weeks(report, original)
+        summary = {"qualifying_weeks": common, "versions": sorted({report[original][gw]["model_version"]
+                                                                    for gw in common})}
+        if len(common) < MIN_WEEKS:
+            result[source] = {**summary, "status": "waiting", "passed": False,
+                              "note": f"{len(common)} of {MIN_WEEKS} qualifying gameweeks for {original} and learned."}
+            continue
+        result[source] = {**summary, "status": "judged", **compare(table, part["rows"], source, common)}
+    judged = {s: r for s, r in result.items() if r["status"] == "judged"}
+    return {**out, "status": "judged" if judged else "waiting", "gameweeks": weeks,
             "challengers": result,
-            "validated": [s for s, r in result.items() if r["passed"]],
+            "validated": [s for s, r in judged.items() if r["passed"]],
             "note": "Prospectively validated is a status; promotion follows the promotion rule."}
+
+
+def compare(table: pd.DataFrame, rows: list[dict], source: str, weeks: list[int]) -> dict:
+    """The three tests for one challenger against learned, on identical player-gameweeks of `weeks`.
+
+    A row enters only if both forecast it; rows where either is missing are
+    counted, not scored. The replays buy from the same pool and skip the
+    gameweeks that do not qualify, for both.
+    """
+    in_weeks = table[table["gameweek"].isin(weeks)].copy()
+    has_fixture = in_weeks["fixture_count"] > 0
+    both = in_weeks[INCUMBENT].notna() & in_weeks[source].notna()
+    in_weeks["core"] = both & has_fixture
+    played = has_fixture & (in_weeks["minutes"] > 0)
+    missing = {"learned_only": int((played & in_weeks[INCUMBENT].notna() & in_weeks[source].isna()).sum()),
+               f"{source}_only": int((played & in_weeks[INCUMBENT].isna() & in_weeks[source].notna()).sum()),
+               "neither": int((played & in_weeks[INCUMBENT].isna() & in_weeks[source].isna()).sum())}
+    core = in_weeks[in_weeks["core"]]
+    pair = [INCUMBENT, source]
+    metrics = accuracy(core, pair)
+    rank_part = ranking_summary(ranking([r for r in rows if r["gameweek"] in weeks], core, pair))
+    replays = {s: replay(in_weeks, s) for s in pair}
+    base = np.array([w["points"] for w in replays[INCUMBENT]["weeks"]], float)
+    own = np.array([w["points"] for w in replays[source]["weeks"]], float)
+    tests = {
+        "replay_points": replays[source]["points"] > replays[INCUMBENT]["points"],
+        "top_five": rank_part[source]["return"] >= rank_part[INCUMBENT]["return"],
+        "error": metrics[source]["all"]["mae"] <= metrics[INCUMBENT]["all"]["mae"] + MAE_MARGIN,
+    }
+    return {"tests": tests, "passed": all(tests.values()), "rows": len(core),
+            "missing_played_rows": missing,
+            "replay_points": replays[source]["points"], "learned_replay_points": replays[INCUMBENT]["points"],
+            "replay_minus_learned_95": paired_interval(own - base, scale=len(base)),
+            "top_five": rank_part[source]["return"], "learned_top_five": rank_part[INCUMBENT]["return"],
+            "mae": metrics[source]["all"]["mae"], "learned_mae": metrics[INCUMBENT]["all"]["mae"]}
 
 
 def main() -> None:
