@@ -25,7 +25,7 @@ jobs:
       group: fpl-train
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,6 +49,22 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.nexus predict --save
+      # The Nexus ensemble trains on walk-forward Nexus forecasts for every
+      # season since 2022-23 (about ten minutes to build). Keep them between
+      # runs, keyed on the component model's code, so a run rebuilds only the
+      # current season after a gameweek finishes.
+      - name: Restore walk-forward Nexus forecasts
+        uses: actions/cache@v4
+        with:
+          path: data/models/backtest-*-nexus.pkl
+          key: nexus-frames-${{ hashFiles('src/fpl_nexus/models/components.py', 'src/fpl_nexus/models/players.py', 'src/fpl_nexus/models/match.py', 'src/fpl_nexus/models/nexus.py', 'src/fpl_nexus/models/scoring.py') }}-${{ github.run_id }}
+          restore-keys: nexus-frames-${{ hashFiles('src/fpl_nexus/models/components.py', 'src/fpl_nexus/models/players.py', 'src/fpl_nexus/models/match.py', 'src/fpl_nexus/models/nexus.py', 'src/fpl_nexus/models/scoring.py') }}-
+      - name: Record Nexus ensemble expected points (shadow)
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.ensemble predict --save
       - name: Publish Nexus simulated outlook (shadow, for the website)
         continue-on-error: true
         env:
@@ -59,6 +75,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: points-model-${{ github.run_id }}
-          path: data/models/
+          path: |
+            data/models/
+            !data/models/backtest-*
           if-no-files-found: ignore
           retention-days: 30

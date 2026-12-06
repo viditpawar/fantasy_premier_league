@@ -10,7 +10,11 @@ finished weeks of this season) from what was known at that deadline:
   have chosen (from seasons before the replayed one);
 - ``blend``: the mean of the two, with no tuned weight;
 - ``form``: points per match over the last five gameweeks;
-- ``season``: points per match so far this season (the highest scorers).
+- ``season``: points per match so far this season (the highest scorers);
+- ``ensemble``: nexus-ensemble-v1 (`models.ensemble`), gradient boosting over the
+  Nexus components and the learned model's features, refitted before every
+  gameweek with the settings chosen on 2023-24 and 2024-25. Added after the
+  first run, with the promotion rule unchanged.
 
 FPL's own expected points are not a source here. The archive's values were
 recorded after each gameweek and include its result: they correlate 0.60-0.66
@@ -45,16 +49,16 @@ import pandas as pd
 from fpl_nexus.config import MODEL_DIR
 
 INCUMBENT = "learned"
-CANDIDATES = ("nexus", "blend")
-SOURCES = ("nexus", "learned", "blend", "form", "season")
-REPLAYED = ("nexus", "learned", "blend", "form", "season")
+CANDIDATES = ("nexus", "blend", "ensemble")
+SOURCES = ("nexus", "learned", "blend", "form", "season", "ensemble")
+REPLAYED = ("nexus", "learned", "blend", "form", "season", "ensemble")
 MAE_MARGIN = 0.01
 TOP = 5
 REGULAR_MINUTES = 60   # average minutes over the last five gameweeks
 BUY_MINUTES = 60       # replay: average minutes over the last three before a purchase
 START_BUDGET = 1000    # tenths of a million
 REPORT = "nexus-backtest.json"
-CACHE = "backtest-{season}.pkl"
+CACHE = "backtest-{season}-{kind}.pkl"
 POSITIONS = ("GKP", "DEF", "MID", "FWD")
 
 
@@ -84,20 +88,21 @@ def learned_forecasts(learned_data: dict, season: str) -> tuple[pd.DataFrame, st
 
 
 def nexus_forecasts(conn, season: str) -> pd.DataFrame:
-    """nexus-components-v1, walk-forward through `season`."""
+    """nexus-components-v1, walk-forward through `season`, with its components as `nx_*`."""
     from fpl_nexus.models import nexus
     from fpl_nexus.models.components import Settings
+    from fpl_nexus.models.ensemble import COMPONENTS
 
     settings = Settings()
     data = nexus.prepare(conn, settings, seasons=[season])
     parts = nexus.predict_season(data, season, settings, walk_forward=True)
     rows = data.frame.loc[parts.index]
-    return pd.DataFrame({
+    frame = pd.DataFrame({
         "player_code": rows["player_code"].astype(int).to_numpy(),
         "gameweek": rows["gameweek"].astype(int).to_numpy(),
-        "nexus": parts["points"].to_numpy(dtype=float),
-        "p60_nexus": parts["p_full"].to_numpy(dtype=float),
+        **{f"nx_{name}": parts[name].to_numpy(dtype=float) for name in COMPONENTS},
     })
+    return frame.assign(nexus=frame["nx_points"], p60_nexus=frame["nx_p_full"])
 
 
 ROW_FIELDS = ("player_code", "gameweek", "position", "team_id", "value", "total_points", "minutes", "fixture_count")
@@ -107,7 +112,8 @@ EXAMPLE_FIELDS = {
 }
 
 
-def season_table(season_data: dict, nexus_frame: pd.DataFrame, learned_frame: pd.DataFrame) -> pd.DataFrame:
+def season_table(season_data: dict, nexus_frame: pd.DataFrame, learned_frame: pd.DataFrame,
+                 extra: tuple[pd.DataFrame, ...] = ()) -> pd.DataFrame:
     """Every player row of a season (blanks included) with each source's forecast per fixture.
 
     `core` marks the rows both models forecast: the shared ground for every
@@ -117,7 +123,7 @@ def season_table(season_data: dict, nexus_frame: pd.DataFrame, learned_frame: pd
     features = pd.DataFrame([{"player_code": e["player_code"], "gameweek": e["gameweek"],
                               **{k: e[v] for k, v in EXAMPLE_FIELDS.items()}} for e in season_data["examples"]])
     table = rows.merge(features, on=["player_code", "gameweek"], how="left")
-    for frame in (nexus_frame, learned_frame):
+    for frame in (nexus_frame, learned_frame, *extra):
         table = table.merge(frame, on=["player_code", "gameweek"], how="left")
     if len(table) != len(rows):
         raise ValueError("A forecast matched a player-gameweek more than once.")
@@ -429,7 +435,7 @@ def replay(table: pd.DataFrame, source: str, transfers: bool = True) -> dict:
 
 def season_report(table: pd.DataFrame, rows: list[dict], average: dict[int, float]) -> dict:
     core = table[table["core"]]
-    sources = list(SOURCES)
+    sources = available(table)
     report = {
         "gameweeks": int(table["gameweek"].nunique()),
         "accuracy": accuracy(core, sources),
@@ -441,7 +447,7 @@ def season_report(table: pd.DataFrame, rows: list[dict], average: dict[int, floa
     report["ranking"] = ranking_summary(parts)
     report["_ranking_weeks"] = {s: p["weeks"] for s, p in parts.items()}
     replays = {}
-    for source in REPLAYED:
+    for source in [s for s in REPLAYED if s in sources]:
         played = replay(table, source)
         kept = replay(table, source, transfers=False)
         replays[source] = {**{k: played[k] for k in ("points", "transfers_made", "final_value")},
@@ -450,10 +456,10 @@ def season_report(table: pd.DataFrame, rows: list[dict], average: dict[int, floa
                            "weekly": [w["points"] for w in played["weeks"]],
                            "captains": [w["captain"] for w in played["weeks"]]}
     base = np.array(replays[INCUMBENT]["weekly"], float)
-    for source in REPLAYED:
+    for source, replayed in replays.items():
         if source != INCUMBENT:
-            own = np.array(replays[source]["weekly"], float)
-            replays[source]["minus_incumbent_95"] = paired_interval(own - base, scale=len(base))
+            own = np.array(replayed["weekly"], float)
+            replayed["minus_incumbent_95"] = paired_interval(own - base, scale=len(base))
     report["replay"] = replays
     weeks = [int(w) for w in sorted(table["gameweek"].unique())]
     if average and all(w in average for w in weeks):
@@ -461,18 +467,23 @@ def season_report(table: pd.DataFrame, rows: list[dict], average: dict[int, floa
     return report
 
 
+def available(table: pd.DataFrame) -> list[str]:
+    """Sources with forecasts in this table (the ensemble appears once its settings are chosen)."""
+    return [s for s in SOURCES if s in table.columns and table.loc[table["core"], s].notna().all()]
+
+
 def pooled(seasons: dict) -> dict:
     """Top-five return and replay points over every replayed season."""
-    sources = list(SOURCES)
+    sources = [s for s in SOURCES if all(s in part["replay"] for part in seasons.values())]
     weeks = {s: {} for s in sources}
     for name, part in seasons.items():
         for source in sources:
             weeks[source].update({(name, w): v for w, v in part["_ranking_weeks"][source].items()})
     ranking_part = ranking_summary({s: {"weeks": weeks[s]} for s in sources})
-    replay_points = {s: sum(part["replay"][s]["points"] for part in seasons.values()) for s in REPLAYED}
+    replay_points = {s: sum(part["replay"][s]["points"] for part in seasons.values()) for s in sources}
     base = np.concatenate([part["replay"][INCUMBENT]["weekly"] for part in seasons.values()]).astype(float)
     intervals = {}
-    for source in REPLAYED:
+    for source in sources:
         if source != INCUMBENT:
             own = np.concatenate([part["replay"][source]["weekly"] for part in seasons.values()]).astype(float)
             intervals[source] = paired_interval(own - base, scale=len(base))
@@ -490,14 +501,14 @@ def promotion(seasons: dict, pooled_part: dict) -> dict:
     replay_points = pooled_part["replay_points"]
     top_five = {s: v["return"] for s, v in pooled_part["ranking"].items()}
     checks = {}
-    for candidate in CANDIDATES:
+    for candidate in [c for c in CANDIDATES if c in replay_points]:
         checks[candidate] = {
             "replay_points": replay_points[candidate] > replay_points[INCUMBENT],
             "top_five": top_five[candidate] >= top_five[INCUMBENT],
             "error": all(part["accuracy"][candidate]["all"]["mae"]
                          <= part["accuracy"][INCUMBENT]["all"]["mae"] + MAE_MARGIN for part in seasons.values()),
         }
-    qualified = [c for c in CANDIDATES if all(checks[c].values())]
+    qualified = [c for c in checks if all(checks[c].values())]
     winner = max(qualified, key=lambda c: replay_points[c]) if qualified else None
     return {"switch": winner is not None, "advises": winner or INCUMBENT, "checks": checks,
             "rule": "More replay points in total, a top-five return at least as high (pooled), and average error "
@@ -507,32 +518,48 @@ def promotion(seasons: dict, pooled_part: dict) -> dict:
 # --- running -----------------------------------------------------------------
 
 
-def _cache_path(season: str) -> Path:
-    return Path(MODEL_DIR) / CACHE.format(season=season)
+def cached(kind: str, season: str, weeks: set[int], build, rebuild: bool = False, log=print) -> dict:
+    """{"frame", "config"} for one source and season, rebuilt when missing or short of `weeks`."""
+    path = Path(MODEL_DIR) / CACHE.format(season=season, kind=kind)
+    if path.exists() and not rebuild:
+        value = pd.read_pickle(path)
+        if set(value["frame"]["gameweek"].unique()) >= weeks:
+            return value
+    started = time.time()
+    log(f"{season}: building {kind} forecasts...")
+    frame, config = build()
+    value = {"frame": frame, "config": config}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pd.to_pickle(value, path)
+    log(f"{season}: {kind} built in {time.time() - started:.0f} s")
+    return value
 
 
 def load_tables(conn, learned_data: dict, seasons: list[str], rebuild: bool = False,
                 log=print) -> tuple[dict[str, pd.DataFrame], dict[str, str]]:
-    """Season tables from the cache, rebuilding a season that is missing or has new gameweeks."""
+    """Season tables from cached forecasts, rebuilding a source that is missing or has new gameweeks.
+
+    The ensemble is included only once `python -m fpl_nexus.models.ensemble select`
+    has chosen its settings on the tuning seasons.
+    """
+    from fpl_nexus.models import ensemble
+
+    config = ensemble.chosen_config()
+    frames = ensemble.with_components(conn, learned_data, rebuild, log) if config else {}
     tables, configs = {}, {}
     for season in seasons:
-        path = _cache_path(season)
         weeks = {e["gameweek"] for e in learned_data[season]["examples"]}
-        if path.exists() and not rebuild:
-            cached = pd.read_pickle(path)
-            if set(cached["table"]["gameweek"].unique()) >= weeks:
-                tables[season], configs[season] = cached["table"], cached["learned_config"]
-                log(f"{season}: forecasts from cache ({path})")
-                continue
-        started = time.time()
-        log(f"{season}: Nexus walk-forward...")
-        nexus_frame = nexus_forecasts(conn, season)
-        log(f"{season}: learned model refitted before each of {len(weeks)} gameweeks...")
-        learned_frame, configs[season] = learned_forecasts(learned_data, season)
-        tables[season] = season_table(learned_data[season], nexus_frame, learned_frame)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        pd.to_pickle({"table": tables[season], "learned_config": configs[season]}, path)
-        log(f"{season}: built in {time.time() - started:.0f} s")
+        nexus_part = cached("nexus", season, weeks, lambda s=season: (nexus_forecasts(conn, s), None), rebuild, log)
+        learned_part = cached("learned", season, weeks, lambda s=season: learned_forecasts(learned_data, s),
+                              rebuild, log)
+        extra = ()
+        if config and season in frames:
+            ensemble_part = cached(f"ensemble-{config['name']}", season, weeks,
+                                   lambda s=season: (ensemble.walk_forward(learned_data, s, config), config["name"]),
+                                   rebuild, log)
+            extra = (ensemble_part["frame"],)
+        tables[season] = season_table(learned_data[season], nexus_part["frame"], learned_part["frame"], extra)
+        configs[season] = learned_part["config"]
     return tables, configs
 
 
@@ -542,12 +569,17 @@ def average_scores(conn, season: str) -> dict[int, float]:
         (season,)).fetchall()}
 
 
+def replayed_seasons(learned_data: dict) -> list[str]:
+    """The backtest seasons: the latest complete season and the current one."""
+    return [s for s in sorted(learned_data) if learned_data[s]["examples"]][-2:]
+
+
 def run(conn, rebuild: bool = False, log=print) -> dict:
     from fpl_nexus.advisor.features import load_dataset
 
     started = time.time()
     learned_data = load_dataset(conn)
-    seasons = [s for s in sorted(learned_data) if learned_data[s]["examples"]][-2:]
+    seasons = replayed_seasons(learned_data)
     tables, configs = load_tables(conn, learned_data, seasons, rebuild, log)
     parts = {}
     for season in seasons:
@@ -566,18 +598,18 @@ def _print(report: dict) -> None:
     for season, part in report["seasons"].items():
         print(f"\n{season}: {part['gameweeks']} gameweeks (learned config {part['learned_config']})")
         acc, rank, cap = part["accuracy"], part["ranking"], part["captaincy"]
-        print(f"  {'source':<8} {'MAE':>6} {'reg MAE':>8} {'top-5':>6} {'rho':>6} {'captain':>8} "
+        print(f"  {'source':<9} {'MAE':>6} {'reg MAE':>8} {'top-5':>6} {'rho':>6} {'captain':>8} "
               f"{'replay':>7} {'no-moves':>8} {'moves':>6}")
-        for source in SOURCES:
+        for source in [s for s in SOURCES if s in acc]:
             replayed = part["replay"].get(source)
             tail = (f"{replayed['points']:>7} {replayed['no_transfer_points']:>8} {replayed['transfers_made']:>6}"
                     if replayed else "")
-            print(f"  {source:<8} {acc[source]['all']['mae']:>6.3f} {acc[source]['regular']['mae']:>8.3f} "
+            print(f"  {source:<9} {acc[source]['all']['mae']:>6.3f} {acc[source]['regular']['mae']:>8.3f} "
                   f"{rank[source]['return']:>6.2f} {part['rank_correlation'][source]:>6.3f} "
                   f"{cap[source]['mean']:>8.2f} {tail}")
         if "average_manager" in part:
             print(f"  average manager over the same gameweeks: {part['average_manager']}")
-        for source in REPLAYED:
+        for source in part["replay"]:
             interval = part["replay"][source].get("minus_incumbent_95")
             if interval:
                 print(f"  replay {source} - {INCUMBENT}: "

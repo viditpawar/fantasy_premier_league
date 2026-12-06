@@ -560,6 +560,7 @@ python -m fpl_nexus.evaluate.backtest --rebuild  # refit every forecast
   - `nexus`;
   - `learned`, refitted before every gameweek;
   - `blend` (their mean);
+  - `ensemble` (below), refitted before every gameweek;
   - recent form;
   - season points per match.
 
@@ -572,12 +573,32 @@ python -m fpl_nexus.evaluate.backtest --rebuild  # refit every forecast
   - actual points, with automatic substitutions and FPL's selling prices.
 
   Keeping the GW1 squad all season is the no-transfer baseline.
-- **Promotion rule** (fixed in [docs/nexus-roadmap.md](docs/nexus-roadmap.md) before the first run): `nexus` or `blend` replaces the learned model only if, over both seasons, it has all three of:
+- **Promotion rule** (fixed in [docs/nexus-roadmap.md](docs/nexus-roadmap.md) before the first run): `nexus`, `blend` or `ensemble` replaces the learned model only if, over both seasons, it has all three of:
   - more replay points;
   - a top five per position at least as good;
   - average error no more than 0.01 worse in any season.
 
 Forecasts are cached per season in the model directory, so a rerun takes about a minute and rebuilds only a season with newly finished gameweeks. The report is saved as `nexus-backtest.json`.
+
+**Latest result (6 December 2026): no switch.** `learned-hgb-v3` keeps advising.
+
+- Nexus, the blend and the ensemble (below) all have lower average error than the learned model in both seasons, and more replay points in total.
+- All three fail the top-five test, which carries the most weight: over both seasons, Nexus scores 4.33 per pick, the blend 4.50 and the ensemble 4.40, against 4.51 for the learned model.
+- The gap comes from 2025-26. This season the ensemble beats the learned model on every measure, but 13 gameweeks are too few to decide.
+
+Full tables are in [docs/nexus-roadmap.md](docs/nexus-roadmap.md).
+
+### The Nexus ensemble (in shadow)
+
+`nexus-ensemble-v1` is a boosted-tree model over the learned model's features plus 14 Nexus component forecasts (minutes chances, expected goals and assists, clean-sheet chance, bonus and more). Its training inputs are built walk-forward. Its settings were chosen on 2023-24 and 2024-25 only, by a rule fixed beforehand.
+
+```powershell
+python -m fpl_nexus.models.ensemble select           # choose settings on the tuning seasons (about 20 minutes)
+python -m fpl_nexus.models.ensemble predict --top 8  # forecast the next deadline
+python -m fpl_nexus.models.ensemble predict --save   # also record it in the ledger as "ensemble"
+```
+
+The daily training workflow records the ensemble's forecast in the ledger, next to `learned`, `nexus` and FPL's own forecast. These live gameweeks are the clean test for any later switch.
 
 ## What “live” means here
 
@@ -655,7 +676,8 @@ src/fpl_nexus/
   db/                   Connections, schema and read-only views
   evaluate/             Prediction ledger, gameweek scoring, season backtest
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
-                        history, component estimators and expected points (phase 2)
+                        history, component estimators and expected points (phase 2);
+                        the ensemble (phase 5)
   simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)
   optimize/             FPL Nexus multi-week transfer and chip plans, legality check and
                         simulated re-scoring (phase 4)

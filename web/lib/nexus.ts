@@ -3,16 +3,18 @@
  * unit tests can load this file on its own.
  */
 
-export type LedgerSource = "nexus" | "learned" | "fpl-ep";
+export type LedgerSource = "nexus" | "ensemble" | "learned" | "fpl-ep";
 
 export const SOURCE_LABELS: Record<LedgerSource, string> = {
   nexus: "Nexus",
+  ensemble: "Nexus ensemble",
   learned: "Current model",
   "fpl-ep": "FPL expected points",
 };
 
 export const SOURCE_NOTES: Record<LedgerSource, string> = {
   nexus: "nexus-components-v1, in shadow",
+  ensemble: "nexus-ensemble-v1: boosted trees over the Nexus components, in shadow",
   learned: "learned-hgb-v3, drives the advice",
   "fpl-ep": "FPL's own forecast, as a baseline",
 };

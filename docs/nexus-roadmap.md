@@ -64,7 +64,7 @@ web/                   Dashboard (Next.js)
 | **2. Player models + scoring engine** | Start/sub/no-show probabilities, expected minutes, goal and assist shares, defensive contributions, saves, bonus, cards; a configurable 2026-27 scoring engine combines them into expected points | Done in December 2026 (see below) |
 | **3. Simulation** | 10,000 correlated gameweeks: each player's points distribution, blank and haul chances, captaincy odds, fixture-stacking risk | Done in December 2026 (see below) |
 | **4. Optimizer upgrade** | 1-6 week plans on simulated outcomes, banked transfers, chips, safe/balanced/aggressive modes. Reuses the current rules checks and tests | Done in December 2026 (see below) |
-| **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Nexus takes over only if it wins |
+| **5. Backtest and switch** | Replay 2025-26 and this season deadline by deadline. Nexus vs `learned-hgb-v3`, recent form, and FPL's own expected points | Built in December 2026. No candidate has won yet: Nexus, the blend and the ensemble all trail at the top five (see below) |
 | **6. News and agents** | Team news from FPL, RSS and Codex web search; local embeddings in pgvector; news, injury, rotation, captaincy, transfer and verification agents with a supervisor | Ablation shows news improves start-probability calibration |
 | **7. Dashboard** | Points ranges, captaincy odds, fixture stacking, model performance (predicted vs real) | Reads only published, gated data |
 
@@ -304,3 +304,93 @@ Top five is the actual points per pick of each source's top five per position; c
 - **FPL's archived expected points were dropped as a source.** The archive recorded them after each gameweek, so they include its result: they correlate 0.60-0.66 with that week's points and only 0.23-0.25 with the next week's. FPL's real pre-deadline forecast (`fpl-ep`) is in the ledger from GW15.
 - **Use of the seasons:** 2025-26 is not fully clean for either model. Nexus's xG-to-FPL scale and learned's v3 inputs were both chosen while 2025-26 results were known. This season is clean, but has only 13 gameweeks.
 - **Next:** fix the elite under-forecast in phase 2, validated on 2022-23 to 2024-25 only. Then rerun this backtest with the rule unchanged. Phase 6 (news) addresses the other gap every source shares: no injury information.
+
+## Phase 5 follow-up: the Nexus ensemble (plan fixed 6 December 2026, before tuning or testing)
+
+The backtest showed that Nexus forecasts better on average but ranks the top players worse than `learned-hgb-v3`. The learned model reads price and form directly; Nexus mostly shrinks price away for established players. The blueprint's machine-learning layer combines specialised models in an ensemble, so the next candidate is one.
+
+- **`nexus-ensemble-v1`** (`fpl_nexus.models.ensemble`) is a gradient-boosted model. Its inputs are the learned model's 40 features plus 14 Nexus component forecasts (60-minute and short-appearance chances, expected goals and assists, clean-sheet chance, goals conceded, saves, defensive-contribution chance, bonus, cards, appearance points, team and opponent expected goals, and Nexus points). Training rows use Nexus forecasts made walk-forward, so no input has seen its gameweek's result. Training starts in 2022-23, the first season with Nexus forecasts.
+- **Settings** come from three fixed candidates (the learned model's parameters, a smoother one with 100 trees, and one weighting regular starters ×3). They are chosen on 2023-24 and 2024-25 only. The choice is the highest pooled top-five return among candidates whose average error is no more than 0.01 worse than the learned model's in either tuning season. If none qualifies, the ensemble is not a candidate.
+- **Test:** the chosen ensemble joins the phase 5 backtest as candidate `ensemble`, refitted before every gameweek of 2025-26 and this season. The promotion rule is unchanged. Each added candidate raises the chance that one passes by luck, which is one more reason the ledger keeps scoring every source live after any switch.
+- **Two component-level fixes were tested first and rejected**, both on 2022-23 to 2024-25. Each was scored by goal deviance given actual minutes, the phase 2 criterion; the current setting scores 0.37280.
+  - *Finishing skill:* a player's goals against his xG over about two seasons, shrunk by 2.5 to 40 goals. Deviance 0.37290 to 0.37585, worse at every strength. £10m+ forwards stayed at 0.78 of their actual goals.
+  - *Price-dependent conversion:* goals per blended xG as a function of price, fitted per position at each deadline. Deviance 0.37297 to 0.37303. The fitted slopes were small and changed sign between seasons.
+
+  Given their minutes, £10m+ forwards score more than Nexus expects in four of five seasons (forecast against actual goals 0.69, 0.79, 0.99, 0.86, 0.71). That band is mostly Haaland, a single extreme player. Generic structural fixes cannot capture him without hurting everyone else, so the ensemble is the remaining route.
+- **Selection result** (`python -m fpl_nexus.models.ensemble select`, 18 minutes). All three settings qualify on error; the rule chose **ensemble-smoother**.
+
+  | Tuning seasons | Average error 2023-24 / 2024-25 | Top five, pooled | Captain 2023-24 / 2024-25 |
+  | --- | --- | --- | --- |
+  | ensemble (learned parameters) | 0.930 / 0.974 | 4.464 | 6.51 / 8.57 |
+  | **ensemble-smoother** | 0.933 / 0.977 | **4.469** | 6.57 / 8.78 |
+  | ensemble-starters | 0.937 / 0.979 | 4.325 | 5.62 / 8.97 |
+  | `learned-hgb-v3` | 0.943 / 0.998 | 4.343 | 6.32 / 8.35 |
+  | `nexus` | 0.926 / 0.974 | 4.620 | – |
+
+  On these seasons, Nexus on its own also beats the learned model at the top. It lost there only in 2025-26. Nexus's few settings were tuned on these seasons, so its figures are mildly flattered.
+- **Disclosure:** the position-by-position diagnosis that motivated this design looked at the 2025-26 and 2026-27 results. No setting was chosen on them.
+- **Test result (6 December 2026): no switch.** The ensemble fails the top-five test, so `learned-hgb-v3` keeps advising. Run in 8 minutes from cached forecasts.
+
+  | Ensemble against `learned` | Average error | Top five | Rank correlation | Captain | Replay |
+  | --- | --- | --- | --- | --- | --- |
+  | 2025-26 | 0.972 against 0.977 | 4.38 against **4.54** | 0.292 against 0.274 | 6.11 against **6.30** | 2,001 against **2,038** |
+  | 2026-27 (GW1-13) | **1.152** against 1.162 | **4.50** against 4.44 | **0.281** against 0.257 | **6.50** against 3.83 | **722** against 650 |
+  | Both seasons | passes | **fails**: 4.404 against 4.514 | | | passes: 2,723 against 2,688 |
+
+  - The 2025-26 top-five gap is close to significant (95% interval −0.32 to +0.004). The replay difference is noise (−165 to +235 points).
+  - This season the ensemble's replay is the only one above the average manager (722 against 687).
+  - **By position, top five:** in 2025-26 the learned model leads for goalkeepers, defenders and forwards, and the ensemble for midfielders (4.94 against 4.72). This season the ensemble leads for defenders and forwards (5.31 against 4.83), and trails for goalkeepers and midfielders.
+  - **Players priced £10m or more:**
+
+    | Season | Rows | Actual | `learned` | `nexus` | ensemble |
+    | --- | --- | --- | --- | --- | --- |
+    | 2025-26 | all | 3.77 | 3.75 | 4.18 | 3.98 |
+    | 2025-26 | played 60+ minutes | 5.74 | 4.69 | 5.17 | 4.90 |
+    | 2026-27 | all | 5.42 | 5.26 | 5.71 | 5.46 |
+
+    So the elite under-forecast is not specific to Nexus. Every source is low when these players play and high when they miss games, and the learned model is lowest when they play. Over all rows, Nexus runs high.
+  - **Haaland:** GW15 forecasts are 6.16 for the ensemble, 6.28 for learned and 5.80 for Nexus.
+- **What would make a model clearly better:** the sources now share the same information, and they differ mainly in how they rank the top players. A clear gain needs information the learned model lacks. The candidates come from the blueprint:
+  - bookmaker odds (free in football-data.co.uk's files);
+  - stored team news;
+  - penalty and set-piece duties.
+
+  Each new candidate goes through this backtest with the rule unchanged. A rerun on these same two seasons is a weaker test each time, so the ledger is the clean check. From GW15 it records `learned`, `nexus`, `ensemble` and FPL's own forecast before every deadline: gameweeks that no design decision has seen.
+
+## Blueprint coverage (December 2026)
+
+Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
+
+| Blueprint section | Status | Where, or what is missing |
+| --- | --- | --- |
+| 01 Architecture: ingest, storage, ML, optimization, dashboard | ✅ | `ingest/`, Supabase, `models/`, `simulate/`, `optimize/`, `web/` |
+| 01 Architecture: LLM and agent layer, FastAPI orchestrator | ◐ | Codex news scout (`advisor/news.py`) and CLI commands; no agent supervisor or API service yet (phase 6) |
+| 02 Data: FPL API, historical archive, xG/xA | ✅ | Live ingest and the archive; FPL's own xG replaces Understat (same events, free, already joined) |
+| 02 Data: injuries, club news, press conferences, journalists | ◐ | FPL availability flags and the on-demand Codex scout; nothing stored or retrieved yet (phase 6) |
+| 02 Data: market-implied probabilities | ✗ | Free pre-match odds (football-data.co.uk) are the candidate input for the match model |
+| 02 Data: StatsBomb event data, community sentiment | ✗ | StatsBomb's open data does not cover the current Premier League; sentiment is low-trust and left out |
+| 03 ML: gradient boosting, start probability, Poisson, ensemble | ✅/◐ | `learned-hgb-v3`; Nexus minutes classifier; Poisson match model; `nexus-ensemble-v1` in shadow (failed the top-five test) |
+| 03 ML: Bayesian models | ◐ | Empirical-Bayes shrinkage of every rate towards price and position priors |
+| 03 ML: LSTM or Temporal Fusion Transformer | ✗ | Optional experiment; tree models first, as the blueprint advises |
+| 03 Features: xG/xA per 90, rolling 3/5/10, home/away, opponent strength, fixture difficulty, substitution patterns, defensive contributions | ✅ | `advisor/features.py`, `models/players.py` |
+| 03 Features: days since last match, recent minutes load | ◐ | Days since last appearance and recent minutes; no European fixtures |
+| 03 Features: finishing quality | ✗ | Tested for the elite under-forecast and rejected (see the ensemble section) |
+| 03 Features: penalty and set-piece duties, injury history, competition for places, manager tenure | ✗ | Need stored snapshots of FPL's set-piece order and news (phase 6) |
+| 03 Expected points by component, configurable scoring by season | ✅ | `models/components.py`, `models/scoring.py` (reproduces FPL's totals) |
+| 03 Keep point estimate, distribution, minutes, availability and model version | ✅ | Prediction ledger, `nexus_outlook` |
+| 04 LLMs for news extraction, RAG with pgvector, source logging | ◐/✗ | Codex scout only; RAG and pgvector are phase 6 |
+| 05 Multi-agent system with a supervisor and verification | ◐ | Deterministic verification exists (rules checks, evidence check, legality replay); LLM agents are phase 6 |
+| 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
+| 06 SHAP explanations, clustering, anomaly detection | ✗ | Component breakdowns explain Nexus; SHAP for the boosted models is still to do |
+| 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
+| 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
+| 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐/✗ | `/leagues` shows standings; injury page and assistant come with phase 6 |
+| 09 Rotation intelligence (start / sub / no appearance) | ✅ | Nexus minutes model; calibrated on held-out seasons |
+| 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt |
+| 09 Manager DNA, price change predictor, news credibility, counterfactuals, AI debate | ✗ | Later phases |
+| 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
+| 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
+| 10 Experiment tracking, data-quality suite, monitoring | ◐ | Reports saved per run, `diagnostics.audit_data`, the ledger; no MLflow |
+| 11 Evaluation metrics (MAE, RMSE, Brier, log loss, Spearman, calibration, captaincy, transfer ROI, cumulative points) | ✅ | `evaluate/backtest.py`, `evaluate/ledger.py` |
+| 11 Baselines: highest scorers, recent form, FPL's pre-deadline expected points, no transfers | ✅/◐ | All in the backtest except FPL's forecast, which is in the ledger from GW15 (the archive's copy leaks results) |
+| 11 Ablation of LLM news | ✗ | Phase 6 |
