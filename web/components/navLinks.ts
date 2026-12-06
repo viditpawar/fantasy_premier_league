@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { IconBolt, IconCalendar, IconChart, IconDice, IconGrid, IconNexus, IconPitch, IconUsers, IconTrophy, IconSparkles, IconSwap, IconStar, IconFlask, IconTarget, IconClock, IconAlertTriangle } from "./icons";
+import { IconBolt, IconCalendar, IconChart, IconDice, IconGrid, IconNexus, IconPitch, IconUsers, IconTrophy, IconSparkles, IconSwap, IconStar, IconFlask, IconTarget, IconClock, IconAlertTriangle, IconWallet } from "./icons";
 export type NavGroup = "Workspace" | "Nexus" | "Discover" | "Strategy";
 export interface NavLink { href: string; label: string; icon: ComponentType<{ className?: string }>; group: NavGroup; }
 export const NAV_GROUPS: NavGroup[] = ["Workspace", "Nexus", "Discover", "Strategy"];
@@ -13,6 +13,7 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/nexus", label: "Projections", icon: IconNexus, group: "Nexus" },
   { href: "/nexus/matches", label: "Match odds", icon: IconDice, group: "Nexus" },
   { href: "/nexus/minutes", label: "Minutes & rotation", icon: IconClock, group: "Nexus" },
+  { href: "/nexus/prices", label: "Price changes", icon: IconWallet, group: "Nexus" },
   { href: "/nexus/news", label: "Team news", icon: IconAlertTriangle, group: "Nexus" },
   { href: "/nexus/accuracy", label: "Model accuracy", icon: IconChart, group: "Nexus" },
   { href: "/dashboard", label: "Analytics", icon: IconChart, group: "Discover" },

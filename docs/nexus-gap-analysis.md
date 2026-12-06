@@ -58,7 +58,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 - **Full football calendar:** Champions League, Europa League, Conference League, FA Cup and EFL Cup fixtures and minutes. See section 8 for the data blocker.
 - **Formations and football roles:** these need lineup and position data that the free FPL API does not give (formation, tactical position). Club rotation habits are covered descriptively (`models/rotation.py`).
 - **A usable effective-ownership estimate:** D3 built the field sample and rank odds, but estimating the coming EO from last week's picks failed its validation.
-- **Price-change prediction:** transfer flow is being collected from 6 Dec 2026; a model needs that history first.
+- **Price-change prediction:** the weekly model (`models/prices.py`) passed its fixed rule on 6 Dec 2026 and is published as information on `/nexus/prices`. The nightly version (whether a price moves tonight) needs the hourly transfer flow collected since 6 Dec 2026.
 - **Adaptive (scenario-tree) planning.**
 
 ## 4. Bugs and weaknesses found

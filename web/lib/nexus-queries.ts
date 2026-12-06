@@ -318,6 +318,37 @@ export async function getStartChances(sb: SupabaseClient, season: string, squadC
   };
 }
 
+// --- Price changes -------------------------------------------------------------------------------------------
+
+export interface PriceChance {
+  player: PlayerSeasonRow;
+  pRise: number;
+  pFall: number;
+  pNone: number;
+  netTransfers: number | null;
+}
+
+/** The weekly price model's chances for the week after the open deadline (information only). */
+export async function getPriceOutlook(sb: SupabaseClient, season: string, squadCodes: Set<number>): Promise<{ gameweek: number; model: string; computedAt: string; rows: PriceChance[] } | null> {
+  const { data: latest } = await sb.from("price_outlook").select("gameweek, model, computed_at")
+    .eq("season", season).order("gameweek", { ascending: false }).order("computed_at", { ascending: false }).limit(1).maybeSingle();
+  if (!latest) return null;
+  const [rows, players] = await Promise.all([
+    allRows<Record<string, unknown>>((from, to) => sb.from("price_outlook")
+      .select("player_code, p_rise, p_fall, p_none, net_transfers")
+      .eq("season", season).eq("gameweek", latest.gameweek).order("player_code").range(from, to)),
+    getPlayers(sb, season, squadCodes),
+  ]);
+  const byCode = new Map(players.map((player) => [player.playerCode, player]));
+  return {
+    gameweek: latest.gameweek, model: latest.model, computedAt: latest.computed_at,
+    rows: rows.flatMap((row) => {
+      const player = byCode.get(row.player_code as number);
+      return player ? [{ player, pRise: num(row.p_rise) ?? 0, pFall: num(row.p_fall) ?? 0, pNone: num(row.p_none) ?? 0, netTransfers: num(row.net_transfers) }] : [];
+    }),
+  };
+}
+
 // --- Club rotation -------------------------------------------------------------------------------------------
 
 export interface ClubRotation {

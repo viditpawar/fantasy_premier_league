@@ -91,6 +91,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.rotation publish
+      # Weekly price changes (information only; passed its fixed rule on 6 Dec 2026).
+      # Reads every player's FPL history: about 700 requests, a few minutes.
+      - name: Publish price-change chances (information, for the website)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.prices publish
       # Similar players and unusual finishing (reports). Without a saved check
       # report, publish re-runs the fixed historical check first.
       - name: Publish player profiles (reports, for the website)

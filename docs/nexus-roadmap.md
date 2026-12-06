@@ -713,6 +713,43 @@ The free football-data.org key arrived on 6 December. Its free tier serves Premi
 
 On the rows the features were meant for, the gain is negative in 2024-25 and the pooled 95% interval is −0.0027 to +0.0013, so condition 1 fails; condition 2 holds. The small overall gain in every season comes from rows without a European match (days since the previous match and matches in 14 days, which also see midweek league rounds). That is a different hypothesis from the one tested; it is not adopted on a second reading. If pursued, it gets its own rule and is judged on gameweeks not yet played. The calendar keeps being collected (`python -m fpl_nexus.ingest.calendar --current`); nothing uses it. Report: `data/models/calendar-check.json`.
 
+## Weekly price changes (plan fixed 6 December 2026, before any run)
+
+The question: at a gameweek's deadline, will a player's price rise, fall or stay over the following week? The nightly version (whether to buy tonight) needs the hourly transfer snapshots collected since 6 December; this weekly version can be tested on past seasons now.
+
+- **Data:** the archive's per-gameweek price, ownership and transfers (FPL's player history, via the vaastav archive), 2021-22 to 2025-26. Checked before writing this plan:
+  - transfers for gameweek t are those made before its deadline (GW1 averages 0.5 transfers in, GW2 about 20,800), so they are known at the deadline;
+  - the price for gameweek t is recorded after the deadline (around kickoff), so it is never an input;
+  - in 92.4% of weeks the price does not move; 5.5% fall, 2.1% rise.
+- **Label:** the sign of the change from gameweek t's recorded price to gameweek t+1's: a week that starts a day or two after the deadline. Only consecutive gameweeks are used (blank weeks are dropped).
+- **Inputs, all known at deadline t:**
+  - this window's transfers in, out and net, each as a share of all managers, and net as a share of the player's owners;
+  - the previous window's net share of owners;
+  - ownership as a share of all managers;
+  - last week's price, its change over the week before, and its change since the season's first gameweek;
+  - last gameweek's points and minutes, and points over the last four;
+  - the gameweek number.
+
+  "All managers" is the sum of ownership over all players divided by 15.
+- **Models:**
+  1. the training seasons' class rates (the "no change" baseline);
+  2. a multinomial logistic regression on the window's net transfers as a share of owners (the "transfer threshold" baseline);
+  3. the candidate: gradient boosting with the minutes classifier's settings, copied, not tuned.
+- **Test:** train on earlier seasons only; test on 2024-25 and on 2025-26.
+- **Rule:** the candidate's chances are published (shadow, information only) only if, in both seasons, its log loss beats both baselines and the calibration error of its rise and fall chances (ten bins) is below 0.02. Otherwise it is rejected. It cannot affect transfer advice without a further rule.
+- **This season** is not part of the test: its stored transfers come from a live snapshot (from GW10), not the archive's per-gameweek history.
+
+**Result (6 December 2026): passed.** Log loss of the three outcomes (lower is better):
+
+| Season | Rows | No change | Transfer threshold | Candidate | Calibration error (rise, fall) |
+| --- | --- | --- | --- | --- | --- |
+| 2024-25 | 25,443 | 0.311 | 0.280 | **0.187** | 0.003, 0.004 |
+| 2025-26 | 27,398 | 0.310 | 0.275 | **0.181** | 0.002, 0.003 |
+
+When it gives a rise 50% or more, 59-65% of those players rose; it flags about a fifth of all risers. The chances are published as information (`price_outlook`, `/nexus/prices`, daily in the training workflow) and do not change the advice.
+
+**Live inputs.** This season's rows come from each player's FPL history (the archive's own source), so they match the training data. The open window uses its transfers so far. **Fix before the first publish was kept:** ownership for the open window first came from FPL's live percentage, which is rounded to 0.1% (thousands of managers); lightly owned players then looked as if they had lost most of their owners, and got fall chances up to 87% that the archive does not support (1.7% for such players). The open window now uses the player's exact owner count from his history plus the window's net transfers. This changed only the live inputs, not the tested model.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -745,7 +782,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt; top-10k effective ownership and rank odds (`advisor/field.py`, D3), whose pre-deadline estimate failed validation and is not used |
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
 | 09 Manager DNA | ◐ | Club rotation profiles on `/nexus/minutes`: XI changes from the previous league match, players used, starters off before 70 minutes, substitutes per match (`models/rotation.py`, `club_rotation`, refreshed daily in CI). Descriptive only, not a model input. Formations and tactical positions are not in the FPL API |
-| 09 Price change predictor | ◐ | Collecting: FPL's running transfer totals for the ~150 biggest movers at every ingest (`player_transfer_flow`, from 6 Dec 2026). No model until there is enough history to validate one against actual price changes |
+| 09 Price change predictor | ✅/◐ | Weekly model passed its fixed rule (log loss 0.187 and 0.181 against 0.280 and 0.275 for a transfer threshold; `models/prices.py`, `/nexus/prices`). The nightly version needs the hourly transfer flow collected since 6 Dec 2026 (`player_transfer_flow`) |
 | 09 Counterfactuals, AI debate | ✅ | Counterfactuals: the decision ledger scores the rejected options and the hindsight best XI (regret), and the brief's `--sensitivity` what-ifs rerun the decision without each starter. Debate: `--debate` has a model argue against the recommendation, then answer point by point from the same data; both are stored as opinion and cannot change the decision (`/nexus/decision`) |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |

@@ -344,6 +344,24 @@ CREATE TABLE IF NOT EXISTS club_matches (
 );
 CREATE INDEX IF NOT EXISTS club_matches_season ON club_matches (season);
 
+-- Weekly price-change chances (FPL Nexus, models/prices.py): rise, fall or no change
+-- in the week after the open deadline. Information only; replaced on each publish.
+CREATE TABLE IF NOT EXISTS price_outlook (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    player_id INT NOT NULL,
+    player_code INT,
+    p_fall NUMERIC NOT NULL,
+    p_none NUMERIC NOT NULL,
+    p_rise NUMERIC NOT NULL,
+    price NUMERIC,
+    ownership NUMERIC,
+    net_transfers INT,
+    model TEXT NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (season, gameweek, player_id)
+);
+
 -- Timestamped player snapshots (FPL Nexus): a row whenever a player's status,
 -- news, chance of playing, penalty or set-piece order, or price changes, so
 -- any model can ask what was known before a deadline. Ownership is stored
@@ -584,7 +602,7 @@ BEGIN
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
             'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
-            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo', 'experiment_log', 'club_matches'])
+            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo', 'experiment_log', 'club_matches', 'price_outlook'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -593,7 +611,7 @@ BEGIN
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
             match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
-            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo, experiment_log, club_matches TO anon;
+            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo, experiment_log, club_matches, price_outlook TO anon;
     END IF;
 END $$;
 

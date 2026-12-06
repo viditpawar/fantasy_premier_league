@@ -23,10 +23,11 @@ The root repository's `.env` is for Python; this directory's `.env.local` is for
 - `/nexus/matches`: the match model's expected goals, home/draw/away chances and clean-sheet chances, per gameweek, with margin-free bookmaker odds (`fixture_odds`) beside them and the largest market-model gaps.
 - `/nexus/minutes`: the start model's chances (`nexus_minutes`): start, bench, no appearance and expected minutes, with views for rotation risks, the most nailed players and your squad; below, each club's rotation profile (`club_rotation`).
 - `/nexus/profiles`: similar players and unusual finishing (`player_profiles`, `club_finishing`, with wording set by `analysis_checks`); player pages show each player's five most similar.
+- `/nexus/prices`: the weekly price model's chances (`price_outlook`) that each player's price rises or falls in the week after the open deadline, with this window's net transfers so far; views for likely risers, likely fallers and your squad. Information only.
 - `/nexus/news`: stored headlines (`news_items`) and availability claims (`news_signals`) combined per player by the same credibility rules as the Python pipeline (`combineClaims` in `lib/nexus.ts`).
 - `/nexus/accuracy`: the prediction ledger's scoreboard. Each finished gameweek's last forecast before the deadline, from every source, against the points scored; model explanations; and the experiment log (`experiment_log`): every test with a rule fixed before it ran, rejected ones included.
 
-They read `ledger_runs`, `ledger_predictions`, `match_forecasts`, `nexus_outlook`, `nexus_minutes`, `club_rotation`, `player_profiles`, `club_finishing`, `analysis_checks`, `fixture_odds`, `news_items`, `news_signals`, `gameweek_briefs` and `experiment_log`, which the workflows and the local news task fill. The data helpers are in `lib/nexus.ts` (pure, unit-tested) and `lib/nexus-queries.ts`.
+They read `ledger_runs`, `ledger_predictions`, `match_forecasts`, `nexus_outlook`, `nexus_minutes`, `club_rotation`, `player_profiles`, `club_finishing`, `analysis_checks`, `fixture_odds`, `news_items`, `news_signals`, `gameweek_briefs`, `price_outlook` and `experiment_log`, which the workflows and the local news task fill. The data helpers are in `lib/nexus.ts` (pure, unit-tested) and `lib/nexus-queries.ts`.
 
 ## Three connected planning tools
 

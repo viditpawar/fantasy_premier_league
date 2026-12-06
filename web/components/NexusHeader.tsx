@@ -7,6 +7,7 @@ const TABS = [
   { href: "/nexus/matches", label: "Match odds" },
   { href: "/nexus/minutes", label: "Minutes" },
   { href: "/nexus/profiles", label: "Profiles" },
+  { href: "/nexus/prices", label: "Prices" },
   { href: "/nexus/news", label: "News" },
   { href: "/nexus/accuracy", label: "Model accuracy" },
 ] as const;
