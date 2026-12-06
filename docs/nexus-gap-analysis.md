@@ -42,7 +42,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Starting XI prediction | Minutes classes 0, 1-59 and 60+ | A real start label model: start, substitute appearance and no appearance; minutes given a start (backlog A3) |
 | Team news in models | FPL availability flags; the Codex scout lowers availability by rule | Stored history of news; calibrated adjustments; ablation (A1 started the history) |
 | Penalty and set-piece duties | FPL publishes the current order; snapshots began on 6 Dec 2026 | Deadline-safe history before 6 Dec; any model use (needs history to validate) |
-| Explainability | Nexus component breakdown per player | Permutation or SHAP importance for the tree models; disagreement reports |
+| Explainability | Champion SHAP and Nexus parts per player; global importance; disagreement in the brief | SHAP for the shadow ensemble |
 | Decision ledger | `advisor_suggestions` stores each saved suggestion; the ledger stores forecasts | One record per deadline holding forecasts, the plan, rejected options, the user's actual moves and the result |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
 | Monitoring | Freshness check in the advisor; ledger scoring by command | Automatic scoring, drift and disagreement alerts |
@@ -124,7 +124,7 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | B3 | Retrieval and `ask` with citations | B1, B2 | Every answer cites stored items; says "no evidence" when there is none | Tested (`news/retrieve.py`) |
 | B4 | Decision pipeline and gameweek brief | A2, B3 | Runs end to end; fails safe per step; legality verified | Tested (`agents/brief.py`, `docs/decision-engine.md`) |
 | C1 | Website: decision, odds, news and minutes pages | B4 | Pages show only stored data, with shadow labels | Planned (tonight) |
-| C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Planned |
+| C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Tested (`evaluate/explain.py`: TreeSHAP for the champion, Nexus parts; on the website) |
 | D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Planned |
 | D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Blocked on data history |
 | D3 | Effective ownership and rank odds | Elite samples | EO estimate within 5 points of the top-10k sample | Planned |

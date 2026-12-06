@@ -521,7 +521,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
 | 05 Multi-agent system with a supervisor and verification | ✅ | `python -m fpl_nexus.agents brief`: freshness, champion, challengers, market, news, minutes and verification steps; an optional model critique stored as opinion (`docs/decision-engine.md`) |
 | 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
-| 06 SHAP explanations, clustering, anomaly detection | ✗ | Component breakdowns explain Nexus; SHAP for the boosted models is still to do |
+| 06 SHAP explanations, clustering, anomaly detection | ◐ | TreeSHAP for the champion and Nexus scoring parts per player, on player pages and `/nexus/accuracy` (`evaluate/explain.py`); clustering and anomaly detection not built |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
 | 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |

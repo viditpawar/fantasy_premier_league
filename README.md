@@ -354,6 +354,19 @@ python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
 - **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status. Every claim in the answer must cite `[n]` or `[FPL]`. An answer citing evidence that does not exist is rejected. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
 - **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
 
+### Why a forecast is what it is
+
+```bash
+python -m fpl_nexus.evaluate.explain show Haaland   # one player's explanations
+python -m fpl_nexus.evaluate.explain importance     # the current model's most influential inputs
+python -m fpl_nexus.evaluate.explain publish        # store them for the website (daily in CI)
+```
+
+- **Current model:** SHAP values (TreeSHAP, the `shap` package in the `ml` extra). A forecast is the average forecast plus one contribution per input. The small gap between TreeSHAP's sum and the model's output is shown on its own line.
+- **Nexus:** expected points split into appearance, goals, assists, clean sheet, goals conceded, saves, defensive contributions, bonus and cards. The parts add up exactly.
+
+Player pages show both. `/nexus/accuracy` shows the inputs that move the current model most. Explanations describe a model; they do not show it is right.
+
 ### Gameweek brief (decision pipeline)
 
 ```bash

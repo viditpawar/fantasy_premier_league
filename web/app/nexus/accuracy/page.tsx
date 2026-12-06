@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getLedgerAccuracy } from "@/lib/nexus-queries";
+import { getLedgerAccuracy, getModelImportance } from "@/lib/nexus-queries";
 import { SOURCE_LABELS, SOURCE_NOTES, matchBrier, points, scoreSources, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader } from "@/components/NexusHeader";
 
@@ -11,7 +11,9 @@ const TOP = 20;
 
 export default async function AccuracyPage() {
   const { sb, season } = await getWorkspace();
-  const ledger = await getLedgerAccuracy(sb, season).catch(() => null);
+  const [ledger, importance] = await Promise.all([getLedgerAccuracy(sb, season).catch(() => null), getModelImportance(sb, season).catch(() => null)]);
+  const drivers = importance?.items.slice(0, 12) ?? [];
+  const topDriver = drivers[0]?.mean_abs ?? 1;
   const scores = ledger ? scoreSources(ledger.predictions, TOP) : [];
   const weekly = ledger ? ledger.scoredWeeks.map((week) => ({ week, scores: scoreSources(ledger.predictions.filter((row) => row.gameweek === week), TOP) })) : [];
   const matches = ledger ? matchBrier(ledger.matches) : null;
@@ -61,6 +63,16 @@ export default async function AccuracyPage() {
         </div>
       </section>
     </>}
+
+    {drivers.length > 0 && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">WHAT DRIVES THE CURRENT MODEL</span><h2>Inputs that move its forecasts most</h2><p>Average size of each input&apos;s SHAP contribution across every player&apos;s GW{importance!.gameweek} forecast, in points ({importance!.model}, results through GW{importance!.trainedThrough}). This describes the model, not whether it is right. Open a player&apos;s page for his own breakdown.</p></div></div>
+      <div className="card px-5 py-4"><ul className="nx-explain" role="list">{drivers.map((item) => <li key={item.feature}>
+        <span className="nx-explain-label">{item.label}</span>
+        <span className="nx-bar" aria-hidden="true"><span style={{ width: `${Math.round((item.mean_abs / topDriver) * 100)}%` }} /></span>
+        <span className="nx-explain-value">{item.mean_abs.toFixed(2)}</span>
+      </li>)}</ul></div>
+      {drivers[0]?.feature === "minutes_last" && <p className="workspace-footnote mt-3">Minutes in the last match leads, so a missed match for any reason, including a served ban, pulls the next forecast down. The gameweek brief flags such cases when the challengers disagree.</p>}
+    </section>}
 
     <section className="nx-section nx-kpis" aria-label="Match model and method">
       <div className="card nx-kpi"><span>Match model</span><strong>{matches ? points(matches.model, 3) : "-"}</strong><small>{matches ? `Brier score over ${matches.matches} matches (lower is better); a flat one-third guess scores ${points(matches.flat, 3)}.` : "Scored once a recorded gameweek is final."}</small></div>

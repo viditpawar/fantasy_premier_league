@@ -803,3 +803,12 @@ h1, h2, h3, .large-title, .metric-value, .overview-title, .brand-name, .hero-sta
 .nx-market { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 10px; color: var(--fg-muted); font-variant-numeric: tabular-nums; padding-top: 2px; border-top: 1px dashed var(--border); }
 .nx-market b { color: var(--fg); font-weight: 650; }
 @media (max-width: 767px) { .nx-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nx-xi-player { padding: 8px 4px; font-size: 11px; } .nx-call h2 { font-size: 18px; } .nx-news li { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+.nx-explain { display: flex; flex-direction: column; gap: 7px; }
+.nx-explain li { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(70px, 1fr) 46px; align-items: center; gap: 10px; font-size: 11.5px; color: var(--fg); }
+.nx-explain-label small { margin-left: 6px; font-size: 10px; color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+.nx-explain-bar { position: relative; height: 8px; border-radius: 4px; background: var(--surface-2); }
+.nx-explain-bar::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--border-strong); }
+.nx-explain-bar span { position: absolute; top: 0; bottom: 0; }
+.nx-explain-bar span[data-sign="up"] { left: 50%; border-radius: 0 4px 4px 0; background: var(--series-home); }
+.nx-explain-bar span[data-sign="down"] { right: 50%; border-radius: 4px 0 0 4px; background: var(--series-away); }
+.nx-explain-value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }

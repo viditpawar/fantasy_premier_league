@@ -16,6 +16,8 @@ import { FDRCell } from "@/components/ui/FDRCell";
 import { AreaTrend } from "@/components/charts/AreaTrend";
 import { IconArrowLeft } from "@/components/icons";
 import { WatchlistButton } from "@/components/WatchlistButton";
+import { ForecastExplanation } from "@/components/ForecastExplanation";
+import { getPlayerExplanations } from "@/lib/nexus-queries";
 import { money, positionColor, CREST_URL } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -57,6 +59,7 @@ export default async function PlayerDetailPage(props: PageProps<"/players/[code]
 
   const detail = await getPlayerDetail(sb, season, playerCode, squadCodes);
   if (!detail) notFound();
+  const explanations = await getPlayerExplanations(sb, season, playerCode).catch(() => []);
 
   const { meta, gameLog, upcomingFixtures } = detail;
 
@@ -140,6 +143,8 @@ export default async function PlayerDetailPage(props: PageProps<"/players/[code]
           </div>
         </section>
       )}
+
+      <ForecastExplanation items={explanations} />
 
       {cumulativeSeries.length > 1 && (
         <section className="mb-6">

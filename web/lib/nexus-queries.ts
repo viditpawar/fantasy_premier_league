@@ -405,3 +405,34 @@ export async function getMarketOdds(sb: SupabaseClient, season: string, fixtureI
     homeGoals: num(row.home_goals) ?? 0, awayGoals: num(row.away_goals) ?? 0, collectedAt: row.collected_at as string,
   }]));
 }
+
+// --- Forecast explanations -------------------------------------------------------------------------------
+
+export interface ExplanationPart { feature: string; label: string; value?: string | number | null; points: number }
+export interface PlayerExplanation {
+  source: "learned" | "nexus";
+  model: string | null;
+  gameweek: number;
+  base: number | null;
+  prediction: number;
+  parts: ExplanationPart[];
+  rest: number | null;
+  residual: number | null;
+}
+
+/** Why the champion and Nexus forecast what they do for one player in the open gameweek. */
+export async function getPlayerExplanations(sb: SupabaseClient, season: string, playerCode: number): Promise<PlayerExplanation[]> {
+  const { data } = await sb.from("player_explanations").select("gameweek, source, model, base, prediction, parts")
+    .eq("season", season).eq("player_code", playerCode).order("gameweek", { ascending: false }).limit(2);
+  return (data ?? []).map((row) => ({
+    source: row.source, model: row.model, gameweek: row.gameweek, base: num(row.base), prediction: num(row.prediction) ?? 0,
+    parts: (row.parts?.parts ?? []) as ExplanationPart[], rest: num(row.parts?.rest), residual: num(row.parts?.residual),
+  }));
+}
+
+/** The champion's global importance: mean absolute SHAP contribution per input. */
+export async function getModelImportance(sb: SupabaseClient, season: string): Promise<{ gameweek: number; model: string | null; trainedThrough: number | null; items: Array<{ feature: string; label: string; mean_abs: number }> } | null> {
+  const { data } = await sb.from("model_importance").select("gameweek, model, trained_through, importance")
+    .eq("season", season).eq("source", "learned").order("gameweek", { ascending: false }).limit(1).maybeSingle();
+  return data ? { gameweek: data.gameweek, model: data.model, trainedThrough: data.trained_through, items: data.importance ?? [] } : null;
+}

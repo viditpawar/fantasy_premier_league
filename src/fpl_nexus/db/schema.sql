@@ -576,3 +576,44 @@ BEGIN
         GRANT SELECT ON gameweek_briefs TO anon;
     END IF;
 END $$;
+
+-- Why each forecast is what it is (python -m fpl_nexus.evaluate.explain publish):
+-- the champion's SHAP contributions and Nexus's scoring parts per player for
+-- the open gameweek, and the champion's global importance.
+CREATE TABLE IF NOT EXISTS player_explanations (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    player_code INT NOT NULL,
+    source TEXT NOT NULL,
+    model TEXT,
+    base NUMERIC,
+    prediction NUMERIC NOT NULL,
+    parts JSONB NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, gameweek, player_code, source)
+);
+
+CREATE TABLE IF NOT EXISTS model_importance (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    source TEXT NOT NULL,
+    model TEXT,
+    trained_through INT,
+    importance JSONB NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, gameweek, source)
+);
+
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        FOREACH t IN ARRAY ARRAY['player_explanations', 'model_importance'] LOOP
+            EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+            EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
+            EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
+            EXECUTE format('GRANT SELECT ON %I TO anon', t);
+        END LOOP;
+    END IF;
+END $$;
