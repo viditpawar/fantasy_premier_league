@@ -659,6 +659,9 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - impossible draws (eleven or more outfield players past 60 minutes) do not increase;
   - the simulator's points calibration (`python -m fpl_nexus.simulate evaluate`, 2025-26 and this season) does not get worse: 80% interval coverage moves by no more than 1 point, and the blank and haul rate errors do not grow by more than 0.5 points.
 - **Otherwise** the current sampling stays, and the result is recorded either way.
+- **Second candidate (rule fixed 6 December 2026, after the first candidate's run and before this one's).** The first candidate's result is recorded below. *Position-ordered sampling*: each club's outfield players are laid end to end in position blocks (shuffled within a block only), and one systematic grid is taken across them all. A block of total chance L always catches ⌊L⌋ or ⌈L⌉ grid points, so each position's count stays as tight as in the first candidate, while the club's total, and so its impossible draws, are exactly those of the current sampler. Every player keeps his chances.
+  - This was designed after seeing 2024-25, 2025-26 and this season, so its structural test runs on seasons R7 has not used: **2022-23 and 2023-24**, with the same measure and seed.
+  - Adopted only if the summed distance is lower in both seasons, impossible draws do not increase in either, and the points calibration on 2025-26 and this season passes the same check as above.
 
 ## Realistic optimizer replay (audit R3; plan fixed 6 December 2026, before any run)
 
