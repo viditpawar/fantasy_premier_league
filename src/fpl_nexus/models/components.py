@@ -38,18 +38,25 @@ class Settings:
     rate_strength: float = 20.0     # 90s worth of prior for per-90 rates
     defensive_strength: float = 4.0  # 90s worth of prior for defensive contributions
     minutes_strength: float = 3.0   # 60+ appearances worth of prior for minutes when playing
+    # Bonus per 90 is shrunk towards a price-based prior ("price", chosen on
+    # 2023-24 and 2024-25: lower deviance and MAE, and the top 1% of forecasts
+    # no longer run low) or the position average ("flat", the original).
+    bonus_prior: str = "price"
 
 
 # --- position averages at a deadline ----------------------------------------
 
 
-def _price_prior(frame: pd.DataFrame, value: str) -> dict[int, tuple[float, float]]:
-    """log(share) = a + b log(price) per position, from established players.
+def _price_prior(frame: pd.DataFrame, value: str, exposure: str = "exposure_row") -> dict[int, tuple[float, float]]:
+    """log(rate) = a + b log(price) per position, from established players.
 
-    A fit in logs follows the geometric mean, which sits below the average, so
-    the level is then reset to reproduce the group's actual total.
+    The rate is `value` per unit of `exposure`: club goals on the pitch for
+    shares, 90s played for bonus. A fit in logs follows the geometric mean,
+    which sits below the average, so the level is then reset to reproduce the
+    group's actual total.
     """
     result = {}
+    frame = frame.assign(exposure_row=frame[exposure])
     for position, group in frame.groupby("position"):
         totals = group.groupby(["season", "player_code"]).agg(
             share=(value, "sum"), exposure=("exposure_row", "sum"), price=("value", "mean")
@@ -83,7 +90,8 @@ def priors(rows: pd.DataFrame, cutoff: float, settings: Settings) -> dict:
     known = known.assign(exposure_row=known["team_blend"] * known["min90"] / known["fixture_count"].clip(lower=1))
     played = known[known["minutes"] > 0]
     result: dict = {"goal_share": _price_prior(played, "goals_blend"),
-                    "assist_share": _price_prior(played, "assists_blend")}
+                    "assist_share": _price_prior(played, "assists_blend"),
+                    "bonus_price": _price_prior(played, "bonus", exposure="min90")}
     # Blended shares are rescaled to actual FPL totals by position: FPL credits
     # assists that expected assists miss (rebounds, penalties won), forwards
     # finish above their expected goals and defenders below. A few goals'
@@ -215,6 +223,9 @@ def shrunk_rates(frame: pd.DataFrame, prior: dict, settings: Settings) -> pd.Dat
     out["assist_w"] = np.array([prior["assist_scale"].get(p, 1.0) for p in position]) * out["assist_share"]
     for name, column in (("saves", "saves_sum"), ("yellow", "yellow_sum"), ("bonus", "bonus_sum"), ("bps", "bps_sum")):
         base = np.array([prior["per90"][name].get(p, 0.0) for p in position])
+        if name == "bonus" and settings.bonus_prior == "price" and "bonus_price" in prior:
+            # Bonus follows a player's level, which his price reflects.
+            base = price_share(prior["bonus_price"])
         out[f"{name}90"] = (frame[column] + k_rate * base) / (frame["min90"] + k_rate)
     base = np.array([prior["defensive_per90"].get(p, 0.0) for p in position])
     k_def = settings.defensive_strength

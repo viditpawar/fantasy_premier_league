@@ -118,6 +118,28 @@ def test_shrinkage_moves_from_the_prior_to_the_record():
     assert rates["goal_share"].iloc[1] == pytest.approx(0.5, abs=0.01)  # long record: his own share
 
 
+def test_bonus_without_a_record_follows_price():
+    prior = {
+        "goal_share": {FWD: (np.log(0.2), 0.0)}, "assist_share": {FWD: (np.log(0.1), 0.0)},
+        "per90": {name: {FWD: 0.1} for name in ("saves", "yellow", "bonus", "bps")},
+        # Bonus per 90 = 0.01 x price^2 for forwards.
+        "bonus_price": {FWD: (np.log(0.01), 2.0)},
+        "defensive_per90": {FWD: 3.0}, "full_minutes": 88.0, "goals_per_match": 1.4,
+        "goal_scale": {FWD: 1.0}, "assist_scale": {FWD: 1.0},
+    }
+    zeros = [0.0, 0.0]
+    frame = pd.DataFrame({
+        "position": [FWD, FWD], "price": [5.0, 15.0], "goals_sum": zeros, "exposure": zeros,
+        "assists_sum": zeros, "saves_sum": zeros, "yellow_sum": zeros, "bonus_sum": zeros, "bps_sum": zeros,
+        "min90": zeros, "defensive_sum": zeros, "def_min90": zeros, "full_minutes": zeros, "full_count": zeros,
+        "against_sum": zeros, "count": zeros,
+    })
+    priced = components.shrunk_rates(frame, prior, components.Settings())
+    assert priced["bonus90"].tolist() == pytest.approx([0.25, 2.25])
+    flat = components.shrunk_rates(frame, prior, components.Settings(bonus_prior="flat"))
+    assert flat["bonus90"].tolist() == pytest.approx([0.1, 0.1])
+
+
 # --- history features ----------------------------------------------------------
 
 
