@@ -424,7 +424,7 @@ Two gradient-boosted models (scikit-learn) predict **points per fixture** and th
 - **Player:** recent and longer-run minutes, starts, points, bonus, BPS, ICT, threat, creativity, saves, xG/xA, share of club xG, the last observed price and last season's output.
 - **Fixture:** home or away, and both clubs' goals and xG for and against, recently and over the season, plus recent clean sheets.
 
-Player and club form exclude results unavailable before the target deadline, including overlapping gameweeks. Current-week price snapshots and mutable difficulty ratings are excluded. Live injury status, ban risk and team news are applied afterwards.
+Player and club form exclude results unavailable before the target deadline, including overlapping gameweeks. A match missed through suspension is skipped in the player's history, as a blank week is: bans are rebuilt from the stored cards by the Premier League's rules, plus FPL's own "suspended" status at the deadline. Current-week price snapshots and mutable difficulty ratings are excluded. Live injury status, ban risk and team news are applied afterwards.
 
 Doubles use the same averaged fixture context as training, scaled by the fixture count; blanks have an explicit zero. `performance.p60` describes single fixtures only, because aggregated doubles cannot establish a reliable 60-minute label.
 

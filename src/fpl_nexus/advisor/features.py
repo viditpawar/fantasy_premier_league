@@ -7,6 +7,10 @@ prior week; mutable difficulty snapshots are excluded. Live status, news and
 chance of playing are never features: they are
 not stored for past gameweeks, so including them would train on information
 the historical rows cannot reproduce. Availability is applied after prediction.
+
+A zero-minute match that a ban explains is skipped in the history, as a blank
+week is (`mark_suspensions`): a served ban says nothing about a player's place
+in the side, and counting it as a lost match pulled the next forecast down.
 """
 
 from collections import defaultdict
@@ -95,6 +99,62 @@ def _starts(rows: list[dict]) -> float:
     return sum(r["minutes"] / r["fixture_count"] >= 60 for r in rows) / len(rows)
 
 
+# Premier League disciplinary rules: (yellow count, within the club's first N
+# league matches or None for any time, matches banned). A red card bans for 1
+# (second yellow, denying a goal) or 3 (serious foul play, violent conduct);
+# FPL data cannot tell them apart, so up to RED_BAN_MAX zero-minute matches are
+# skipped, stopping at the first appearance.
+YELLOW_BANS = ((5, 19, 1), (10, 32, 2), (15, None, 3))
+RED_BAN_MAX = 3
+
+
+def mark_suspensions(rows: list[dict], fixtures: list[dict], flagged: set | None = None) -> int:
+    """Set `suspended` on zero-minute rows that a ban explains; return how many.
+
+    Bans are rebuilt from the cards stored on earlier rows, so the flag uses
+    only what was known at the deadline. `flagged` adds (player_code, gameweek)
+    pairs FPL listed as suspended at the deadline (status "s" in the snapshots),
+    which also covers bans from cup matches. Only rows with no minutes are
+    flagged: a player who played was not serving a ban that week.
+    """
+    flagged = flagged or set()
+    by_fixture = {f["id"]: f for f in fixtures if f.get("id") is not None}
+    kickoff = {f["id"]: _timestamp(f.get("kickoff_time")) for f in fixtures if f.get("id") is not None}
+    club_matches = defaultdict(list)
+    for f in fixtures:
+        if f.get("id") is not None:
+            for team in (f["team_h"], f["team_a"]):
+                club_matches[team].append((kickoff[f["id"]] or datetime.max.replace(tzinfo=UTC), f["id"]))
+    match_number = {(team, fid): n for team, items in club_matches.items()
+                    for n, (_, fid) in enumerate(sorted(items), 1)}
+    by_player = defaultdict(list)
+    for r in rows:
+        r["suspended"] = False
+        if r["fixture_count"] > 0:
+            by_player[r["player_code"]].append(r)
+    count = 0
+    for code, player_rows in by_player.items():
+        player_rows.sort(key=lambda r: (r["gameweek"], kickoff.get(r.get("fixture_id")) or datetime.max.replace(tzinfo=UTC)))
+        yellows, pending = 0, 0
+        for r in player_rows:
+            if r["minutes"] == 0 and (pending > 0 or (code, r["gameweek"]) in flagged):
+                r["suspended"] = True
+                count += 1
+                pending = max(pending - 1, 0)
+                continue
+            if r["minutes"] > 0:
+                pending = 0
+            if r.get("red_cards"):
+                pending = max(pending, RED_BAN_MAX)
+            number = match_number.get((row_team(r, by_fixture), r.get("fixture_id")))
+            for _ in range(int(r.get("yellow_cards") or 0)):
+                yellows += 1
+                for threshold, within, length in YELLOW_BANS:
+                    if yellows == threshold and (within is None or number is None or number <= within):
+                        pending = max(pending, length)
+    return count
+
+
 def _timestamp(value) -> datetime | None:
     if value is None:
         return None
@@ -134,7 +194,7 @@ def history_features(
     """Player form from strictly earlier played gameweeks (oldest first)."""
     prior = [
         r for r in prior
-        if r["fixture_count"] > 0 and r["gameweek"] < gameweek and known_before(r, cutoff)
+        if r["fixture_count"] > 0 and not r.get("suspended") and r["gameweek"] < gameweek and known_before(r, cutoff)
     ]
     last3, last5, last10 = prior[-3:], prior[-5:], prior[-10:]
     xg5 = _xg(last5)
@@ -181,7 +241,7 @@ def previous_summaries(rows: list[dict]) -> dict[int, dict]:
     """Whole-season totals per player code, used as next season's prior."""
     totals = defaultdict(lambda: [0.0, 0.0, 0])
     for r in rows:
-        if r["fixture_count"] > 0:
+        if r["fixture_count"] > 0 and not r.get("suspended"):
             t = totals[r["player_code"]]
             t[0] += float(r["total_points"])
             t[1] += float(r["minutes"])
@@ -384,7 +444,7 @@ STATS_QUERY = """
     select s.season, s.player_code, s.gameweek, s.team_id, s.fixture_id,
         s.was_home, s.minutes, s.total_points, s.goals_scored, s.assists,
         s.expected_goals, s.expected_assists, s.bps, s.bonus, s.saves,
-        s.ict_index, s.threat, s.creativity, s.value,
+        s.ict_index, s.threat, s.creativity, s.value, s.yellow_cards, s.red_cards,
         coalesce(s.fixture_count, (select count(*) from fixtures f
             where f.season = s.season and f.gameweek = s.gameweek
             and s.team_id in (f.team_h, f.team_a))) as fixture_count,
@@ -431,7 +491,40 @@ def load_season(conn, season: str) -> tuple[list[dict], list[dict]]:
         times = by_team_week[row_team(r, by_fixture), r["gameweek"]]
         r["available_at"] = max(times) if times else None
         r["deadline_time"] = deadlines[r["gameweek"]]
+    mark_suspensions(rows, fixtures, suspended_at_deadline(conn, season))
     return rows, fixtures
+
+
+def suspension_weeks(conn, season: str) -> set[tuple[int, int]]:
+    """(player_code, gameweek) pairs a ban explains, for one season (`mark_suspensions`)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """select s.player_code, s.gameweek, s.fixture_id, s.team_id, s.was_home, s.minutes,
+                   s.yellow_cards, s.red_cards, coalesce(s.fixture_count, 1) as fixture_count
+               from player_gameweek_stats s where s.season = %s""", (season,))
+        rows = cur.fetchall()
+        cur.execute("select id, gameweek, team_h, team_a, kickoff_time from fixtures where season = %s", (season,))
+        fixtures = cur.fetchall()
+    mark_suspensions(rows, fixtures, suspended_at_deadline(conn, season))
+    return {(r["player_code"], r["gameweek"]) for r in rows if r["suspended"]}
+
+
+def suspended_at_deadline(conn, season: str) -> set[tuple[int, int]]:
+    """(player_code, gameweek) pairs FPL listed as suspended at that gameweek's deadline.
+
+    Snapshots are stored only on change, so the last one before a deadline is
+    the status at that deadline. Empty before snapshots began (6 Dec 2026).
+    """
+    if conn.execute("select to_regclass('player_snapshots')").fetchone()[0] is None:
+        return set()
+    rows = conn.execute(
+        """select g.id, s.player_code from gameweeks g
+           cross join lateral (select distinct on (p.player_code) p.player_code, p.status
+                               from player_snapshots p
+                               where p.season = g.season and p.taken_at < g.deadline_time
+                               order by p.player_code, p.taken_at desc) s
+           where g.season = %s and s.status = 's'""", (season,)).fetchall()
+    return {(code, gameweek) for gameweek, code in rows}
 
 
 def seasons(conn) -> list[str]:

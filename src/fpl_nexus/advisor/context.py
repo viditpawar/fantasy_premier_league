@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from fpl_nexus.config import FPL_TEAM_ID
 
 from .evaluation import evaluate_warehouse, ranking_policy
+from .features import suspension_weeks
 from .gameweeks import COMPLETED, LATEST_COMPLETED
 from .learned import LEARNED_VERSION, load_active, load_published, predict_upcoming
 from .model import (
@@ -111,6 +112,15 @@ def get_recent_form(
     for row in rows:
         form[row.pop("player_code")].append(row)
     return form
+
+
+def without_bans(form: dict[int, list[dict]], banned: set[tuple[int, int]]) -> dict[int, list[dict]]:
+    """Recent form without matches missed through a ban (`features.suspension_weeks`).
+
+    A served ban says nothing about a player's place in the side, so it is left
+    out, as the points model's history leaves it out.
+    """
+    return {code: [r for r in rows if (code, r["gameweek"]) not in banned] for code, rows in form.items()}
 
 
 def get_upcoming_fixtures(
@@ -550,7 +560,7 @@ def build_context(
             f"Research only: squad is the locked GW{latest} snapshot. Current transfers, bank, selling prices and free transfers are unknown. Supply --state for verified advice."
         )
     all_codes = [p["player_code"] for p in players]
-    form = get_recent_form(conn, season, all_codes)
+    form = without_bans(get_recent_form(conn, season, all_codes), suspension_weeks(conn, season))
     policy = ranking_policy(evaluate_warehouse(conn))
     latest_finished = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     horizon = min(4, 39 - target)

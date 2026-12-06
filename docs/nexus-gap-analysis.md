@@ -68,7 +68,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Hauls under-predicted about 6% | 465 against 497 in 2025-26 (simulation) | Medium | Open |
 | Bonus leans to goalkeepers and defenders | +20-34% in 2024-25 validation | Medium | Open |
 | Clean sheets 17% low this season | Goals fell short of xG league-wide | Low-medium | Odds partly correct it; recheck |
-| Suspension weeks read as lost minutes | Fixed by hand with `local/run_cf.py` | Medium | Backlog A4 (`features.py` should skip ban weeks) |
+| Suspension weeks read as lost minutes | Was fixed by hand by dropping rows | Medium | Fixed (A4): bans rebuilt from cards and FPL's status are skipped in the history |
 | Archive FPL xP leaks results | Correlation 0.60-0.66 with the same week | Was high; fixed | Dropped as a baseline (Phase 5) |
 | Codex default model changed silently | Default became gpt-6.2-sol | Low | Fixed: `FPL_CODEX_MODEL`, default gpt-6.2-astra |
 | Scheduled ingest runs every 6-24 hours, not every 2 | GitHub throttles scheduled runs | Medium before deadlines | Ingest by hand before advice; the training workflow refreshes odds |
@@ -117,7 +117,7 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | A1 | Player snapshots each ingest | – | Rows only on change; idempotent | Tested, collecting |
 | A2 | Bookmaker odds in the match model | – | Match gate on 2025-26 held out | Historically validated |
 | A3 | Start / substitute / no-appearance model | – | Lower multiclass log loss and Brier than the current classifier on 2022-25, then on 2025-26 held out | Historically validated as start chances (calibration error ≤ 0.010); not better on minutes classes, so not wired into points |
-| A4 | Skip known suspension weeks in `features.py` | A1 for future weeks | Retrain gate passes; a served ban no longer lowers the next forecast without manual row drops | Planned |
+| A4 | Skip known suspension weeks in `features.py` | A1 for future weeks | Retrain gate passes; a served ban no longer lowers the next forecast without manual row drops | Historically validated and adopted in the champion's features (first match after a ban: MAE 2.43 → 2.05) |
 | B1 | News collector (RSS, FPL news) | A1 | Items stored with URL, publication and retrieval time; duplicates merged | Tested (`news/collect.py`) |
 | B2 | Local LLM extraction (Ollama) | B1 | Schema-valid output; names matched to FPL ids; instructions inside articles ignored (test) | Tested (`news/extract.py`) |
 | B3 | Retrieval and `ask` with citations | B1, B2 | Every answer cites stored items; says "no evidence" when there is none | Tested (`news/retrieve.py`) |

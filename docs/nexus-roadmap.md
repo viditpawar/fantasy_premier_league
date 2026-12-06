@@ -63,7 +63,7 @@ The user's full upgrade brief (6 December 2026) extends this roadmap. It does no
 | --- | --- | --- |
 | 1. Audit and evaluation foundation | Audit, [model-evaluation.md](model-evaluation.md), [data-sources.md](data-sources.md) | Done 6 Dec |
 | 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 needs a free key |
-| 3. Minutes and rotation | A3 start model, A4 suspension weeks | A3 done (start chances in shadow); A4 planned |
+| 3. Minutes and rotation | A3 start model, A4 suspension weeks | Done: start chances in shadow; suspension weeks skipped in the champion's features |
 | 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Ensemble and odds done; others planned |
 | 5. LLM, RAG and agents | B1-B4 (phase 6 below) | Built and tested; news in shadow until its ablation |
 | 6. Simulation and optimization | Phase 3-4 done; D3 ownership and rank, scenario planning | Planned |
@@ -515,6 +515,50 @@ Status: **implemented and tested; runs daily in the training workflow.** `python
   - bias: the champion's mean forecast minus actual over the last three scored gameweeks (0.3 / 0.6).
 - **Alerts:** warnings and failures appear as annotations on the workflow run. The gameweek brief's freshness step reads the latest run. `/nexus/accuracy` shows the checks, and `/nexus/decision` shows the decision ledger.
 - **First run (6 December 2026):** every check that could run passed. Drift and bias wait for a second deadline and a scored gameweek. The run found that the ensemble's GW15 forecast was missing from the ledger (CI ran before the ensemble step existed), and it was recorded.
+
+## Suspension weeks (A4; plan fixed 6 December 2026, before any run)
+
+The champion's minutes features read a served ban as a lost match: a player back from a one-match ban has `minutes_last` = 0, the most influential input (SHAP), so his next forecast drops. Until now this was corrected by hand (dropping the rows before advising).
+
+- **Change:** a zero-minute match explained by a ban is skipped in the history features and last season's summaries, as a blank week is. Training targets are unchanged.
+- **Which zeros are bans,** from data known at the deadline:
+  - Premier League disciplinary rules, rebuilt from the stored cards: the 5th yellow in the club's first 19 league matches bans for 1 match, the 10th in the first 32 for 2, the 15th for 3; a red card for up to 3, stopping at the first appearance (a second-yellow red and a straight red cannot be told apart in FPL data);
+  - FPL's own status `s` (suspended) in the last snapshot before the deadline (from 6 December 2026).
+  - Measured on 2022-26 before the rule was fixed: 88% of 5th-yellow triggers are followed by exactly one zero, 92% of 10th-yellow triggers by exactly two; after a red, 45% one zero, 16% two, 16% three, 10% four or more.
+- **Adopt only if all three hold,** with the same tuning procedure as the current model:
+  1. the retrain gate passes, thresholds unchanged;
+  2. on 2025-26 held out, MAE is no worse than with the current features by more than 0.002, and the ranking lift no worse by more than 0.05;
+  3. on the forecasts for a player's first match after a skipped ban week (held-out and current seasons together), MAE is lower than with the current features.
+  Otherwise the features stay as they are, and bans are still corrected by hand.
+- **Result (6 December 2026): adopted.** All three conditions hold. The tuning step picked `recent` (season decay 0.7) with the new features, against `smoother` before.
+
+  | | Current features | Ban weeks skipped |
+  | --- | --- | --- |
+  | Gate | passed | passed |
+  | 2025-26 held out: MAE / ranking lift | 0.976 / 0.508 | 0.965 / 0.499 |
+  | This season, walk-forward: MAE / ranking lift | 1.162 / 0.125 | 1.157 / 0.195 |
+  | First match after a ban (83 forecasts): MAE / bias | 2.43 / −2.21 | 2.05 / −0.90 |
+
+  - The rule found 49-143 ban weeks a season (2021-22 to this season).
+  - The live model picks this up at its next retrain. The manual row drops are no longer needed for bans; an illness cameo (a few minutes) is still a judgement call.
+  - The Nexus components keep their own history and are unchanged, so the phase 5 results stand.
+
+## Season replay of the phase 4 optimizer (D1; plan fixed 6 December 2026, before any run)
+
+Phase 5 replayed every source through the advisor's one-week optimizer, with no chips and no hits. D1 replays the phase 4 multi-week optimizer the same way, to see whether planning ahead and timing chips earn points.
+
+- **Forecasts:** Nexus, rebuilt as of each deadline for that week and the three after. The match model, minutes classifier, position averages and form use only matches known at the deadline. Odds are used for the deadline's own gameweek only, because later rounds' odds were not out yet. There is no injury news, as in phase 5.
+- **Replay:** 2025-26 and this season. Both runs start from the GW1 squad of the phase 5 Nexus replay, rerun in the same harness as the control. Then, each week:
+  - balanced mode, 4-week horizon, 1,000 simulations;
+  - the plan's first week is applied: moves, chip, XI, captain and vice;
+  - points are actual, with automatic substitutions, Bench Boost, Triple Captain and the Free Hit revert;
+  - free transfers, selling prices and chip windows follow FPL's rules (two sets of chips, split at GW19).
+- **Runs:** chips automatic, no hits; and chips off, no hits.
+- **Reading, fixed now:**
+  - the planning gain is the chips-off run minus the control (one-week optimizer, same forecasts);
+  - the chip gain is the chips-on run minus the chips-off run.
+  - The phase 4 optimizer is preferred only if the planning gain is positive in total over both seasons.
+  - Neither result changes the live advice: the optimizer is tested on Nexus forecasts, and Nexus is not promoted.
 
 ## Blueprint coverage (December 2026)
 
