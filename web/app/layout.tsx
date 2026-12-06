@@ -1,5 +1,5 @@
-import type { Metadata } from "next";
-import { Inter, Manrope } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Inter, Outfit } from "next/font/google";
 import { DataFreshness } from "@/components/DataFreshness";
 import { Nav } from "@/components/Nav";
 import { Sidebar } from "@/components/Sidebar";
@@ -12,14 +12,15 @@ import Link from "next/link";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"], display: "swap" });
-const display = Manrope({ variable: "--font-display", subsets: ["latin"], display: "swap" });
+const display = Outfit({ variable: "--font-display", subsets: ["latin"], weight: ["500", "600", "700", "800"], display: "swap" });
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: { default: "Overview · FPL Nexus", template: "%s · FPL Nexus" },
-  description: "Your Fantasy Premier League command centre. Research players, rehearse lineups, plan transfers and prepare for every deadline with real FPL data.",
+  description: "FPL Nexus: model projections, match odds and planning tools for Fantasy Premier League, built on real FPL data.",
   icons: { icon: "/icon.svg" },
 };
-const NO_FLASH = `(function(){try{var t=localStorage.getItem('theme');document.documentElement.dataset.theme=t==='dark'?'dark':'light';}catch(e){}})();`;
+export const viewport: Viewport = { themeColor: "#37003c" };
+const NO_FLASH = `(function(){try{var t=localStorage.getItem('theme');document.documentElement.dataset.theme=t==='light'?'light':'dark';}catch(e){}})();`;
 
 async function loadShell() {
   try {
@@ -46,7 +47,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <Nav season={shell.season} manager={shell.manager} />
         <div id="main-content" tabIndex={-1} className="pb-20 outline-none md:pb-0">
           <PageTransition>{children}</PageTransition>
-          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Nexus</span><span>Independent of the Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link></span></div></footer>
+          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Nexus</span><span>An independent fan project, not affiliated with the Premier League or Fantasy Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link></span></div></footer>
         </div>
       </div>
       <BottomNav /><CommandPalette items={shell.commandItems} />

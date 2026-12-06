@@ -230,3 +230,14 @@ web/                   Dashboard (Next.js)
   - availability uses FPL's flag for every week unless the news gives a return date (the advisor's rule);
   - modes judge absolute points, not rank against the field.
 
+
+## Haaland follow-up and the website (December 2026)
+
+- **Bonus prior (kept).** Bonus per 90 now shrinks towards a price-based rate for the position instead of the flat position average (`components.Settings.bonus_prior = "price"`). Chosen on 2023-24 and 2024-25: lower bonus deviance and error, and the top 1% of forecasts no longer run about 0.9 points low. Head-to-head after the change: 2025-26 error 0.966 (was 0.967), this season 1.159 (was 1.161); top-five picks unchanged within noise.
+- **Haaland, partly fixed.** His GW15 forecast rose from 5.59 to 5.80 (`learned-hgb-v3`: 6.28). Given his minutes, the forecast still sits 15-20% below his expected goals in 2025-26 and this season. The causes are Manchester City's team rate (1.75 a match against 1.84 expected and 2.06 actual goals) and the per-match club scaling, which trims every City share by about 12%. Tested and dropped, because none improved accuracy:
+  - precision-weighted club scaling (moves the least-evidenced shares most);
+  - scaling only the prior part of each share;
+  - a price-based BPS rate in the simulator (his simulated bonus, 0.8 a match, is driven by simulated goals).
+
+  So the phase 4 plans may still sell him. Treat that as a known model gap, not a signal.
+- **Website.** Rebuilt in the FPL Nexus identity: a Premier League-inspired palette (purple, magenta, cyan, volt green), Outfit display type, dark by default, and a new N-node mark. New pages: `/nexus` (projections, ranges, haul and blank chances against the current model and FPL's forecast), `/nexus/matches` (match model) and `/nexus/accuracy` (ledger scoreboard). New public table `nexus_outlook`, filled by `python -m fpl_nexus.simulate publish` in the training workflow. Chart colours were checked for colour-blind separation and contrast in both themes.

@@ -55,6 +55,9 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/planner` | Multiweek transfer scenarios and confirmed-squad export |
 | `/fixtures` | The fixture difficulty ticker |
 | `/transfers` | Saved transfer, captaincy, lineup and chip advice |
+| `/nexus` | FPL Nexus projections: expected points, simulated ranges, haul and blank chances, next six gameweeks, side by side with the current model and FPL's own forecast (shadow) |
+| `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks |
+| `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
 | `/dashboard` | Detailed season analytics and CSV export |
 | `/leagues` | Your classic and head-to-head leagues |
 | `/leagues/[id]` | Classic league standings and rival gaps |
@@ -455,7 +458,8 @@ The second FPL Nexus phase predicts each part of a player's score separately and
 | Clean sheets, goals conceded | The match model's expected goals against, over his expected minutes |
 | Saves | His per-90 rate, scaled by this opponent against his club's usual |
 | Defensive contributions | Chance of reaching 10 (defenders) or 12 (others): a negative binomial on his per-90 rate, widened for a short record |
-| Bonus, cards | Per-90 rates shrunk towards the position average |
+| Bonus | Per-90 rate shrunk towards a price-based rate for his position (dearer players earn more bonus) |
+| Cards | Per-90 rate shrunk towards the position average |
 
 Everything uses only matches known at the deadline. The shrinkage strengths were tuned on 2022-23 to 2024-25.
 
@@ -469,10 +473,12 @@ Head-to-head with the points model (`learned-hgb-v3`) and five-week form on the 
 
 | Season | Error, all players | Error, regular starters | Top-five picks, points per pick |
 | --- | ---: | ---: | ---: |
-| 2025-26, held out | Nexus 0.967, model 0.976, form 1.046 | 2.308, 2.291, 2.665 | 4.32, 4.37, 3.87 |
-| 2026-27, GW1–13 | 1.161, 1.162, 1.251 | 2.357, 2.365, 2.743 | 4.46, 4.44, 4.32 |
+| 2025-26, held out | Nexus 0.966, model 0.976, form 1.046 | 2.312, 2.291, 2.665 | 4.31, 4.37, 3.87 |
+| 2026-27, GW1–13 | 1.159, 1.162, 1.251 | 2.358, 2.365, 2.743 | 4.47, 4.44, 4.32 |
 
 Nexus is level with the points model, not better: the 95% interval for the top-five difference spans about ±0.3 points per pick. Both clearly beat form. On 2025-26 the predicted totals match actual within a few percent for every part (all points: 33,430 predicted vs 33,442 scored). This season's clean sheets are 17% under-predicted, because this season has produced fewer goals than its expected goals suggest. Nothing changes the advice until Nexus wins the full backtest (phase 5).
+
+The price-based bonus rate (December 2026) replaced a flat position average, which under-forecast the bonus of the most-picked players (top 1% of forecasts: 5.10 predicted vs 6.01 scored on 2023-24, 5.25 vs 5.99 after). It lowered the error slightly in all four seasons tested. Haaland remains under-forecast (5.2 points a match against 6.3 scored in 2025-26 and 6.8 this season) because he has out-scored both his expected goals and Manchester City's: scaling only the uncertain part of club shares, a price-based BPS rate in the simulator and a precision-weighted club scaling were all tested and none improved accuracy, so none was kept.
 
 ## Simulated gameweeks (FPL Nexus, in shadow)
 
@@ -488,6 +494,7 @@ The third FPL Nexus phase turns expected points into ranges by simulating each g
 python -m fpl_nexus.simulate squad      # your squad: ranges, blank and haul chances, captaincy odds, match stacking
 python -m fpl_nexus.simulate top        # highest haul chances for the open deadline
 python -m fpl_nexus.simulate evaluate   # calibration backtest (about 2 minutes)
+python -m fpl_nexus.simulate publish    # every player's outlook to nexus_outlook, for the website (about 30 seconds)
 ```
 
 `squad` reads the advisor's state file and applies FPL's current playing chances. *Blank* means 2 points or fewer, *haul* 10 or more, and the captaincy odds are each starter's chance of outscoring the rest of the XI. The stacking table shows how much of the XI's spread comes from each match.
@@ -568,7 +575,7 @@ Add repository secrets:
 | Workflow | Runs | Does |
 | --- | --- | --- |
 | [Live ingest](.github/workflows/ingest.yml) | Every two hours, or manually | Builds the Docker image, applies the schema and ingests the current season |
-| [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Then records the FPL Nexus match forecasts and expected points for the open deadline (shadow; a failure there never blocks training). Models and full reports are kept as artifacts for 30 days |
+| [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Then records the FPL Nexus match forecasts and expected points for the open deadline and publishes the simulated outlook for the website (shadow; a failure there never blocks training). Models and full reports are kept as artifacts for 30 days |
 | [Quality checks](.github/workflows/checks.yml) | On pushes to `main` or `master`, and on pull requests | Runs the Python and web tests, linting and the production web build, with the ML dependencies and an isolated test database |
 
 Training needs only `DATABASE_URL`. Run the historical backfill separately before the first training run.

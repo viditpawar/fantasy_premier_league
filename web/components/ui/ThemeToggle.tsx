@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 function subscribe(callback: () => void) { window.addEventListener("fpl:theme", callback); window.addEventListener("storage", callback); return () => { window.removeEventListener("fpl:theme", callback); window.removeEventListener("storage", callback); }; }
 export function useTheme() {
-  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme === "dark" ? "dark" : "light", () => "light");
+  const theme = useSyncExternalStore(subscribe, () => document.documentElement.dataset.theme === "light" ? "light" : "dark", () => "dark");
   function setTheme(next: "light" | "dark") { document.documentElement.dataset.theme = next; try { localStorage.setItem("theme", next); } catch {} window.dispatchEvent(new Event("fpl:theme")); }
   return { theme, setTheme };
 }

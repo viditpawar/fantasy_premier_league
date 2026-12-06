@@ -45,6 +45,11 @@ export function rankDelta(
 export const CREST_URL = (code: number) =>
   `https://resources.premierleague.com/premierleague/badges/70/t${code}.png`;
 
+/** Text colour that reads on `fdrColor` for the same difficulty. */
+export function fdrInk(difficulty: number | null | undefined): string {
+  return difficulty != null && difficulty >= 1 && difficulty <= 5 ? `var(--fdr-ink-${difficulty})` : "var(--fg)";
+}
+
 export function fdrColor(difficulty: number | null | undefined): string {
   switch (difficulty) {
     case 1:

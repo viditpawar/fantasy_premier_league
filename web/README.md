@@ -1,6 +1,6 @@
-﻿# FPL Nexus — frontend
+# FPL Nexus — frontend
 
-The Next.js workspace for the FPL data pipeline. A calm light canvas, an evergreen navigation rail, lime matchday accents and Manrope/Inter typography connect the research, lineup and deadline tools. Dark mode is saved per browser.
+The Next.js workspace for the FPL data pipeline, in the FPL Nexus identity: a broadcast-purple navigation rail, magenta, cyan and volt-green accents, and Outfit/Inter typography. Dark is the default; the light theme is saved per browser. The colours are inspired by the Premier League's palette, but the site uses no league or club logos and is not affiliated with the Premier League or Fantasy Premier League.
 
 ## Run locally
 
@@ -15,6 +15,14 @@ npm run dev
 Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`. Use a public read-only anon/publishable key. The browser does not need the Postgres password, FPL login or a service-role key.
 
 The root repository's `.env` is for Python; this directory's `.env.local` is for Next.js. See the [root setup guide](../README.md#get-started) for schema and ingestion.
+
+## FPL Nexus pages (shadow)
+
+- `/nexus`: every player's Nexus expected points for the open deadline after FPL's playing chance, with the 10th-90th percentile range, haul (10+) and blank (2 or fewer) chances from 10,000 simulated gameweeks, a six-week total, and the current model's and FPL's forecasts beside them. Filter by position or your squad, and sort by points, haul chance, the six-week total or points per £m.
+- `/nexus/matches`: the match model's expected goals, home/draw/away chances and clean-sheet chances, per gameweek.
+- `/nexus/accuracy`: the prediction ledger's scoreboard. Each finished gameweek's last forecast before the deadline, from every source, against the points scored.
+
+They read `ledger_runs`, `ledger_predictions`, `match_forecasts` and `nexus_outlook`, which the training workflow fills. The data helpers are in `lib/nexus.ts` (pure, unit-tested) and `lib/nexus-queries.ts`.
 
 ## Three connected planning tools
 

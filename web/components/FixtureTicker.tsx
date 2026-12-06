@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { TickerFixture, TickerTeam } from "@/lib/queries";
 import { fixtureRun, fixturesForTeam } from "@/lib/planning";
-import { CREST_URL, fdrColor } from "@/lib/format";
+import { CREST_URL, fdrColor, fdrInk } from "@/lib/format";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { FDRCell } from "./ui/FDRCell";
 import { IconStar } from "./icons";
@@ -58,7 +58,7 @@ export function FixtureTicker({ teams, fixtures, gameweeks, owned }: {
         <img src={CREST_URL(row.team.code)} alt="" className="h-5 w-5" />{row.team.shortName}{row.owned && <IconStar className="h-3 w-3 text-accent" />}</Link></th>
         {row.cells.map(cell => <td key={cell.gameweek} className="p-1.5">{cell.entries.length ? <div className="flex flex-col gap-1">{cell.entries.map((e, i) => <FDRCell key={i} opponent={e.opponent} wasHome={e.home} difficulty={e.difficulty} />)}{cell.entries.length > 1 && <span className="text-[8px] text-accent">DOUBLE</span>}</div> : <span className="text-[9px] text-fg-subtle" title="No fixture currently assigned">BLANK</span>}</td>)}
         <td className="p-3 tabular-nums">{row.run.fixtures}<span className="mt-1 block text-[8px] text-fg-subtle">{row.run.blanks ? `${row.run.blanks} blank` : "No blanks"}</span></td>
-        <td className="p-3"><span className="rounded-lg px-2 py-1 text-xs font-medium" style={{ background: fdrColor(row.run.average == null ? null : Math.round(row.run.average)), color: "white" }}>{row.run.average?.toFixed(1) ?? "—"}</span>{row.run.unknown > 0 && <span className="mt-1 block text-[8px] text-fg-subtle">{row.run.unknown} unrated</span>}</td></tr>)}
+        <td className="p-3"><span className="rounded-lg px-2 py-1 text-xs font-medium" style={{ background: fdrColor(row.run.average == null ? null : Math.round(row.run.average)), color: fdrInk(row.run.average == null ? null : Math.round(row.run.average)) }}>{row.run.average?.toFixed(1) ?? "—"}</span>{row.run.unknown > 0 && <span className="mt-1 block text-[8px] text-fg-subtle">{row.run.unknown} unrated</span>}</td></tr>)}
       {!rows.length && <tr><td colSpan={window.length + 3} className="p-8 text-fg-muted">No clubs match these filters.</td></tr>}
     </tbody></table></div>
     <div className="flex flex-wrap gap-4 text-[10px] text-fg-muted">{["Very easy", "Easy", "Average", "Hard", "Very hard"].map((label, i) => <span key={label} className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: fdrColor(i + 1) }} />{label}</span>)}</div>

@@ -115,3 +115,18 @@ def test_pit_is_uniform_for_a_matching_distribution():
     actual = rng.poisson(3, 4000)
     values = report.pit(draws, actual, rng)
     assert np.histogram(values, bins=5, range=(0, 1))[0] / 4000 == pytest.approx([0.2] * 5, abs=0.03)
+
+
+def test_outlook_rows_for_the_website():
+    table = report.summary(np.array([[0, 2, 12, 6], [1, 1, 1, 1]]))
+    table["player_code"] = [101, 202]
+    table["availability"] = [0.75, np.nan]
+    table["fixture"] = ["LEE (H)", ""]
+    rows = report.outlook_rows({"season": "2026-27", "target": 15, "trained_through": 14, "table": table})
+    assert [row[:5] for row in rows] == [("2026-27", 15, 101, report.MODEL_NAME, 14),
+                                         ("2026-27", 15, 202, report.MODEL_NAME, 14)]
+    assert rows[0][5] == pytest.approx(5.0)        # mean
+    assert rows[0][9:11] == (0.5, 0.25)            # blank, haul
+    assert rows[0][11:] == (0.75, "LEE (H)")
+    assert rows[1][11:] == (None, None)            # unknown availability and no fixture stay empty
+    assert len(rows[0]) == 13

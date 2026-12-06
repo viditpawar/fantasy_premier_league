@@ -204,3 +204,9 @@ export function IconArrowLeft({ className }: IconProps) {
     </svg>
   );
 }
+export function IconNexus({ className }: IconProps) {
+  return <svg {...base} className={className} aria-hidden="true"><path d="M6 18V6l12 12V6" /><circle cx="6" cy="18" r="2" /><circle cx="6" cy="6" r="2" /><circle cx="18" cy="18" r="2" /><circle cx="18" cy="6" r="2" /></svg>;
+}
+export function IconDice({ className }: IconProps) {
+  return <svg {...base} className={className} aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 8.5h.01M15.5 15.5h.01M12 12h.01M15.5 8.5h.01M8.5 15.5h.01" /></svg>;
+}

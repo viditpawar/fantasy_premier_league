@@ -1,12 +1,17 @@
 import type { ComponentType } from "react";
-import { IconBolt, IconCalendar, IconChart, IconGrid, IconPitch, IconUsers, IconTrophy, IconSparkles, IconSwap, IconStar, IconFlask, IconTarget } from "./icons";
-export interface NavLink { href: string; label: string; icon: ComponentType<{ className?: string }>; group: "Workspace" | "Discover" | "Strategy"; }
+import { IconBolt, IconCalendar, IconChart, IconDice, IconGrid, IconNexus, IconPitch, IconUsers, IconTrophy, IconSparkles, IconSwap, IconStar, IconFlask, IconTarget } from "./icons";
+export type NavGroup = "Workspace" | "Nexus" | "Discover" | "Strategy";
+export interface NavLink { href: string; label: string; icon: ComponentType<{ className?: string }>; group: NavGroup; }
+export const NAV_GROUPS: NavGroup[] = ["Workspace", "Nexus", "Discover", "Strategy"];
 export const NAV_LINKS: NavLink[] = [
   { href: "/", label: "Overview", icon: IconGrid, group: "Workspace" },
   { href: "/gameweek", label: "Gameweek HQ", icon: IconTarget, group: "Workspace" },
   { href: "/squad", label: "My squad", icon: IconPitch, group: "Workspace" },
   { href: "/lineup", label: "Lineup studio", icon: IconUsers, group: "Workspace" },
   { href: "/live", label: "Match centre", icon: IconBolt, group: "Workspace" },
+  { href: "/nexus", label: "Projections", icon: IconNexus, group: "Nexus" },
+  { href: "/nexus/matches", label: "Match odds", icon: IconDice, group: "Nexus" },
+  { href: "/nexus/accuracy", label: "Model accuracy", icon: IconChart, group: "Nexus" },
   { href: "/dashboard", label: "Analytics", icon: IconChart, group: "Discover" },
   { href: "/lab", label: "Research lab", icon: IconFlask, group: "Discover" },
   { href: "/players", label: "Player explorer", icon: IconUsers, group: "Discover" },
@@ -16,4 +21,9 @@ export const NAV_LINKS: NavLink[] = [
   { href: "/planner", label: "Transfer planner", icon: IconSwap, group: "Strategy" },
   { href: "/leagues", label: "Leagues & cups", icon: IconTrophy, group: "Strategy" },
 ];
-export function isActive(pathname: string, href: string): boolean { return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`); }
+/** The most specific link that matches, so /nexus/matches does not also light up /nexus. */
+export function isActive(pathname: string, href: string): boolean {
+  if (href === "/") return pathname === "/";
+  if (pathname !== href && !pathname.startsWith(`${href}/`)) return false;
+  return !NAV_LINKS.some((link) => link.href !== href && link.href.startsWith(`${href}/`) && (pathname === link.href || pathname.startsWith(`${link.href}/`)));
+}

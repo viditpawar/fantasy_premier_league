@@ -3,6 +3,7 @@
     python -m fpl_nexus.simulate squad                  # your squad for the open deadline
     python -m fpl_nexus.simulate top                    # best haul chances this gameweek
     python -m fpl_nexus.simulate evaluate               # calibration on 2025-26 and this season
+    python -m fpl_nexus.simulate publish                # every player's outlook, for the website
 
 Blank means 2 points or fewer; haul means 10 or more. Captaincy odds are
 the chance that a starter outscores the rest of the starting eleven.
@@ -271,6 +272,39 @@ def squad_view(result: dict, picks: list[dict], rng: np.random.Generator) -> dic
     }
 
 
+OUTLOOK_COLUMNS = ("mean", "p10", "p50", "p90", "blank", "haul")
+
+
+def outlook_rows(result: dict) -> list[tuple]:
+    """`nexus_outlook` rows for the simulated gameweek: one per player."""
+    table = result["table"]
+    rows = []
+    for _, row in table.iterrows():
+        values = [round(float(row[c]), 3) for c in OUTLOOK_COLUMNS]
+        chance = row["availability"]
+        rows.append((result["season"], int(result["target"]), int(row["player_code"]), MODEL_NAME,
+                     result["trained_through"], *values,
+                     None if pd.isna(chance) else round(float(chance), 3), row["fixture"] or None))
+    return rows
+
+
+def publish(conn, result: dict) -> dict:
+    """Replace the season's outlook with this simulation's. The caller commits."""
+    if result["target"] is None:
+        return {"published": 0, "reason": "no open deadline"}
+    rows = outlook_rows(result)
+    conn.execute("delete from nexus_outlook where season = %s", (result["season"],))
+    conn.cursor().executemany(
+        f"""
+        insert into nexus_outlook (season, gameweek, player_code, model, trained_through,
+            {", ".join(OUTLOOK_COLUMNS)}, availability, fixture)
+        values ({", ".join(["%s"] * (7 + len(OUTLOOK_COLUMNS)))})
+        """,
+        rows,
+    )
+    return {"published": len(rows), "gameweek": int(result["target"])}
+
+
 # --- command line ------------------------------------------------------------
 
 
@@ -324,6 +358,8 @@ def main() -> None:
     top.add_argument("--sims", type=int, default=LIVE_SIMS)
     run = commands.add_parser("evaluate", help="calibration backtest; saves the report")
     run.add_argument("--sims", type=int, default=BACKTEST_SIMS)
+    out = commands.add_parser("publish", help="write every player's outlook to nexus_outlook")
+    out.add_argument("--sims", type=int, default=LIVE_SIMS)
     args = parser.parse_args()
     from fpl_nexus.db.connection import get_connection
 
@@ -337,6 +373,11 @@ def main() -> None:
             print(f"\nReport saved to {path} ({report['seconds']} s)")
             return
         result = live(conn, sims=args.sims)
+        if args.command == "publish":
+            outcome = publish(conn, result)
+            conn.commit()
+            print(f"{MODEL_NAME}: {outcome}")
+            return
     if result["target"] is None:
         print("No upcoming deadline.")
         return

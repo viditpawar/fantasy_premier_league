@@ -1,0 +1,72 @@
+import type { Metadata } from "next";
+import { getWorkspace } from "@/lib/workspace";
+import { getLedgerAccuracy } from "@/lib/nexus-queries";
+import { SOURCE_LABELS, SOURCE_NOTES, matchBrier, points, scoreSources, type LedgerSource } from "@/lib/nexus";
+import { NexusHeader } from "@/components/NexusHeader";
+
+export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Nexus accuracy" };
+
+const TOP = 20;
+
+export default async function AccuracyPage() {
+  const { sb, season } = await getWorkspace();
+  const ledger = await getLedgerAccuracy(sb, season).catch(() => null);
+  const scores = ledger ? scoreSources(ledger.predictions, TOP) : [];
+  const weekly = ledger ? ledger.scoredWeeks.map((week) => ({ week, scores: scoreSources(ledger.predictions.filter((row) => row.gameweek === week), TOP) })) : [];
+  const matches = ledger ? matchBrier(ledger.matches) : null;
+  const nexus = scores.find((score) => score.source === "nexus");
+  const learned = scores.find((score) => score.source === "learned");
+  const label = (source: string) => SOURCE_LABELS[source as LedgerSource] ?? source;
+
+  return <main className="page-container animate-fade-in">
+    <NexusHeader
+      active="/nexus/accuracy"
+      kicker="PREDICTION LEDGER"
+      title={<>Every forecast, <em>scored in public.</em></>}
+      description="Before each deadline the ledger stores the last forecast from every source. Once the gameweek is final, each is scored against the points players actually got. Nothing is refitted after the fact, so the scoreboard is a fair contest."
+      stats={[
+        { value: ledger?.scoredWeeks.length ?? 0, label: "gameweeks scored" },
+        { value: nexus ? points(nexus.mae, 2) : "-", label: "Nexus average error (points)" },
+        { value: nexus && learned ? `${nexus.topAverage - learned.topAverage >= 0 ? "+" : ""}${(nexus.topAverage - learned.topAverage).toFixed(2)}` : "-", label: `Nexus top ${TOP} vs current model` },
+      ]}
+    />
+
+    {!scores.length ? <section className="card nx-empty mt-6"><strong>The first scores arrive after GW{ledger?.firstLedgerWeek ?? "?"}</strong>The ledger began recording at the GW{ledger?.firstLedgerWeek ?? "?"} deadline. Once that gameweek is final, this page compares Nexus, the current model and FPL&apos;s own expected points, player by player.</section> : <>
+      <section className="nx-section">
+        <div className="nx-section-head"><div><span className="section-label">SCOREBOARD</span><h2>All scored gameweeks</h2><p>Average error is the mean gap between forecast and actual points across every player. Top {TOP} is the average actual score of each source&apos;s {TOP} highest forecasts, which is closer to how a manager uses a forecast.</p></div></div>
+        <div className="card overflow-x-auto">
+          <table className="nx-table">
+            <caption className="sr-only">Forecast accuracy by source</caption>
+            <thead><tr><th>Source</th><th className="num">Gameweeks</th><th className="num">Average error</th><th className="num">Bias</th><th className="num">Top {TOP} scored</th></tr></thead>
+            <tbody>{scores.map((score) => <tr key={score.source}>
+              <td><span className="nx-player"><span><strong>{label(score.source)}</strong><small>{SOURCE_NOTES[score.source as LedgerSource] ?? ""}</small></span></span></td>
+              <td className="num">{score.weeks}</td>
+              <td className="num"><span className="nx-points">{points(score.mae, 2)}</span></td>
+              <td className="num">{score.bias >= 0 ? "+" : ""}{points(score.bias, 2)}</td>
+              <td className="num"><span className="nx-points">{points(score.topAverage, 2)}</span></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p className="workspace-footnote mt-3">Lower average error is better; bias above zero means the source forecast too many points. A handful of gameweeks is noisy: differences of a few hundredths are not meaningful until many gameweeks are scored.</p>
+      </section>
+
+      <section className="nx-section">
+        <div className="nx-section-head"><div><span className="section-label">GAMEWEEK BY GAMEWEEK</span><h2>Top {TOP} picks, actual points</h2></div></div>
+        <div className="card overflow-x-auto">
+          <table className="nx-table">
+            <thead><tr><th>Gameweek</th>{scores.map((score) => <th className="num" key={score.source}>{label(score.source)}</th>)}</tr></thead>
+            <tbody>{weekly.map(({ week, scores: weekScores }) => <tr key={week}><td>GW{week}</td>{scores.map((score) => <td className="num" key={score.source}>{points(weekScores.find((item) => item.source === score.source)?.topAverage, 2)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      </section>
+    </>}
+
+    <section className="nx-section nx-kpis" aria-label="Match model and method">
+      <div className="card nx-kpi"><span>Match model</span><strong>{matches ? points(matches.model, 3) : "-"}</strong><small>{matches ? `Brier score over ${matches.matches} matches (lower is better); a flat one-third guess scores ${points(matches.flat, 3)}.` : "Scored once a recorded gameweek is final."}</small></div>
+      <div className="card nx-kpi"><span>Promotion rule</span><strong>Shadow</strong><small>Nexus replaces the current model only after it wins a deadline-by-deadline backtest and keeps winning here.</small></div>
+      <div className="card nx-kpi"><span>Backtest (5 Dec)</span><strong>Level</strong><small>On 2025-26 held out and this season, Nexus and the current model were within noise of each other on error and top-5 picks.</small></div>
+      <div className="card nx-kpi"><span>Free stack</span><strong>£0</strong><small>Supabase, GitHub Actions and Vercel free tiers; models trained with open-source Python.</small></div>
+    </section>
+  </main>;
+}

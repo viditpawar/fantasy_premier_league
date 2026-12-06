@@ -1,4 +1,4 @@
-import { fdrColor, fdrLabel } from "@/lib/format";
+import { fdrColor, fdrInk, fdrLabel } from "@/lib/format";
 
 export function FDRCell({
   opponent,
@@ -14,8 +14,8 @@ export function FDRCell({
   const dim = size === "sm" ? "text-[10px] px-1 py-0.5" : "text-[11px] px-1.5 py-1";
   return (
     <span
-      className={`inline-flex min-w-0 items-center justify-center gap-1 rounded-md font-bold text-white ${dim}`}
-      style={{ background: fdrColor(difficulty) }}
+      className={`inline-flex min-w-0 items-center justify-center gap-1 rounded-md font-bold ${dim}`}
+      style={{ background: fdrColor(difficulty), color: fdrInk(difficulty) }}
       title={`${opponent} (${wasHome ? "Home" : "Away"}) — ${fdrLabel(difficulty)}`}
     >
       <span className="truncate">{opponent}</span>
