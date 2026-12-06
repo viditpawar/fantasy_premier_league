@@ -64,9 +64,9 @@ The user's full upgrade brief (6 December 2026) extends this roadmap. It does no
 | 1. Audit and evaluation foundation | Audit, [model-evaluation.md](model-evaluation.md), [data-sources.md](data-sources.md) | Done 6 Dec |
 | 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 needs a free key |
 | 3. Minutes and rotation | A3 start model, A4 suspension weeks | Done: start chances in shadow; suspension weeks skipped in the champion's features |
-| 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Ensemble and odds done; others planned |
+| 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Done: odds kept; ensemble and D5 fixes tested and rejected; SHAP for the champion and ensemble |
 | 5. LLM, RAG and agents | B1-B4 (phase 6 below) | Built and tested; news in shadow until its ablation |
-| 6. Simulation and optimization | Phase 3-4 done; D3 ownership and rank, scenario planning | Planned |
+| 6. Simulation and optimization | Phase 3-4 done; D3 ownership and rank, scenario planning | D3 built and failed its validation (EO estimate off by 23.8 against 5): kept as a report, not used; scenario-tree planning not built |
 | 7. Validation and promotion | Phase 5 rule, D1 replay of the phase 4 optimizer, the ledger | Rule fixed; ledger live from GW15 |
 | 8. Dashboard and automation | C1 pages, C3 monitoring | Built and tested |
 
@@ -548,6 +548,25 @@ The champion's minutes features read a served ban as a lost match: a player back
   - The live model picks this up at its next retrain. The manual row drops are no longer needed for bans; an illness cameo (a few minutes) is still a judgement call.
   - The Nexus components keep their own history and are unchanged, so the phase 5 results stand.
 
+## Effective ownership and rank odds (D3; plan fixed 6 December 2026, before any run)
+
+What matters for rank is not a player's points but the points of the managers around you: effective ownership (EO) is each player's average multiplier in a group of managers (0 benched, 1 started, 2 captained, 3 Triple Captain), in percent.
+
+- **The field:** 500 managers drawn at random from the overall top 10,000 (10 random standings pages of 50). Only totals are stored, never manager ids or names.
+- **The estimate:** a gameweek's picks are hidden until its deadline, so the estimate for the next deadline is the field's EO from their picks for the last deadline.
+- **Validation:** sample once; estimate GW14 from the same managers' GW13 picks, and compare with their actual GW14 picks. The estimate passes if the mean absolute error is at most 5 points over players with actual EO of 10% or more.
+- **Rank odds** (`python -m fpl_nexus.advisor.field odds`), from the Monte Carlo draws for the open deadline:
+  - a squad's points against the field's EO-weighted points;
+  - the chance of beating the field that week;
+  - each player's net exposure (own multiplier minus EO), and the field's biggest players you do not own.
+  This is a report, not a model input.
+- **Result (6 December 2026): the estimate failed.** Mean absolute error 23.8 points over the 23 players with an actual EO of 10% or more (largest miss 96.6), against the bound of 5. Diagnostics, not part of the rule:
+  - plain ownership alone was off by 10.6 points and the captaincy part by 13.4;
+  - 75 of the 500 managers played a Free Hit in GW14, against 20 in GW13, so a sixth of the field fielded a one-week team;
+  - captaincy moved: the most-captained player's EO fell from 168 to 119, and a forward's rose from 25 to 122.
+
+  So last week's picks do not estimate the coming EO well enough, and neither the EO estimate nor the rank odds built on it are used in advice. The commands stay as reports. A better estimator (transfer flow, captaincy odds, chip timing) would need its own rule, fixed before it is checked.
+
 ## Haul and bonus calibration (D5; plan fixed 6 December 2026, before any run)
 
 The simulator under-counts hauls (10+ points), mostly among the likeliest scorers, and its bonus leans towards goalkeepers and defenders.
@@ -561,6 +580,19 @@ The simulator under-counts hauls (10+ points), mostly among the likeliest scorer
   - haul and blank Brier scores are no worse by more than 0.0005;
   - the share of points inside the 10-90% range stays within 1 point of now.
   Otherwise the simulator stays as it is.
+- **Result (6 December 2026): both rejected; the simulator is unchanged.** 1,000 simulations a season, with today's match model (odds included).
+
+  | | Hauls, simulated / actual | Bonus by position (GKP, DEF, MID, FWD), simulated against actual |
+  | --- | --- | --- |
+  | 2023-24 (tuning), now | 440 / 484 (−9.1%) | +18%, +12%, −11%, 0% |
+  | 2024-25 (tuning), now | 426 / 429 (−0.6%) | +33%, +20%, −5%, −15% |
+  | 2025-26, now | 474 / 497 (−4.7%) | +12%, +6%, −8%, +6% |
+  | 2025-26, BPS offsets | 472 / 497 (−5.0%) | −4%, −3%, −2%, **+11%** |
+  | This season, now | 169 / 177 (−4.7%) | −4%, +10%, −4%, −3% |
+
+  - **Rate uncertainty:** each smaller k lowered the haul count slightly (2023-24: 440, 439, 437, 436 for none, 16, 8, 4), so "none" was chosen on the tuning seasons. A wider spread of goal shares does not make more 10-point games: most hauls need a goal plus bonus plus a clean sheet or an assist together.
+  - **BPS offsets** (fitted: GKP −1.22, DEF −0.85, MID +0.99, FWD +1.09) brought three positions within 4%, but forwards to +11% against the 10% bound. Brier scores and range coverage did not move.
+  - Since the odds were added, the haul gap is about 5% in both test seasons (it was 6.5% in 2025-26). The bonus lean towards keepers and defenders is real in three of four seasons but varies a lot by season.
 
 ## Season replay of the phase 4 optimizer (D1; plan fixed 6 December 2026, before any run)
 
@@ -620,9 +652,11 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
 | 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |
 | 09 Rotation intelligence (start / sub / no appearance) | ✅ | Nexus minutes model; calibrated on held-out seasons |
-| 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt |
+| 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt; top-10k effective ownership and rank odds (`advisor/field.py`, D3), whose pre-deadline estimate failed validation and is not used |
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
-| 09 Manager DNA, price change predictor, counterfactuals, AI debate | ✗ | Later phases |
+| 09 Manager DNA | ◐ | Club rotation profiles on `/nexus/minutes`: XI changes from the previous league match, players used, starters off before 70 minutes, substitutes per match (`models/rotation.py`, `club_rotation`, refreshed daily in CI). Descriptive only, not a model input. Formations and tactical positions are not in the FPL API |
+| 09 Price change predictor | ◐ | Collecting: FPL's running transfer totals for the ~150 biggest movers at every ingest (`player_transfer_flow`, from 6 Dec 2026). No model until there is enough history to validate one against actual price changes |
+| 09 Counterfactuals, AI debate | ◐ | The decision ledger scores the rejected options and the hindsight best XI (regret); the brief stores an optional model critique as opinion. No multi-model debate |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
 | 10 Experiment tracking, data-quality suite, monitoring | ✅/◐ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow |

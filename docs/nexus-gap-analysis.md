@@ -22,6 +22,8 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Data | Bookmaker odds per fixture, deadline-checked (2022-23 onwards, plus coming fixtures) | Historically validated (match model) | `ingest/odds.py`, `fixture_odds` |
 | Data | Timestamped player snapshots: status, news, chance of playing, penalty and set-piece order, price, ownership | Tested; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_snapshots` |
 | Data | Prediction ledger (every source's pre-deadline forecast, scored after the gameweek) | Tested; live from GW15 | `evaluate/ledger.py` |
+| Data | Transfer flow: FPL's running transfer totals for the ~150 biggest movers at every ingest (for a future price-change model) | Implemented; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_transfer_flow` |
+| Minutes | Club rotation profiles: XI changes, players used, early substitutions, substitutes per match | Tested; descriptive, on `/nexus/minutes` | `models/rotation.py`, `club_rotation` |
 | Champion model | `learned-hgb-v3`: gradient boosting over 40 features, held-out gate, daily retraining | Historically validated, **promoted** | `advisor/learned.py`, `train.yml` |
 | Match model | `match-poisson-odds-v1`: Poisson attack and defence, time decay, promoted clubs, odds blend 0.75 | Historically validated (2025-26 held out) | `models/match.py` |
 | Player model | `nexus-components-v1`: minutes classes, goal and assist shares, clean sheets, saves, defensive contribution, bonus, cards; FPL scoring by season | Historically validated as forecasts; in shadow | `models/components.py`, `models/nexus.py`, `models/scoring.py` |
@@ -48,14 +50,15 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief | Clustering and anomaly detection |
 | Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
-| Mini-league and rank | League standings, top-50 benchmark | Effective ownership, rival simulation, rank-gain odds |
+| Mini-league and rank | League standings, top-50 benchmark; top-10k effective ownership after each deadline and rank odds as reports (`advisor/field.py`) | A pre-deadline EO estimate that passes validation (last week's picks failed, D3); rival simulation |
 
 ## 3. Missing
 
 - **Full football calendar:** Champions League, Europa League, Conference League, FA Cup and EFL Cup fixtures and minutes. See section 8 for the data blocker.
-- **Manager DNA and football roles:** these need lineup and position data that the free FPL API does not give (formation, tactical position).
-- **Effective ownership and rank simulation** (backlog D3).
-- **Price-change prediction** and adaptive (scenario-tree) planning.
+- **Formations and football roles:** these need lineup and position data that the free FPL API does not give (formation, tactical position). Club rotation habits are covered descriptively (`models/rotation.py`).
+- **A usable effective-ownership estimate:** D3 built the field sample and rank odds, but estimating the coming EO from last week's picks failed its validation.
+- **Price-change prediction:** transfer flow is being collected from 6 Dec 2026; a model needs that history first.
+- **Adaptive (scenario-tree) planning.**
 
 ## 4. Bugs and weaknesses found
 
@@ -64,8 +67,8 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Elite players under-forecast when they play | £10m+ who played 60+ in 2025-26: actual 5.74; learned 4.69, Nexus 5.17, ensemble 4.90 | High: captaincy and premium transfers | Two component fixes rejected; odds lifted the top-five return; still open |
 | The top-five ranking is weaker than the champion's in 2025-26 | Ensemble 4.39 against 4.54 (with odds) | High: blocks promotion | Open; the live ledger decides |
 | 60+ minutes is treated as "starter" | Classifier classes are 0, 1-59 and 60+ | Medium | A3 built: start chances published; the classifier was not beaten on minutes log loss, so it stays |
-| Hauls under-predicted about 6% | 465 against 497 in 2025-26 (simulation) | Medium | Open |
-| Bonus leans to goalkeepers and defenders | +20-34% in 2024-25 validation | Medium | Open |
+| Hauls under-predicted about 5% | 474 against 497 in 2025-26, 169 against 177 this season (with odds) | Medium | Open: two fixes tested and rejected (D5) |
+| Bonus leans to goalkeepers and defenders | 2025-26: GKP +12%, DEF +6%, MID −8% | Medium | Open: per-position BPS offsets tested and rejected (D5) |
 | Clean sheets 17% low this season | Goals fell short of xG league-wide | Low-medium | Odds partly correct it; recheck |
 | Suspension weeks read as lost minutes | Was fixed by hand by dropping rows | Medium | Fixed (A4): bans rebuilt from cards and FPL's status are skipped in the history |
 | Archive FPL xP leaks results | Correlation 0.60-0.66 with the same week | Was high; fixed | Dropped as a baseline (Phase 5) |
@@ -127,9 +130,9 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | C4 | Prospective check on ledger gameweeks | Ledger from GW15 | The promotion tests on unseen gameweeks; nothing judged before 10 | Tested (`evaluate/prospective.py`); waiting for data |
 | D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Historically replayed: planning gain +33 (95% interval −136 to +203), chip gain +69; preferred by the fixed reading, not significant. Hits not replayed |
 | D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Harness built, mechanism and rule fixed (`evaluate/ablation.py`); waiting for 12 qualifying gameweeks from GW16 |
-| D3 | Effective ownership and rank odds | Elite samples | EO estimate within 5 points of the top-10k sample | Planned |
+| D3 | Effective ownership and rank odds | Elite samples | EO estimate within 5 points of the top-10k sample | Tested; **failed** (23.8 points: 15% of the field played a Free Hit in GW14 and captaincy moved). Report only, not used in advice |
 | D4 | Calendar and congestion features | football-data.org key | Minutes log loss improves | Blocked on a free key |
-| D5 | Haul and bonus calibration fixes | – | Haul count within 3%; bonus by position within 10% | Planned |
+| D5 | Haul and bonus calibration fixes | – | Haul count within 3%; bonus by position within 10% | Tested, both candidates rejected (rate uncertainty lowered hauls; BPS offsets left forwards at +11%); simulator unchanged |
 
 ## 11. Dependencies
 

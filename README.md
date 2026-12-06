@@ -58,7 +58,7 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/nexus` | FPL Nexus projections: expected points, simulated ranges, haul and blank chances, next six gameweeks, side by side with the current model and FPL's own forecast (shadow) |
 | `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements and an optional critique |
 | `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks, with bookmaker odds beside them once published |
-| `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance |
+| `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance; each club's XI changes and substitution habits |
 | `/nexus/news` | Stored headlines and combined availability signals per player, with quotes, sources and confidence |
 | `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
 | `/dashboard` | Detailed season analytics and CSV export |
@@ -310,6 +310,8 @@ python -m fpl_nexus.advisor.dossier --state current-state.json --news team-news.
 It also flags anything that needs attention before advice is given.
 
 The report includes what the top 50 managers of the overall league own and captain in the latest gameweek whose deadline has passed, along with their chips, transfers and hits. This snapshot is cached under `data/elite/`. Players owned by at least half of the elite but at most 25% of all managers are listed as **elite-backed differentials** and added to the report automatically. This is a reporting signal, not a model input.
+
+A wider field, the effective ownership (EO) of 500 managers sampled from the overall top 10,000, comes from `python -m fpl_nexus.advisor.field sample --gameweek N`, and `field odds` sets the latest brief's XI against it. Only totals are cached, never manager ids. Estimating the coming deadline's EO from the last one's picks failed its validation (D3 in `docs/nexus-roadmap.md`: off by 23.8 points against a bound of 5), so neither is used in advice.
 
 ### Team news (optional)
 
@@ -756,15 +758,19 @@ Schema integration tests require `FPL_TEST_DATABASE_URL` to point at a dedicated
 ```text
 src/fpl_nexus/
   api/                  FPL client
-  ingest/               Current-season ingestion, historical backfills, bookmaker odds
+  ingest/               Current-season ingestion, historical backfills, bookmaker odds,
+                        player snapshots and transfer flow
   db/                   Connections, schema and read-only views
-  evaluate/             Prediction ledger, backtest, explanations, monitoring
+  evaluate/             Prediction ledger, backtest, season plan replay, prospective check,
+                        news ablation, explanations, monitoring
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2);
-                        the ensemble (phase 5)
+                        the ensemble (phase 5); start chances; club rotation profiles
   simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)
   optimize/             FPL Nexus multi-week transfer and chip plans, legality check and
                         simulated re-scoring (phase 4)
+  news/                 News collection, local LLM extraction, retrieval and cited answers
+  agents/               The gameweek brief (decision pipeline)
   advisor/              Advisor CLI and validation
     context, rules      Advisor context, FPL constraints and reply checks
     model, optimizer    Weekly scoring, ban risk, lineups and squad plans
@@ -772,7 +778,7 @@ src/fpl_nexus/
     evaluation          Walk-forward ranking comparison
     diagnostics         Training data checks
     news, dossier       Team news and the per-player report
-    elite               Top-50 manager benchmark
+    elite, field        Top-50 manager benchmark; top-10k effective ownership and rank odds
 web/
   app/                  App Router pages, shared shell and design tokens
   components/           Interactive workspace and visual components

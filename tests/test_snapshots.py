@@ -41,3 +41,13 @@ def test_news_time_compares_equal_across_string_and_datetime():
     rows = snapshots.snapshot_rows({"elements": [element(1, status="d", news="Knock",
                                                          news_added="2026-12-05T10:00:00Z")]})
     assert snapshots.changed(rows, stored) == []
+
+
+def test_transfer_flow_keeps_the_biggest_movers_either_way():
+    from fpl_nexus.ingest.snapshots import transfer_rows
+
+    elements = [{"code": i, "transfers_in_event": t_in, "transfers_out_event": t_out, "now_cost": 50,
+                 "selected_by_percent": "1.0", "cost_change_event": 0}
+                for i, (t_in, t_out) in enumerate([(10, 0), (0, 500), (300, 0), (5, 5)])]
+    rows = transfer_rows({"elements": elements}, limit=2)
+    assert [r["player_code"] for r in rows] == [1, 2]

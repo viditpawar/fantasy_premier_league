@@ -21,7 +21,7 @@ The root repository's `.env` is for Python; this directory's `.env.local` is for
 - `/nexus`: every player's Nexus expected points for the open deadline after FPL's playing chance, with the 10th-90th percentile range, haul (10+) and blank (2 or fewer) chances from 10,000 simulated gameweeks, a six-week total, and the current model's and FPL's forecasts beside them. Filter by position or your squad, and sort by points, haul chance, the six-week total or points per £m.
 - `/nexus/decision`: the latest saved gameweek brief (`gameweek_briefs`): the recommendation, starting XI, the seven checks, the champion against each challenger, alternatives, an optional model critique and earlier briefs for the gameweek.
 - `/nexus/matches`: the match model's expected goals, home/draw/away chances and clean-sheet chances, per gameweek, with margin-free bookmaker odds (`fixture_odds`) beside them and the largest market-model gaps.
-- `/nexus/minutes`: the start model's chances (`nexus_minutes`): start, bench, no appearance and expected minutes, with views for rotation risks, the most nailed players and your squad.
+- `/nexus/minutes`: the start model's chances (`nexus_minutes`): start, bench, no appearance and expected minutes, with views for rotation risks, the most nailed players and your squad; below, each club's rotation profile (`club_rotation`).
 - `/nexus/news`: stored headlines (`news_items`) and availability claims (`news_signals`) combined per player by the same credibility rules as the Python pipeline (`combineClaims` in `lib/nexus.ts`).
 - `/nexus/accuracy`: the prediction ledger's scoreboard. Each finished gameweek's last forecast before the deadline, from every source, against the points scored.
 

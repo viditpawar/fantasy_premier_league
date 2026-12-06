@@ -507,6 +507,8 @@ def run_full_ingest() -> None:
             with conn.transaction():
                 result = snapshots.record(conn, season, bootstrap)
             print(f"  [snapshots] {result['recorded']} of {result['players']} players changed")
+            with conn.transaction():
+                print(f"  [snapshots] transfer flow for {snapshots.record_transfers(conn, season, bootstrap)} players")
         except Exception as exc:  # noqa: BLE001 - snapshots are optional; the ingest must finish
             print(f"  [snapshots] failed: {exc}")
         try:

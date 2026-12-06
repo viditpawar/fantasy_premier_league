@@ -86,6 +86,35 @@ def record(conn, season: str, bootstrap: dict, taken_at: datetime | None = None)
     return {"season": season, "players": len(bootstrap["elements"]), "recorded": len(rows)}
 
 
+# Transfer flow for a future price-change model: FPL's running totals for the
+# current gameweek, kept for the players moving most (net either way) so the
+# table stays small (about 150 rows an ingest).
+TRANSFER_PLAYERS = 150
+
+
+def transfer_rows(bootstrap: dict, limit: int = TRANSFER_PLAYERS) -> list[dict]:
+    """The `limit` players with the largest net transfers this gameweek, with price and ownership."""
+    rows = [{"player_code": e["code"], "transfers_in": int(e.get("transfers_in_event") or 0),
+             "transfers_out": int(e.get("transfers_out_event") or 0), "now_cost": e.get("now_cost"),
+             "selected_by_percent": _value(e, "selected_by_percent"),
+             "cost_change_event": e.get("cost_change_event")} for e in bootstrap["elements"]]
+    rows.sort(key=lambda r: (-abs(r["transfers_in"] - r["transfers_out"]), r["player_code"]))
+    return rows[:limit]
+
+
+def record_transfers(conn, season: str, bootstrap: dict, taken_at: datetime | None = None) -> int:
+    """Append this ingest's transfer flow (largest movers only)."""
+    taken_at = taken_at or datetime.now(UTC)
+    rows = transfer_rows(bootstrap)
+    conn.cursor().executemany(
+        """INSERT INTO player_transfer_flow (season, taken_at, player_code, transfers_in, transfers_out, now_cost,
+               selected_by_percent, cost_change_event)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (season, player_code, taken_at) DO NOTHING""",
+        [(season, taken_at, r["player_code"], r["transfers_in"], r["transfers_out"], r["now_cost"],
+          r["selected_by_percent"], r["cost_change_event"]) for r in rows])
+    return len(rows)
+
+
 def main() -> None:
     from fpl_nexus.api.fpl_client import FPLClient
     from fpl_nexus.config import current_season
@@ -95,8 +124,10 @@ def main() -> None:
     bootstrap = FPLClient().bootstrap_static()
     with get_connection() as conn:
         result = record(conn, season, bootstrap)
+        flow = record_transfers(conn, season, bootstrap)
         conn.commit()
-    print(f"Snapshots: {result['recorded']} of {result['players']} players changed and were recorded.")
+    print(f"Snapshots: {result['recorded']} of {result['players']} players changed and were recorded; "
+          f"transfer flow for {flow}.")
 
 
 if __name__ == "__main__":

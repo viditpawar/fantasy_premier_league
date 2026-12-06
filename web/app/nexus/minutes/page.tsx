@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getWorkspace } from "@/lib/workspace";
 import { getLatestGameweek, getSquadCodes } from "@/lib/queries";
-import { getStartChances, type StartChance } from "@/lib/nexus-queries";
+import { getClubRotation, getStartChances, type StartChance } from "@/lib/nexus-queries";
 import { POSITIONS, percent, startBand } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { PlayerKit } from "@/components/PlayerKit";
@@ -33,7 +33,10 @@ export default async function MinutesPage(props: PageProps<"/nexus/minutes">) {
   const { sb, season, teamId } = await getWorkspace();
   const gameweek = await getLatestGameweek(sb, teamId, season).catch(() => null);
   const squadCodes = gameweek ? await getSquadCodes(sb, teamId, season, gameweek).catch(() => new Set<number>()) : new Set<number>();
-  const data = await getStartChances(sb, season, squadCodes).catch(() => null);
+  const [data, rotation] = await Promise.all([
+    getStartChances(sb, season, squadCodes).catch(() => null),
+    getClubRotation(sb, season).catch(() => []),
+  ]);
 
   if (!data || !data.rows.length) {
     return <main className="page-container animate-fade-in">
@@ -100,5 +103,27 @@ export default async function MinutesPage(props: PageProps<"/nexus/minutes">) {
       </div>}
       <p className="workspace-footnote mt-3">★ in your squad. Minutes are expected minutes across all three outcomes. {flagged} player{flagged === 1 ? "" : "s"} with a start chance of 30% or more carr{flagged === 1 ? "ies" : "y"} an FPL fitness flag: check the news before relying on the start chance.</p>
     </section>
+
+    {rotation.length > 0 && <section className="nx-section" id="clubs">
+      <div className="nx-section-head">
+        <div><span className="section-label">CLUB ROTATION</span><h2>How each coach rotates</h2><p>Changes to the starting XI from the club&apos;s previous league match, and substitution habits, from every finished league match this season. Descriptive only: the start model does not read this table.</p></div>
+      </div>
+      <div className="card overflow-x-auto">
+        <table className="nx-table">
+          <caption className="sr-only">Starting XI changes and substitutions per club this season</caption>
+          <thead><tr><th>Club</th><th className="num">Matches</th><th className="num">XI changes</th><th className="num">Last 5</th><th className="num nx-hide-sm">Players started</th><th className="num nx-hide-sm">Off before 70&apos;</th><th className="num nx-hide-sm">Subs used</th></tr></thead>
+          <tbody>{rotation.map((club) => <tr key={club.team}>
+            <td><span className="nx-player"><PlayerKit code={club.teamCode} className="h-7 w-7 shrink-0" /><strong>{club.team}</strong></span></td>
+            <td className="num">{club.matches}</td>
+            <td className="num"><span className="nx-points">{club.changesPerMatch?.toFixed(1) ?? "-"}</span></td>
+            <td className="num">{club.changesRecent?.toFixed(1) ?? "-"}</td>
+            <td className="num nx-hide-sm">{club.playersStarted ?? "-"}</td>
+            <td className="num nx-hide-sm">{club.earlyOffShare == null ? "-" : percent(club.earlyOffShare)}</td>
+            <td className="num nx-hide-sm">{club.subsPerMatch?.toFixed(1) ?? "-"}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <p className="workspace-footnote mt-3">XI changes: starters who did not start the club&apos;s previous league match, averaged over the season and over the last 5. Cup matches are not in FPL&apos;s data, so a cup game in between does not count. Off before 70&apos;: the share of starters substituted before 70 minutes. Updated {formatWhen(rotation[0].computedAt)}.</p>
+    </section>}
   </main>;
 }

@@ -348,6 +348,34 @@ CREATE TABLE IF NOT EXISTS player_snapshots (
     PRIMARY KEY (season, player_code, taken_at)
 );
 
+-- How each club changes its side (descriptive; models/rotation.py).
+CREATE TABLE IF NOT EXISTS club_rotation (
+    season TEXT NOT NULL,
+    team_id INT NOT NULL,
+    matches INT NOT NULL,
+    changes_per_match NUMERIC,
+    changes_recent NUMERIC,
+    players_started INT,
+    early_off_share NUMERIC,
+    subs_per_match NUMERIC,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, team_id)
+);
+
+-- Transfer flow for a future price-change model: FPL's running transfer totals
+-- for the gameweek, for the ~150 players moving most at each ingest.
+CREATE TABLE IF NOT EXISTS player_transfer_flow (
+    season TEXT NOT NULL,
+    taken_at TIMESTAMPTZ NOT NULL,
+    player_code INT NOT NULL,
+    transfers_in INT NOT NULL,
+    transfers_out INT NOT NULL,
+    now_cost INT,
+    selected_by_percent NUMERIC,
+    cost_change_event INT,
+    PRIMARY KEY (season, player_code, taken_at)
+);
+
 -- The open gameweek's simulated outlook for every player (FPL Nexus phase 3,
 -- shadow), for the website: points range, blank (2 or fewer) and haul (10 or
 -- more) chances. Replaced on every publish; only the latest gameweek is kept.
@@ -461,7 +489,8 @@ BEGIN
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
-            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals'])
+            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
+            'player_transfer_flow', 'club_rotation'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -469,7 +498,8 @@ BEGIN
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
-            match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals TO anon;
+            match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
+            player_transfer_flow, club_rotation TO anon;
     END IF;
 END $$;
 

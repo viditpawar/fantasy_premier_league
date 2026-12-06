@@ -86,6 +86,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.starts publish
+      - name: Publish club rotation profiles (descriptive, for the website)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.rotation publish
       # Why each forecast is what it is: the champion's SHAP contributions and
       # Nexus's scoring parts per player, plus global importance.
       - name: Publish forecast explanations (for the website)

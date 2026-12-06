@@ -317,6 +317,37 @@ export async function getStartChances(sb: SupabaseClient, season: string, squadC
   };
 }
 
+// --- Club rotation -------------------------------------------------------------------------------------------
+
+export interface ClubRotation {
+  team: string;
+  teamCode: number;
+  matches: number;
+  changesPerMatch: number | null;
+  changesRecent: number | null;
+  playersStarted: number | null;
+  earlyOffShare: number | null;
+  subsPerMatch: number | null;
+  computedAt: string;
+}
+
+/** Each club's line-up changes and substitution habits this season (descriptive, from finished league matches). */
+export async function getClubRotation(sb: SupabaseClient, season: string): Promise<ClubRotation[]> {
+  const [{ data: rows }, { data: teams }] = await Promise.all([
+    sb.from("club_rotation").select("team_id, matches, changes_per_match, changes_recent, players_started, early_off_share, subs_per_match, computed_at").eq("season", season),
+    sb.from("teams").select("id, short_name, code").eq("season", season),
+  ]);
+  const byId = new Map((teams ?? []).map((team) => [team.id as number, team]));
+  return (rows ?? []).flatMap((row) => {
+    const team = byId.get(row.team_id as number);
+    return team ? [{
+      team: team.short_name as string, teamCode: team.code as number, matches: row.matches as number,
+      changesPerMatch: num(row.changes_per_match), changesRecent: num(row.changes_recent), playersStarted: num(row.players_started),
+      earlyOffShare: num(row.early_off_share), subsPerMatch: num(row.subs_per_match), computedAt: row.computed_at as string,
+    }] : [];
+  }).sort((a, b) => (b.changesPerMatch ?? 0) - (a.changesPerMatch ?? 0));
+}
+
 // --- News ----------------------------------------------------------------------------------------------------
 
 export interface NewsHeadline {
