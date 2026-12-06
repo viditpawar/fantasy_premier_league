@@ -73,6 +73,8 @@ The critique is stored beside the brief, labelled opinion. It never changes the 
 
 Table `gameweek_briefs` keeps one row per saved run: season, gameweek, generation time, status, champion model, headline and the brief as JSON. Earlier briefs for a gameweek stay as the decision history. The table holds no account identifiers. It has public read access, like the advisor's saved suggestions, for the website.
 
+After each gameweek, `python -m fpl_nexus.evaluate.monitor run` (daily in CI) scores the last brief saved before the deadline. It stores the recommended XI's points with automatic substitutions, the hindsight best XI from the same 15, the regret between them, and the manager's actual score, in `decision_scores`. This is the decision ledger shown at `/nexus/decision`.
+
 ## Inputs a person must supply
 
 - **A current state file** (`--state`), captured within the last 24 hours: squad, selling prices, bank, free transfers, chips. `local/build_state.py` builds one from public FPL data. Free transfers cannot be read from the public API, so confirm them in the app. A state file with `"free_transfers_confirmed": false` produces a warning.

@@ -98,6 +98,14 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.simulate publish
+      # Monitoring: score finished gameweeks in the ledger, score saved briefs
+      # against what happened (the decision ledger), and run the health checks.
+      # Problems show as annotations on this run.
+      - name: Monitor (ledger scores, decision scores, health)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.evaluate.monitor run
       - name: Save model and full evaluation report
         if: success()
         uses: actions/upload-artifact@v4

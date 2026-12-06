@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getLedgerAccuracy, getModelImportance } from "@/lib/nexus-queries";
-import { SOURCE_LABELS, SOURCE_NOTES, matchBrier, points, scoreSources, type LedgerSource } from "@/lib/nexus";
-import { NexusHeader } from "@/components/NexusHeader";
+import { getLedgerAccuracy, getModelImportance, getMonitor } from "@/lib/nexus-queries";
+import { SOURCE_LABELS, SOURCE_NOTES, matchBrier, points, scoreSources, stepTone, type LedgerSource } from "@/lib/nexus";
+import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Nexus accuracy" };
@@ -11,7 +11,7 @@ const TOP = 20;
 
 export default async function AccuracyPage() {
   const { sb, season } = await getWorkspace();
-  const [ledger, importance] = await Promise.all([getLedgerAccuracy(sb, season).catch(() => null), getModelImportance(sb, season).catch(() => null)]);
+  const [ledger, importance, monitor] = await Promise.all([getLedgerAccuracy(sb, season).catch(() => null), getModelImportance(sb, season).catch(() => null), getMonitor(sb, season).catch(() => null)]);
   const drivers = importance?.items.slice(0, 12) ?? [];
   const topDriver = drivers[0]?.mean_abs ?? 1;
   const scores = ledger ? scoreSources(ledger.predictions, TOP) : [];
@@ -72,6 +72,21 @@ export default async function AccuracyPage() {
         <span className="nx-explain-value">{item.mean_abs.toFixed(2)}</span>
       </li>)}</ul></div>
       {drivers[0]?.feature === "minutes_last" && <p className="workspace-footnote mt-3">Minutes in the last match leads, so a missed match for any reason, including a served ban, pulls the next forecast down. The gameweek brief flags such cases when the challengers disagree.</p>}
+    </section>}
+
+    {monitor && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">SYSTEM HEALTH</span><h2>Monitoring checks</h2><p>Freshness, data quality and drift, checked daily by the training workflow; last run {formatWhen(monitor.checkedAt)}. Problems also appear as annotations on the workflow run and in the gameweek brief.</p></div>
+        <span className="nx-chip" data-tone={stepTone(monitor.status)}>{monitor.status}</span></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">Health checks</caption>
+        <thead><tr><th>Check</th><th>Status</th><th className="num">Value</th><th>Detail</th></tr></thead>
+        <tbody>{monitor.checks.map((check) => <tr key={check.check}>
+          <td><span className="nx-player"><strong>{check.check}</strong></span></td>
+          <td><span className="nx-chip" data-tone={stepTone(check.status)}>{check.status}</span></td>
+          <td className="num">{check.value ?? "-"}</td>
+          <td style={{ whiteSpace: "normal" }}>{check.detail ?? ""}</td>
+        </tr>)}</tbody>
+      </table></div>
     </section>}
 
     <section className="nx-section nx-kpis" aria-label="Match model and method">

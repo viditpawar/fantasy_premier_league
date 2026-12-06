@@ -473,6 +473,20 @@ python -m fpl_nexus.evaluate.ledger --gameweek 16 --lead 1    # made one deadlin
 
 The report shows each source's error (all players, and players who played), bias, rank correlation, the mean points of its top five picks per position against the best possible five, and its captain pick. A `form-5` baseline (points per fixture over the last five gameweeks) is added for comparison.
 
+### Monitoring
+
+```bash
+python -m fpl_nexus.evaluate.monitor run      # score finished gameweeks, score saved briefs, run the health checks
+python -m fpl_nexus.evaluate.monitor health   # print the health checks only
+```
+
+The training workflow runs it daily. It stores three things:
+- each ledger source's score for every finished gameweek;
+- the decision ledger: the last brief before each deadline, scored with automatic substitutions, against the best XI the same 15 could have fielded (regret);
+- health checks on freshness, data quality, forecast drift, champion-challenger disagreement and bias.
+
+Warnings and failures appear as annotations on the workflow run and in the next gameweek brief. `/nexus/accuracy` shows the checks; `/nexus/decision` shows the decision ledger.
+
 ### Limits
 
 Parameter selection uses the season before the held-out test: with data from 2021-22 to 2026-27, training through 2023-24, validation on 2024-25 and testing on 2025-26. The current season is a monitoring check, not a tuning set. Older historical tests have been inspected during development, so future saved forecasts remain the strongest independent check. Archive fixture lists and reconstructed deadlines are not a complete archive of what managers knew at every deadline.
@@ -736,7 +750,7 @@ src/fpl_nexus/
   api/                  FPL client
   ingest/               Current-season ingestion, historical backfills, bookmaker odds
   db/                   Connections, schema and read-only views
-  evaluate/             Prediction ledger, gameweek scoring, season backtest
+  evaluate/             Prediction ledger, backtest, explanations, monitoring
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2);
                         the ensemble (phase 5)

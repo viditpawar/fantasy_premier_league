@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getLatestBrief, type BriefPlayer, type BriefStep } from "@/lib/nexus-queries";
+import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep } from "@/lib/nexus-queries";
 import { STEP_LABELS, SOURCE_LABELS, points, stepTone, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { money } from "@/lib/format";
@@ -34,7 +34,7 @@ interface ChallengerRow { player: string; champion: number | null; gap: number |
 
 export default async function DecisionPage() {
   const { sb, season } = await getWorkspace();
-  const data = await getLatestBrief(sb, season).catch(() => null);
+  const [data, record] = await Promise.all([getLatestBrief(sb, season).catch(() => null), getDecisionScores(sb, season).catch(() => [])]);
 
   if (!data) {
     return <main className="page-container animate-fade-in">
@@ -132,6 +132,24 @@ export default async function DecisionPage() {
         <tbody>{history.map((row) => <tr key={row.generatedAt}><td>{formatWhen(row.generatedAt)}</td><td><span className="nx-chip" data-tone={stepTone(row.status)}>{STATUS_TEXT[row.status] ?? row.status}</span></td><td style={{ whiteSpace: "normal" }}>{row.headline}</td></tr>)}</tbody>
       </table></div>
     </section>}
+
+    <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">DECISION LEDGER</span><h2>How past briefs turned out</h2><p>Each gameweek&apos;s last brief before the deadline, scored once the gameweek is final: the recommended XI&apos;s points with automatic substitutions and the armband, the best XI and captain the same 15 could have fielded, and your actual score.</p></div></div>
+      {!record.length ? <div className="card nx-empty"><strong>The first score arrives after GW{brief.gameweek}</strong>Briefs are scored automatically by the daily monitoring run once their gameweek is final.</div> :
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">Decision ledger</caption>
+        <thead><tr><th>Gameweek</th><th>Moves</th><th>Captain</th><th className="num">Recommended</th><th className="num">Best possible</th><th className="num">Regret</th><th className="num">Your score</th></tr></thead>
+        <tbody>{record.map((row) => <tr key={row.gameweek}>
+          <td>GW{row.gameweek}</td>
+          <td style={{ whiteSpace: "normal" }}>{row.details.moves?.length ? row.details.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ") : "Roll"}</td>
+          <td>{row.details.captain ?? "-"} ({row.details.captain_points ?? 0}){row.details.best_captain && row.details.best_captain !== row.details.captain ? <small className="block text-fg-muted">best: {row.details.best_captain} ({row.details.best_captain_points})</small> : null}</td>
+          <td className="num"><span className="nx-points">{row.recommendedPoints}</span></td>
+          <td className="num">{row.hindsightPoints}</td>
+          <td className="num">{row.regret}</td>
+          <td className="num">{row.actualPoints ?? "-"}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    </section>
 
     <p className="workspace-footnote mt-6">Advice only: nothing here changes your FPL team. {deadline > new Date() ? "Make any transfer in the FPL app before the deadline." : "This deadline has passed."}</p>
   </main>;

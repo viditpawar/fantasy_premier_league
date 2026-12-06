@@ -32,28 +32,27 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Evaluation | Deadline-by-deadline backtest with season replays and a pre-registered promotion rule | Tested | `evaluate/backtest.py` |
 | LLM | Codex (ChatGPT) team-news scout: schema-checked, sourced, can only lower availability | Tested, used manually | `advisor/news.py` |
 | Advice | Rules checks, evidence check, ban risk, dossier, elite benchmark, differential strategy | Tested, promoted | `advisor/` |
-| Web | 17 pages including Nexus outlook, matches and accuracy | Tested (66 web tests) | `web/` |
+| Web | 20 pages including the Nexus decision, projections, match odds, minutes, news and accuracy pages | Tested (68 web tests) | `web/` |
+| Decision pipeline | Gameweek brief: freshness, champion, challengers, market, news, minutes and verification; optional critique stored as opinion | Tested | `agents/brief.py`, `gameweek_briefs` |
+| News | RSS and FPL status collection, Ollama extraction with code checks, credibility, pgvector retrieval, `ask` with citations | Tested; in shadow, not a model input | `news/` |
+| Monitoring | Ledger scoring, decision ledger with regret, freshness, data-quality, drift, disagreement and bias checks; CI annotations | Tested; runs daily in CI | `evaluate/monitor.py` |
 | Ops | GitHub Actions ingest, train and checks; Docker; Supabase; Vercel; Grafana | In production | `.github/workflows/`, `Dockerfile` |
 
 ## 2. Partly implemented
 
 | Capability | What exists | What is missing |
 | --- | --- | --- |
-| Starting XI prediction | Minutes classes 0, 1-59 and 60+ | A real start label model: start, substitute appearance and no appearance; minutes given a start (backlog A3) |
+| Starting XI prediction | Start, bench and no-appearance chances, 60+ given a start (calibrated, published in shadow); Nexus's points keep the 0/1-59/60+ classifier, which the start model did not beat | Team news as an input (needs stored history) |
 | Team news in models | FPL availability flags; the Codex scout lowers availability by rule | Stored history of news; calibrated adjustments; ablation (A1 started the history) |
 | Penalty and set-piece duties | FPL publishes the current order; snapshots began on 6 Dec 2026 | Deadline-safe history before 6 Dec; any model use (needs history to validate) |
 | Explainability | Champion SHAP and Nexus parts per player; global importance; disagreement in the brief | SHAP for the shadow ensemble |
-| Decision ledger | `advisor_suggestions` stores each saved suggestion; the ledger stores forecasts | One record per deadline holding forecasts, the plan, rejected options, the user's actual moves and the result |
+| Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
-| Monitoring | Freshness check in the advisor; ledger scoring by command | Automatic scoring, drift and disagreement alerts |
 | Mini-league and rank | League standings, top-50 benchmark | Effective ownership, rival simulation, rank-gain odds |
 
 ## 3. Missing
 
 - **Full football calendar:** Champions League, Europa League, Conference League, FA Cup and EFL Cup fixtures and minutes. See section 8 for the data blocker.
-- **News knowledge base and retrieval:** RSS collection, embeddings, structured extraction and `ask` with citations (backlog B1-B3).
-- **Agent workflow:** a supervisor running freshness, odds, forecasts, news, the plan and verification into one gameweek brief (backlog B4).
-- **Consolidated decision page** on the website (backlog C1).
 - **Manager DNA and football roles:** these need lineup and position data that the free FPL API does not give (formation, tactical position).
 - **Decision-level replay of the phase 4 optimizer with chips and hits** (backlog D1).
 - **Effective ownership and rank simulation** (backlog D3).
@@ -65,7 +64,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | --- | --- | --- | --- |
 | Elite players under-forecast when they play | £10m+ who played 60+ in 2025-26: actual 5.74; learned 4.69, Nexus 5.17, ensemble 4.90 | High: captaincy and premium transfers | Two component fixes rejected; odds lifted the top-five return; still open |
 | The top-five ranking is weaker than the champion's in 2025-26 | Ensemble 4.39 against 4.54 (with odds) | High: blocks promotion | Open; the live ledger decides |
-| 60+ minutes is treated as "starter" | Classifier classes are 0, 1-59 and 60+ | Medium | Backlog A3 |
+| 60+ minutes is treated as "starter" | Classifier classes are 0, 1-59 and 60+ | Medium | A3 built: start chances published; the classifier was not beaten on minutes log loss, so it stays |
 | Hauls under-predicted about 6% | 465 against 497 in 2025-26 (simulation) | Medium | Open |
 | Bonus leans to goalkeepers and defenders | +20-34% in 2024-25 validation | Medium | Open |
 | Clean sheets 17% low this season | Goals fell short of xG league-wide | Low-medium | Odds partly correct it; recheck |
@@ -117,13 +116,14 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | --- | --- | --- | --- | --- |
 | A1 | Player snapshots each ingest | – | Rows only on change; idempotent | Tested, collecting |
 | A2 | Bookmaker odds in the match model | – | Match gate on 2025-26 held out | Historically validated |
-| A3 | Start / substitute / no-appearance model | – | Lower multiclass log loss and Brier than the current classifier on 2022-25, then on 2025-26 held out | Planned (tonight) |
+| A3 | Start / substitute / no-appearance model | – | Lower multiclass log loss and Brier than the current classifier on 2022-25, then on 2025-26 held out | Historically validated as start chances (calibration error ≤ 0.010); not better on minutes classes, so not wired into points |
 | A4 | Skip known suspension weeks in `features.py` | A1 for future weeks | Retrain gate passes; a served ban no longer lowers the next forecast without manual row drops | Planned |
 | B1 | News collector (RSS, FPL news) | A1 | Items stored with URL, publication and retrieval time; duplicates merged | Tested (`news/collect.py`) |
 | B2 | Local LLM extraction (Ollama) | B1 | Schema-valid output; names matched to FPL ids; instructions inside articles ignored (test) | Tested (`news/extract.py`) |
 | B3 | Retrieval and `ask` with citations | B1, B2 | Every answer cites stored items; says "no evidence" when there is none | Tested (`news/retrieve.py`) |
 | B4 | Decision pipeline and gameweek brief | A2, B3 | Runs end to end; fails safe per step; legality verified | Tested (`agents/brief.py`, `docs/decision-engine.md`) |
-| C1 | Website: decision, odds, news and minutes pages | B4 | Pages show only stored data, with shadow labels | Planned (tonight) |
+| C1 | Website: decision, odds, news and minutes pages | B4 | Pages show only stored data, with shadow labels | Tested (`/nexus/decision`, `/nexus/matches`, `/nexus/news`, `/nexus/minutes`) |
+| C3 | Monitoring and decision ledger | B4 | Every finished gameweek scored automatically; health checks with thresholds; alerts in CI and the brief | Tested (`evaluate/monitor.py`); first scores after GW15 |
 | C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Tested (`evaluate/explain.py`: TreeSHAP for the champion, Nexus parts; on the website) |
 | D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Planned |
 | D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Blocked on data history |

@@ -436,3 +436,33 @@ export async function getModelImportance(sb: SupabaseClient, season: string): Pr
     .eq("season", season).eq("source", "learned").order("gameweek", { ascending: false }).limit(1).maybeSingle();
   return data ? { gameweek: data.gameweek, model: data.model, trainedThrough: data.trained_through, items: data.importance ?? [] } : null;
 }
+
+// --- Monitoring ----------------------------------------------------------------------------------------------
+
+export interface HealthCheck { check: string; status: string; value: number | string | null; threshold: unknown; detail: string | null }
+
+/** The latest health-check run. */
+export async function getMonitor(sb: SupabaseClient, season: string): Promise<{ checkedAt: string; status: string; checks: HealthCheck[] } | null> {
+  const { data } = await sb.from("monitor_runs").select("checked_at, status, checks")
+    .eq("season", season).order("checked_at", { ascending: false }).limit(1).maybeSingle();
+  return data ? { checkedAt: data.checked_at, status: data.status, checks: (data.checks ?? []) as HealthCheck[] } : null;
+}
+
+export interface DecisionScore {
+  gameweek: number;
+  recommendedPoints: number;
+  hindsightPoints: number;
+  regret: number;
+  actualPoints: number | null;
+  details: { captain?: string; captain_points?: number; best_captain?: string; best_captain_points?: number; moves?: Array<{ player_out: string; player_in: string }>; autosubs?: string[] };
+}
+
+/** The decision ledger: each gameweek's saved brief against what happened. */
+export async function getDecisionScores(sb: SupabaseClient, season: string): Promise<DecisionScore[]> {
+  const { data } = await sb.from("decision_scores").select("gameweek, recommended_points, hindsight_points, regret, actual_points, details")
+    .eq("season", season).order("gameweek", { ascending: false }).limit(38);
+  return (data ?? []).map((row) => ({
+    gameweek: row.gameweek, recommendedPoints: row.recommended_points, hindsightPoints: row.hindsight_points,
+    regret: row.regret, actualPoints: row.actual_points, details: row.details ?? {},
+  }));
+}

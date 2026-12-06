@@ -63,12 +63,12 @@ The user's full upgrade brief (6 December 2026) extends this roadmap. It does no
 | --- | --- | --- |
 | 1. Audit and evaluation foundation | Audit, [model-evaluation.md](model-evaluation.md), [data-sources.md](data-sources.md) | Done 6 Dec |
 | 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 needs a free key |
-| 3. Minutes and rotation | A3 start model, A4 suspension weeks | In progress |
+| 3. Minutes and rotation | A3 start model, A4 suspension weeks | A3 done (start chances in shadow); A4 planned |
 | 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Ensemble and odds done; others planned |
-| 5. LLM, RAG and agents | B1-B4 (phase 6 below) | In progress |
+| 5. LLM, RAG and agents | B1-B4 (phase 6 below) | Built and tested; news in shadow until its ablation |
 | 6. Simulation and optimization | Phase 3-4 done; D3 ownership and rank, scenario planning | Planned |
 | 7. Validation and promotion | Phase 5 rule, D1 replay of the phase 4 optimizer, the ledger | Rule fixed; ledger live from GW15 |
-| 8. Dashboard and automation | C1, the decision page and new tabs | In progress |
+| 8. Dashboard and automation | C1 pages, C3 monitoring | Built and tested |
 
 The champion-challenger rule holds throughout: nothing reaches the live advice until it passes a rule fixed before its test.
 
@@ -497,6 +497,25 @@ First run (GW15, 6 December 2026):
 - the challengers flagged two players with 2-point gaps and a captain disagreement;
 - verification passed with warnings (booking risk, three starters in one match, unconfirmed free transfers).
 
+## Monitoring and the decision ledger (6 December 2026)
+
+Status: **implemented and tested; runs daily in the training workflow.** `python -m fpl_nexus.evaluate.monitor run` (`evaluate/monitor.py`); tables `ledger_scores`, `decision_scores`, `monitor_runs`.
+
+- **Ledger scores:** every source's forecast for each finished gameweek is scored and stored, so the forward test builds up without anyone running a command.
+- **Decision ledger:** the last brief saved before each deadline is scored:
+  - the recommended XI's points, with FPL's automatic substitutions and the captain (or vice-captain) doubled;
+  - the hindsight best XI and captain from the same 15 players;
+  - regret, the gap between the two;
+  - the manager's actual score, when a team is configured.
+- **Health checks,** each `ok`, `warn` or `fail` against fixed thresholds:
+  - freshness: ingest (12 h / 36 h), champion predictions (30 h / 72 h), news (12 h / 48 h);
+  - data quality: ledger sources present, finished fixtures without a score, finished gameweeks without player stats;
+  - drift: population stability index of the champion's forecasts between consecutive deadlines (0.10 / 0.25);
+  - disagreement: mean gap between the champion and Nexus over the champion's top 100 (1.0 / 2.0);
+  - bias: the champion's mean forecast minus actual over the last three scored gameweeks (0.3 / 0.6).
+- **Alerts:** warnings and failures appear as annotations on the workflow run. The gameweek brief's freshness step reads the latest run. `/nexus/accuracy` shows the checks, and `/nexus/decision` shows the decision ledger.
+- **First run (6 December 2026):** every check that could run passed. Drift and bias wait for a second deadline and a scored gameweek. The run found that the ensemble's GW15 forecast was missing from the ledger (CI ran before the ensemble step existed), and it was recorded.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -531,7 +550,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 09 Manager DNA, price change predictor, counterfactuals, AI debate | ✗ | Later phases |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
-| 10 Experiment tracking, data-quality suite, monitoring | ◐ | Reports saved per run, `diagnostics.audit_data`, the ledger; no MLflow |
+| 10 Experiment tracking, data-quality suite, monitoring | ✅/◐ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow |
 | 11 Evaluation metrics (MAE, RMSE, Brier, log loss, Spearman, calibration, captaincy, transfer ROI, cumulative points) | ✅ | `evaluate/backtest.py`, `evaluate/ledger.py` |
 | 11 Baselines: highest scorers, recent form, FPL's pre-deadline expected points, no transfers | ✅/◐ | All in the backtest except FPL's forecast, which is in the ledger from GW15 (the archive's copy leaks results) |
 | 11 Ablation of LLM news | ✗ | Rule fixed (phase 6 status); needs 10+ gameweeks of stored news |

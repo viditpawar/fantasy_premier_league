@@ -57,6 +57,7 @@ A different rule may be adopted only if it is written here first, with its reaso
 
 - MLflow is not adopted yet. Every evaluation writes a JSON report to the model directory (`nexus-backtest.json`, `match-model-report.json`, `nexus-ensemble-selection.json` and others).
 - Every decision is recorded in this table and in the roadmap, rejected ones included.
+- Forward results are stored automatically: `ledger_scores` (forecast accuracy per source and gameweek), `decision_scores` (each brief's points and regret) and `monitor_runs` (health checks), by `python -m fpl_nexus.evaluate.monitor run`, daily in CI.
 - A local MLflow server would add a service to keep running without changing any decision. Revisit it if the number of experiments grows past what this table can hold.
 
 ## Ablations

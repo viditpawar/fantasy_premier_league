@@ -206,6 +206,17 @@ def freshness(conn, season: str, target: int, deadline: datetime, now: datetime)
     recorded = sorted(source for source, _ in ledger)
     checks.append({"check": "Ledger forecasts", "detail": ", ".join(recorded) or "none",
                    "status": "ok" if "learned" in recorded else "warn"})
+    monitor = conn.execute(
+        "select checked_at, status, checks from monitor_runs where season = %s order by checked_at desc limit 1",
+        (season,)).fetchone() if conn.execute("select to_regclass('public.monitor_runs')").fetchone()[0] else None
+    if monitor and _hours(now, monitor[0]) <= 36:
+        failing = [f"{c['check']}: {c['value']}" for c in monitor[2] if c["status"] in ("warn", "fail")]
+        # A health problem is something to check, not a reason to block: verification decides that.
+        checks.append({"check": "Monitoring", "status": "warn" if monitor[1] in ("warn", "fail") else "ok",
+                       "detail": "; ".join(failing) if failing else "all health checks pass",
+                       "age_hours": _hours(now, monitor[0])})
+    else:
+        checks.append({"check": "Monitoring", "status": "warn", "detail": "no health check in the last 36 hours"})
     status = worst(*(c["status"] for c in checks))
     stale = [c["check"] for c in checks if c["status"] != "ok"]
     return step(status, "All inputs are fresh." if not stale else "Check: " + ", ".join(stale) + ".",

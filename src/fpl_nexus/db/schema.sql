@@ -617,3 +617,51 @@ BEGIN
         END LOOP;
     END IF;
 END $$;
+
+-- Monitoring (python -m fpl_nexus.evaluate.monitor run, daily in CI):
+-- stored ledger scores per finished gameweek and source, the decision ledger
+-- (each gameweek's saved brief against what happened) and health-check runs.
+CREATE TABLE IF NOT EXISTS ledger_scores (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    source TEXT NOT NULL,
+    complete BOOLEAN NOT NULL,
+    metrics JSONB NOT NULL,
+    scored_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, gameweek, source)
+);
+
+CREATE TABLE IF NOT EXISTS decision_scores (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    brief_generated_at TIMESTAMPTZ NOT NULL,
+    recommended_points INT NOT NULL,
+    hindsight_points INT NOT NULL,
+    regret INT NOT NULL,
+    actual_points INT,
+    details JSONB NOT NULL,
+    scored_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, gameweek)
+);
+
+CREATE TABLE IF NOT EXISTS monitor_runs (
+    season TEXT NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status TEXT NOT NULL,
+    checks JSONB NOT NULL,
+    PRIMARY KEY (season, checked_at)
+);
+
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        FOREACH t IN ARRAY ARRAY['ledger_scores', 'decision_scores', 'monitor_runs'] LOOP
+            EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+            EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
+            EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
+            EXECUTE format('GRANT SELECT ON %I TO anon', t);
+        END LOOP;
+    END IF;
+END $$;
