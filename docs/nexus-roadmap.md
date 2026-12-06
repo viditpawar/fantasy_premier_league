@@ -487,6 +487,16 @@ Status: **implemented and tested; shadow only, not a model input.** Package `src
   - **Until then:** news is shown beside the forecasts and never changes them.
 
 
+## Decision pipeline (6 December 2026)
+
+Status: **implemented and tested.** `python -m fpl_nexus.agents brief` gathers the champion's recommendation and every check around it into one brief, stored in `gameweek_briefs` and shown at `/nexus/decision`. See `docs/decision-engine.md`. Only the champion decides; the challengers, market, news and start chances add flags.
+
+First run (GW15, 6 December 2026):
+- every step completed in about 8 seconds;
+- the market step was skipped because no odds were collected yet;
+- the challengers flagged two players with 2-point gaps and a captain disagreement;
+- verification passed with warnings (booking risk, three starters in one match, unconfirmed free transfers).
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -494,7 +504,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | Blueprint section | Status | Where, or what is missing |
 | --- | --- | --- |
 | 01 Architecture: ingest, storage, ML, optimization, dashboard | ✅ | `ingest/`, Supabase, `models/`, `simulate/`, `optimize/`, `web/` |
-| 01 Architecture: LLM and agent layer, FastAPI orchestrator | ◐ | Codex news scout (`advisor/news.py`) and CLI commands; no agent supervisor or API service yet (phase 6) |
+| 01 Architecture: LLM and agent layer, FastAPI orchestrator | ◐ | Deterministic supervisor and steps (`agents/brief.py`); Codex and Ollama for news and critique; no separate API service (the website reads Supabase directly) |
 | 02 Data: FPL API, historical archive, xG/xA | ✅ | Live ingest and the archive; FPL's own xG replaces Understat (same events, free, already joined) |
 | 02 Data: injuries, club news, press conferences, journalists | ◐ | Stored RSS headlines (5 outlets) and FPL status changes with sources (`news/`); press conferences and journalists' posts are not collected |
 | 02 Data: market-implied probabilities | ✅ | football-data.co.uk pre-closing odds, deadline-checked, blended into the match model (`ingest/odds.py`, `fixture_odds`) |
@@ -509,7 +519,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 03 Expected points by component, configurable scoring by season | ✅ | `models/components.py`, `models/scoring.py` (reproduces FPL's totals) |
 | 03 Keep point estimate, distribution, minutes, availability and model version | ✅ | Prediction ledger, `nexus_outlook` |
 | 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
-| 05 Multi-agent system with a supervisor and verification | ◐ | Deterministic verification exists (rules checks, evidence check, legality replay); LLM agents are phase 6 |
+| 05 Multi-agent system with a supervisor and verification | ✅ | `python -m fpl_nexus.agents brief`: freshness, champion, challengers, market, news, minutes and verification steps; an optional model critique stored as opinion (`docs/decision-engine.md`) |
 | 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
 | 06 SHAP explanations, clustering, anomaly detection | ✗ | Component breakdowns explain Nexus; SHAP for the boosted models is still to do |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |

@@ -351,6 +351,22 @@ python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
 - **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status. Every claim in the answer must cite `[n]` or `[FPL]`. An answer citing evidence that does not exist is rejected. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
 - **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
 
+### Gameweek brief (decision pipeline)
+
+```bash
+python -m fpl_nexus.agents brief --state current-state.json --save --critique
+```
+
+One run gathers the champion's recommendation (transfers, XI, captain, chips) and the checks around it:
+- data freshness;
+- the challenger models' forecasts for the same players;
+- bookmaker odds against the match model;
+- stored news;
+- start chances;
+- a legality check.
+
+Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+
 ### Differential strategy (optional)
 
 Add `"strategy": "differential"` to `current-state.json` to ask for calculated risks. The context always includes `decision.differential`, which holds up to two low-ownership picks (at most 15% owned, using ownership captured at the last deadline):

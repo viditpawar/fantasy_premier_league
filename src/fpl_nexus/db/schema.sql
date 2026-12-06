@@ -552,3 +552,27 @@ BEGIN
         EXECUTE 'GRANT SELECT ON v_player_season TO anon';
     END IF;
 END $$;
+
+-- FPL Nexus gameweek briefs: one row per run of `python -m fpl_nexus.agents brief --save`.
+-- Every check around the champion's recommendation, stored as JSON; earlier
+-- briefs for a gameweek are kept as the decision history.
+CREATE TABLE IF NOT EXISTS gameweek_briefs (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL,
+    champion_model TEXT,
+    headline TEXT NOT NULL,
+    brief JSONB NOT NULL,
+    PRIMARY KEY (season, gameweek, generated_at)
+);
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        ALTER TABLE gameweek_briefs ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS public_read ON gameweek_briefs;
+        CREATE POLICY public_read ON gameweek_briefs FOR SELECT TO anon USING (true);
+        GRANT SELECT ON gameweek_briefs TO anon;
+    END IF;
+END $$;
