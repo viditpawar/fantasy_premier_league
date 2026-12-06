@@ -260,6 +260,11 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - Every comparison run since then reused pre-A4 champion forecasts: the GRU, D4 and the ensemble checks.
 - **Fix:** each cached frame stores a fingerprint of the model code, settings and source data (row counts and latest ingest per season). A mismatch rebuilds the frame. Then the comparisons are rerun against the A4 champion and any difference from earlier reports is recorded.
 - **Regression tests:** a cache with a different fingerprint is rebuilt; an identical one is reused.
+- **Verification (6 Dec):**
+  - Each frame now carries a fingerprint: the model code's hash, the settings, and a digest of the finished results the frame was built from (every season up to its own). A frame without one, or with a different one, is rebuilt. Live points and odds for coming fixtures do not change it.
+  - The CI cache can still restore an older entry, but a stale frame inside it is rebuilt.
+  - `tests/test_backtest_cache.py`: 4 tests pass.
+  - The comparisons are being rerun against the A4 champion (R1).
 
 ### V5. Decision scoring misses Bench Boost, chips that change the squad, hits and validity (P0, confirmed)
 
@@ -304,6 +309,13 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - one `python -m fpl_nexus.pipeline deadline` command that runs the deadline workflow and reports anything missing or stale;
   - the workflows run their steps through it, so failures are visible.
 - **Regression tests:** a failed optional stage is recorded and does not stop the run; a failed mandatory stage marks the run failed and keeps the brief from showing as ready; a second run while one is active is refused.
+- **Verification (6 Dec):**
+  - `python -m fpl_nexus.pipeline run train|deadline` runs each stage as its own process, with a timeout and a retry limit. Each stage is recorded in `pipeline_stages` and the run in `pipeline_runs`.
+  - Mandatory stages fail the run and skip the stages that depend on them.
+  - A deadline run lists every reason it is not ready.
+  - `python -m fpl_nexus.pipeline show` prints the latest run.
+  - `tests/test_pipeline.py`: 9 tests pass. Two of them run on an isolated Postgres: the manifest is written, a concurrent run is refused, and the public key cannot read the manifest.
+  - Still to do: apply the tables to production and move `train.yml` onto the pipeline command.
 
 ### V7. Personal strategy is publicly readable (P0, confirmed; fix needs approval)
 
@@ -321,6 +333,14 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - Every claim, whatever its status, multiplies into one confidence, so a contradicting report raises the confidence of the reported status.
 - **Fix:** cluster evidence by player, claim and original statement; take at most one weight per outlet per cluster; compute a separate score for each competing status; label the score as heuristic, not a probability.
 - **Regression tests:** five outlets repeating one quote count once; an outlet's three articles count once; a contradiction lowers the selected status's score.
+- **Verification (6 Dec):**
+  - `combine()` groups evidence into clusters: the same outlet, the same syndicated headline, or the same quote (its first twelve words after folding accents and case; quotes under three words are not matched). Each cluster counts once, at its strongest claim's weight.
+  - Each status (out, doubt, available, back) gets its own score. A report of a different status never raises it, and the score is labelled a heuristic, not a probability.
+  - Doubt against available now counts as a contradiction.
+  - The contradiction stays flagged unless the newest report is confirmed and newer than every conflicting one.
+  - FPL's own status still wins. A newer confirmed report that disagrees with it is returned as `newer_than_official` instead of being dropped.
+  - `tests/test_news_evidence.py`: 7 tests on the evidence rules pass. The 22 earlier news tests pass unchanged.
+  - The news ablation (R4) recomputes these scores at each deadline it judges, so every judged gameweek uses the same rule. Its first gameweek is GW16, so the rule changed before any qualifying week.
 
 ### V9. RAG citations are checked for range, not support (P1, confirmed)
 
@@ -342,6 +362,13 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - `verify` blocks a starter only on FPL's own status.
   - A credible, confirmed "out" from a club or press conference not yet reflected by FPL is only a warning.
 - **Fix:** confirmed unavailability (club or manager statement, high-credibility source) requires a rerun with that player out, or blocks the brief. Uncertain news stays scenario analysis; the champion's forecast is unchanged and kept for evaluation.
+- **Verification (6 Dec):**
+  - The brief's news items now carry the player code, the confirmation flag and any `newer_than_official` report.
+  - `confirmed_absences()` lists recommended starters and incoming players with a confirmed, uncontradicted report that they are out (injury or suspension). It also lists those whose FPL status is older than a confirmed report saying they are out.
+  - `verify` fails on any of them: the brief is not ready until it is rerun with the player out.
+  - Unconfirmed, contradicted and doubtful reports stay warnings.
+  - The champion's own forecast is not edited, so the ledger still scores it as published.
+  - Tested in `tests/test_news_evidence.py`.
 
 ### V11. Transfer flow covers only the 150 biggest movers (P1, confirmed)
 
@@ -369,13 +396,13 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V1 | P0 | Start chances deleted on publish | Fixed 6 Dec: `minutes_forecasts` ledger (append-only trigger), migration tested on an isolated Postgres, applied; GW15 recorded |
 | V2 | P0 | Odds overwritten; inferred timing treated as observed | Fixed 6 Dec: `odds_snapshots` (append-only), time basis, quality checks, strict selection; timing sensitivity reported |
 | V3 | P0 | Prospective eligibility and unequal samples | Fixed 6 Dec: per-week eligibility (pre-deadline, versioned, 95% coverage), identical samples, missing counted |
-| V4 | P0 | Stale backtest caches (pre-A4 champion) | Open |
+| V4 | P0 | Stale backtest caches (pre-A4 champion) | Fixed 6 Dec: frames fingerprinted by code, settings and results; comparisons rerunning (R1) |
 | V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Fixed 6 Dec: shared FPL rules, gross/hit/net, regrets, blocked and squad-chip briefs unavailable, options scored |
-| V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Open |
+| V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Implemented 6 Dec: manifest, mandatory stages, deadline readiness; production tables and the workflow switch pending |
 | V7 | P0 | Personal strategy publicly readable | Proposal; needs approval |
-| V8 | P1 | News evidence independence and contradictions | Open |
+| V8 | P1 | News evidence independence and contradictions | Fixed 6 Dec: evidence clusters, a score per status (heuristic), contradictions kept, newer reports flagged |
 | V9 | P1 | Claim-level RAG grounding | Open |
-| V10 | P1 | Confirmed news only warns | Open |
+| V10 | P1 | Confirmed news only warns | Fixed 6 Dec: a confirmed out for a starter or incoming player blocks the brief until it is rerun |
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Open (after V4) |
 | R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Open |

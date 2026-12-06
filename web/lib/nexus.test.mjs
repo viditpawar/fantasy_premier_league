@@ -95,3 +95,26 @@ test("model opinions render markdown bold without asterisks", () => {
   ]);
   assert.deepEqual(emphasisParts("No markup, a * star."), [{ text: "No markup, a * star.", bold: false }]);
 });
+
+test("news evidence counts one statement or one outlet once and scores each status on its own (audit V8)", () => {
+  const q = "Arteta confirmed Saka will miss the derby with a hamstring strain";
+  const one = extra.combineClaims([claim("bbc", "out", { quote: q })]);
+  const five = extra.combineClaims(["bbc", "sky", "espn", "mirror", "sun"].map((s) => claim(s, "out", { quote: q })));
+  assert.equal(five.confidence, one.confidence);
+  assert.equal(five.independentSources, 1);
+  const articles = extra.combineClaims([1, 2, 3].map((i) => claim("bbc", "out", { titleKey: `a${i}`, quote: `Saka injury update number ${i}` })));
+  assert.equal(articles.confidence, one.confidence);
+  const contested = extra.combineClaims([claim("bbc", "out", { quote: q }), claim("sky", "available", { quote: "Saka is fit and available" })]);
+  assert.equal(contested.scores.out, one.confidence);
+  assert.ok(contested.contradiction);
+  assert.ok(extra.combineClaims([claim("bbc", "doubt"), claim("sky", "available")]).contradiction);
+  const resolved = extra.combineClaims([claim("bbc", "out", { confirmed: false, publishedAt: "2026-12-08T10:00:00Z" }),
+    claim("club", "available", { quote: "Arteta confirmed Saka is fit", publishedAt: "2026-12-11T10:00:00Z" })]);
+  assert.equal(resolved.status, "available");
+  assert.ok(!resolved.contradiction);
+  const flagged = extra.combineClaims([claim("fpl", "available", { credibility: 1, publishedAt: "2026-12-09T10:00:00Z" }),
+    claim("bbc", "out", { quote: q, publishedAt: "2026-12-11T10:00:00Z" })]);
+  assert.equal(flagged.status, "available");
+  assert.equal(flagged.newerThanOfficial.status, "out");
+  assert.equal(extra.foldText("Ødegaard's KNEE—Ołuwa"), "odegaard s knee oluwa");
+});

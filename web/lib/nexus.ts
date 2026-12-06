@@ -194,41 +194,117 @@ export interface NewsClaim {
 export interface NewsVerdict {
   status: string;
   expectedReturn: string | null;
+  /** The chosen status's evidence score: a heuristic from source reliability, not a probability. */
   confidence: number;
+  scores: Record<string, number>;
+  independentSources: number;
   sources: string[];
   official: boolean;
+  confirmed: boolean;
   contradiction: boolean;
+  /** A confirmed report newer than FPL's status that disagrees with it. */
+  newerThanOfficial: NewsClaim | null;
   evidence: NewsClaim[];
+}
+
+const CONFLICTS = new Set(["out|available", "available|out", "doubt|available", "available|doubt"]);
+const FOLD: Record<string, string> = { "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "ß": "ss", "ł": "l", "Ł": "L", "đ": "d", "ı": "i" };
+
+/** Lower case without accents, punctuation reduced to spaces (as `fpl_nexus.news.sources.fold`). */
+export function foldText(text: string): string {
+  return (text ?? "").replace(/[øØæÆßłŁđı]/g, (c) => FOLD[c]).normalize("NFKD").replace(/\p{M}/gu, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** The statement a quote repeats (its first twelve folded words), or null when it is under three words. */
+export function quoteKey(quote: string): string | null {
+  const words = foldText(quote).split(" ").filter(Boolean);
+  return words.length >= 3 ? words.slice(0, 12).join(" ") : null;
+}
+
+const when = (claim: NewsClaim) => (claim.publishedAt ? Date.parse(claim.publishedAt) : Number.NEGATIVE_INFINITY);
+const weight = (claim: NewsClaim) => claim.credibility * (claim.confirmed ? 1 : 0.6);
+
+/** Claims that are one piece of evidence: the same outlet, the same headline or the same quoted statement. */
+export function newsClusters(claims: NewsClaim[]): NewsClaim[][] {
+  const parent = claims.map((_, i) => i);
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const first = new Map<string, number>();
+  claims.forEach((claim, i) => {
+    for (const link of [`source|${claim.source}`, claim.titleKey ? `title|${claim.titleKey}` : null,
+      quoteKey(claim.quote) !== null ? `quote|${quoteKey(claim.quote)}` : null]) {
+      if (link === null) continue;
+      const seen = first.get(link);
+      if (seen === undefined) first.set(link, i);
+      else parent[find(i)] = find(seen);
+    }
+  });
+  const groups = new Map<number, NewsClaim[]>();
+  claims.forEach((claim, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), claim]));
+  return [...groups.values()];
+}
+
+/** Per status: 1 - product of (1 - weight) over independent clusters, each at its strongest claim. */
+export function statusScores(claims: NewsClaim[]): Record<string, number> {
+  const scores: Record<string, number> = {};
+  for (const status of [...new Set(claims.map((c) => c.status))].sort()) {
+    const doubtFree = newsClusters(claims.filter((c) => c.status === status))
+      .reduce((product, group) => product * (1 - Math.max(...group.map(weight))), 1);
+    scores[status] = Math.round((1 - doubtFree) * 1000) / 1000;
+  }
+  return scores;
 }
 
 /**
  * One verdict from several claims about a player, by the same rules as
- * `fpl_nexus.news.extract.combine`: independent sources only (a syndicated
- * headline counts once), confidence 1 - Π(1 - reliability), unconfirmed
- * claims at 60% weight, FPL's own status decides, contradictions flagged.
+ * `fpl_nexus.news.extract.combine` (audit V8): an outlet's articles, a
+ * syndicated headline and a repeated quote count once; each status has its
+ * own score, so a contradicting report never raises it; unconfirmed claims
+ * count at 60%; FPL's own status decides, and a newer confirmed report that
+ * disagrees is kept as `newerThanOfficial`; without FPL, the newest confirmed
+ * report wins when it is newer than every report of another status.
  */
 export function combineClaims(claims: NewsClaim[]): NewsVerdict | null {
   if (!claims.length) return null;
-  const sorted = [...claims].sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? ""));
-  const chosen = new Map<string, NewsClaim>();
-  for (const claim of sorted) {
-    const key = claim.source === "fpl" ? "fpl|" : `${claim.source}|${claim.titleKey}`;
-    const syndicated = [...chosen.values()].some((c) => c.source !== claim.source && c.titleKey === claim.titleKey);
-    if (syndicated || chosen.has(key)) continue;
-    chosen.set(key, claim);
+  const ordered = [...claims].sort((a, b) => when(b) - when(a));
+  const scores = statusScores(ordered);
+  const official = ordered.filter((c) => c.source === "fpl");
+  const newestConfirmed = ordered.find((c) => c.confirmed || c.source === "fpl") ?? null;
+  let status: string;
+  let newerThanOfficial: NewsClaim | null = null;
+  if (official.length) {
+    status = official[0].status;
+    newerThanOfficial = ordered.find((c) => c.source !== "fpl" && c.confirmed && c.status !== status
+      && when(c) > when(official[0])) ?? null;
+  } else if (newestConfirmed && ordered.every((c) => c.status === newestConfirmed.status || when(newestConfirmed) > when(c))) {
+    status = newestConfirmed.status;
+  } else {
+    const newest = (s: string) => Math.max(...ordered.filter((c) => c.status === s).map(when));
+    status = Object.keys(scores).reduce((best, s) => (scores[s] > scores[best] || (scores[s] === scores[best]
+      && newest(s) > newest(best)) ? s : best));
   }
-  const list = [...chosen.values()];
-  const official = list.filter((c) => c.source === "fpl");
-  const latest = official[0] ?? list[0];
-  const statuses = new Set(list.map((c) => c.status));
-  const doubtFree = list.reduce((product, c) => product * (1 - c.credibility * (c.confirmed ? 1 : 0.6)), 1);
+  const conflicting = ordered.filter((c) => CONFLICTS.has(`${c.status}|${status}`)
+    || ordered.some((d) => CONFLICTS.has(`${c.status}|${d.status}`)));
+  const resolved = conflicting.length > 0 && ordered[0] === newestConfirmed
+    && conflicting.every((c) => c.status === ordered[0].status || when(ordered[0]) > when(c));
+  const ofStatus = ordered.filter((c) => c.status === status);
   return {
-    status: latest.status,
-    expectedReturn: latest.expectedReturn,
-    confidence: Math.round((1 - doubtFree) * 1000) / 1000,
-    sources: [...new Set(list.map((c) => c.source))].sort(),
+    status,
+    expectedReturn: ofStatus[0].expectedReturn,
+    confidence: scores[status],
+    scores,
+    independentSources: newsClusters(ofStatus).length,
+    sources: [...new Set(ordered.map((c) => c.source))].sort(),
     official: official.length > 0,
-    contradiction: statuses.has("out") && statuses.has("available"),
-    evidence: list.slice(0, 5),
+    confirmed: ofStatus.some((c) => c.confirmed || c.source === "fpl"),
+    contradiction: conflicting.length > 0 && !resolved,
+    newerThanOfficial,
+    evidence: [...ofStatus, ...ordered.filter((c) => c.status !== status)].slice(0, 5),
   };
 }

@@ -192,36 +192,122 @@ def recheck(conn, season: str) -> dict:
 
 # --- credibility -------------------------------------------------------------
 
-CONFLICTS = {("out", "available"), ("available", "out")}
+# Statuses that cannot both be true at once (audit V8). "returning" can follow
+# "out", so it is not a conflict.
+CONFLICTS = {("out", "available"), ("available", "out"), ("doubt", "available"), ("available", "doubt")}
+SCORE_KIND = "heuristic evidence score from source reliability, not a calibrated probability"
+
+
+def _weight(claim: dict) -> float:
+    return float(claim["credibility"]) * (1.0 if claim["confirmed"] else 0.6)
+
+
+def _when(claim: dict) -> datetime:
+    return claim["published_at"] or datetime.min.replace(tzinfo=UTC)
+
+
+def quote_key(quote: str) -> str | None:
+    """The statement a quote repeats (first twelve folded words), or None for quotes too short to tell."""
+    words = fold(quote or "").split()
+    return " ".join(words[:12]) if len(words) >= 3 else None
+
+
+def clusters(claims: list[dict]) -> list[list[dict]]:
+    """Claims that are one piece of evidence: same outlet, same headline, or the same quoted statement.
+
+    One journalist repeated by five outlets is one cluster; an outlet's several
+    articles are one cluster. Union-find over those three links.
+    """
+    parent = list(range(len(claims)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first: dict[tuple, int] = {}
+    for i, claim in enumerate(claims):
+        for link in (("source", claim["source"]), ("title", claim.get("title_key")),
+                     ("quote", quote_key(claim.get("quote", "")))):
+            if link[1] is None:
+                continue
+            if link in first:
+                parent[find(i)] = find(first[link])
+            else:
+                first[link] = i
+    groups: dict[int, list[dict]] = defaultdict(list)
+    for i, claim in enumerate(claims):
+        groups[find(i)].append(claim)
+    return list(groups.values())
+
+
+def status_scores(claims: list[dict]) -> dict[str, float]:
+    """Per status, 1 - product of (1 - weight) over independent clusters (each cluster at its strongest claim).
+
+    Each status is scored on its own claims only, so a contradicting report
+    never adds to the reported status.
+    """
+    scores = {}
+    for status in sorted({c["status"] for c in claims}):
+        doubt_free = 1.0
+        for group in clusters([c for c in claims if c["status"] == status]):
+            doubt_free *= 1 - max(_weight(c) for c in group)
+        scores[status] = round(1 - doubt_free, 3)
+    return scores
 
 
 def combine(claims: list[dict]) -> dict:
-    """One verdict for a player and kind from claims by different sources.
+    """One verdict for a player and kind from all claims (audit V8).
 
-    Confidence = 1 - product of (1 - reliability) over independent sources, where
-    a source is an outlet and a syndicated headline (same title_key) counts once.
-    FPL's own status, when present, decides the status.
+    - Evidence is clustered: an outlet's articles, a syndicated headline and a
+      repeated quote each count once (`clusters`).
+    - Each status gets its own score (`status_scores`); the verdict's
+      `confidence` is its status's score, a heuristic, not a probability.
+    - The status is FPL's own when FPL has one (official). A newer, confirmed
+      report that says otherwise is not dropped silently: it is returned as
+      `newer_than_official` for the brief's safety check.
+    - Without FPL: the newest confirmed report, if it is newer than every report
+      of a different status; otherwise the highest score (ties: the newest).
+    - `contradiction` stays set while conflicting statuses are unresolved, that
+      is, unless the newest report is confirmed (or FPL's) and strictly newer than
+      every report it conflicts with.
     """
-    independent = {}
-    for claim in sorted(claims, key=lambda c: c["published_at"] or datetime.min.replace(tzinfo=UTC), reverse=True):
-        key = (claim["source"], claim["title_key"]) if claim["source"] != "fpl" else ("fpl", "")
-        if claim["title_key"] in {k[1] for k in independent if k[0] != claim["source"]}:
-            continue   # the same headline from another feed: not independent
-        independent.setdefault(key, claim)
-    chosen = list(independent.values())
-    official = [c for c in chosen if c["source"] == "fpl"]
-    latest = official[0] if official else chosen[0]
-    statuses = {c["status"] for c in chosen}
-    doubt_free = 1.0
-    for claim in chosen:
-        weight = float(claim["credibility"]) * (1.0 if claim["confirmed"] else 0.6)
-        doubt_free *= 1 - weight
+    ordered = sorted(claims, key=_when, reverse=True)
+    scores = status_scores(ordered)
+    official = [c for c in ordered if c["source"] == "fpl"]
+    newest_confirmed = next((c for c in ordered if c["confirmed"] or c["source"] == "fpl"), None)
+    newer_than_official = None
+    if official:
+        status = official[0]["status"]
+        newer = [c for c in ordered if c["source"] != "fpl" and c["confirmed"] and c["status"] != status
+                 and _when(c) > _when(official[0])]
+        if newer:
+            newer_than_official = {"status": newer[0]["status"], "source": newer[0]["source"],
+                                   "quote": newer[0]["quote"], "url": newer[0]["url"],
+                                   "published_at": newer[0]["published_at"]}
+    elif newest_confirmed is not None and all(_when(newest_confirmed) > _when(c) for c in ordered
+                                              if c["status"] != newest_confirmed["status"]):
+        status = newest_confirmed["status"]
+    else:
+        status = max(scores, key=lambda s: (scores[s], max(_when(c) for c in ordered if c["status"] == s)))
+    conflicting = [c for c in ordered if (c["status"], status) in CONFLICTS
+                   or any((c["status"], d["status"]) in CONFLICTS for d in ordered)]
+    resolved = bool(conflicting) and ordered[0] is newest_confirmed and all(
+        _when(ordered[0]) > _when(c) for c in conflicting if c["status"] != ordered[0]["status"])
+    latest_of_status = next(c for c in ordered if c["status"] == status)
+    evidence = [c for c in ordered if c["status"] == status] + [c for c in ordered if c["status"] != status]
     return {
-        "status": latest["status"], "expected_return": latest["expected_return"],
-        "confidence": round(1 - doubt_free, 3), "sources": sorted({c["source"] for c in chosen}),
-        "official": bool(official), "contradiction": any((a, b) in CONFLICTS for a in statuses for b in statuses),
-        "evidence": [{"source": c["source"], "url": c["url"], "quote": c["quote"],
-                      "published_at": c["published_at"]} for c in chosen[:5]],
+        "status": status, "expected_return": latest_of_status["expected_return"],
+        "confidence": scores[status], "confidence_kind": SCORE_KIND, "scores": scores,
+        "independent_sources": len(clusters([c for c in ordered if c["status"] == status])),
+        "sources": sorted({c["source"] for c in ordered}),
+        "official": bool(official), "confirmed": any(c["confirmed"] or c["source"] == "fpl"
+                                                     for c in ordered if c["status"] == status),
+        "contradiction": bool(conflicting) and not resolved,
+        "newer_than_official": newer_than_official,
+        "evidence": [{"source": c["source"], "url": c["url"], "quote": c["quote"], "status": c["status"],
+                      "published_at": c["published_at"]} for c in evidence[:5]],
     }
 
 

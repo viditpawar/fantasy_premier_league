@@ -348,7 +348,9 @@ def news(conn, season: str, champion_step: dict, incoming_codes: list[int]) -> d
                          f"from {', '.join(s['sources'])}")
         elif s["contradiction"]:
             flags.append(f"{s['name']}: sources contradict each other on {s['kind']}")
-    items = [{"player": s["name"], "kind": s["kind"], "status": s["status"], "confidence": s["confidence"],
+    items = [{"player": s["name"], "player_code": s["player_code"], "kind": s["kind"], "status": s["status"],
+              "confidence": s["confidence"], "confidence_kind": s.get("confidence_kind"),
+              "confirmed": s.get("confirmed", False), "newer_than_official": s.get("newer_than_official"),
               "official": s["official"], "sources": s["sources"], "contradiction": s["contradiction"],
               "expected_return": s["expected_return"].isoformat() if s["expected_return"] else None,
               "quote": s["evidence"][0]["quote"], "url": s["evidence"][0]["url"]} for s in signals]
@@ -380,7 +382,30 @@ def minutes(conn, season: str, target: int, champion_step: dict) -> dict:
     return step("warn" if flags else "ok", summary, players=table, flags=flags)
 
 
-def verify(context: dict, champion_step: dict, now: datetime) -> dict:
+def confirmed_absences(news_step: dict | None, codes: dict[int, str]) -> list[str]:
+    """Players in `codes` that credible, confirmed, uncontradicted news says will miss the match (audit V10).
+
+    A confirmed "out" counts when the club, the manager or the player is quoted
+    by a reliable outlet (extract.validate) and nothing unresolved contradicts
+    it, or when such a report is newer than FPL's own status. Uncertain news
+    stays a warning in the news step; the champion's forecast is not changed.
+    """
+    found = []
+    for item in (news_step or {}).get("signals", []):
+        code = item.get("player_code")
+        if code not in codes:
+            continue
+        newer = item.get("newer_than_official") or {}
+        if item["status"] == "out" and item.get("confirmed") and not item.get("official") and not item["contradiction"]:
+            found.append(f"{codes[code]} is reported out ({item['kind']}; {', '.join(item['sources'])}: "
+                         f"\"{item.get('quote', '')[:120]}\")")
+        elif newer.get("status") == "out":
+            found.append(f"{codes[code]}: a report newer than FPL's status says out ({newer.get('source')}: "
+                         f"\"{str(newer.get('quote', ''))[:120]}\")")
+    return found
+
+
+def verify(context: dict, champion_step: dict, now: datetime, news_step: dict | None = None) -> dict:
     """Legality and safety of the recommendation. Any failure blocks the brief."""
     failures, warnings = [], []
     squad = champion_step["squad"]
@@ -425,6 +450,12 @@ def verify(context: dict, champion_step: dict, now: datetime) -> dict:
         if (player.get("evidence") or {}).get("supported") is False:
             failures.append(f"{m['player_in']} fails the evidence check.")
     warnings.extend(champion_step.get("fixture_warnings", []))
+    at_risk = {p["player_code"]: p["player"] for p in champion_step["starters"]}
+    at_risk.update({by_id[m["in_id"]]["player_code"]: m["player_in"] for m in champion_step["moves"]
+                    if m["in_id"] in by_id and by_id[m["in_id"]].get("player_code") is not None})
+    for absence in confirmed_absences(news_step, at_risk):
+        failures.append(f"Confirmed news: {absence}. Rerun with him out (the what-if for him in this brief, "
+                        "or set him out in the state file) before acting.")
     deadline = datetime.fromisoformat(context["deadline"])
     if deadline <= now:
         failures.append("The deadline has passed.")
@@ -500,7 +531,7 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     run("market", market, conn, season, target, deadline, chosen)
     run("news", news, conn, season, chosen, incoming)
     run("minutes", minutes, conn, season, target, chosen)
-    run("verify", verify, context, chosen, now)
+    run("verify", verify, context, chosen, now, steps.get("news"))
     if sensitivity:
         from .sensitivity import what_if
 
