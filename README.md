@@ -13,7 +13,7 @@ Built with **Next.js, React, TypeScript and Python**, backed by your own **Postg
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-183d2a?style=flat-square)
 ![React 19](https://img.shields.io/badge/React-19-183d2a?style=flat-square)
 
-![FPL Nexus overview](docs/assets/cockpit-overview.png)
+![FPL Nexus match odds page: result and clean-sheet chances for the next gameweek](docs/assets/nexus-match-odds.png)
 
 [Explore the workspace](#the-workspace) · [Get started](#get-started) · [Run the advisor](#the-transfer-advisor) · [Points model](#the-points-model) · [Deploy](#deployment) · [Documentation](#documentation)
 
@@ -506,7 +506,7 @@ Warnings and failures appear as annotations on the workflow run and in the next 
 
 Parameter selection uses the season before the held-out test: with data from 2021-22 to 2026-27, training through 2023-24, validation on 2024-25 and testing on 2025-26. The current season is a monitoring check, not a tuning set. Older historical tests have been inspected during development, so future saved forecasts remain the strongest independent check. Archive fixture lists and reconstructed deadlines are not a complete archive of what managers knew at every deadline.
 
-The [model audit](docs/model-audit.md) covers the repaired data, measured results and remaining limits. The [GW8 investigation](docs/gameweek-8-review.md) explains the model checks and bench-review fixes.
+The [model audit](docs/model-audit.md) covers the repaired data, measured results and remaining limits.
 
 ## The match model (FPL Nexus, in shadow)
 
@@ -834,7 +834,10 @@ docs/                   Workflow guides, model and advisor audits
 - [Planning, watchlists and snapshot exports](docs/planning.md)
 - [Advisor constraints and state format](docs/advisor-audit.md)
 - [Model audit: data repairs, results and limits](docs/model-audit.md)
-- [GW8 review and model limitations](docs/gameweek-8-review.md)
+- [Model evaluation: metrics, promotion policy and the experiment record](docs/model-evaluation.md)
+- [Data sources and licensing](docs/data-sources.md)
+- [Gameweek decision engine](docs/decision-engine.md)
+- [Blueprint gap analysis](docs/nexus-gap-analysis.md)
 - [Official Fantasy Premier League help](https://fantasy.premierleague.com/help/faqs)
 
 Historical data comes from the community-maintained [vaastav/Fantasy-Premier-League archive](https://github.com/vaastav/Fantasy-Premier-League). Current-season data comes from the official FPL API. Source availability, schedules and scoring corrections can change.
