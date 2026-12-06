@@ -58,7 +58,7 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/nexus` | FPL Nexus projections: expected points, simulated ranges, haul and blank chances, next six gameweeks, side by side with the current model and FPL's own forecast (shadow) |
 | `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements, the call each challenger would make through the same rules, and an optional critique |
 | `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks, with bookmaker odds beside them once published |
-| `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance; each club's XI changes and substitution habits |
+| `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance; each club's coach, XI changes and substitution habits, split at a recorded change of coach |
 | `/nexus/profiles` | Similar players (groups and the five nearest by per-90 numbers) and unusual finishing for players and clubs; similar players also on each player page |
 | `/nexus/news` | Stored headlines and combined availability signals per player, with quotes, sources and confidence |
 | `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
@@ -130,7 +130,7 @@ DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host
 FPL_TEAM_ID=<your-entry-id>
 ```
 
-Optionally add `FOOTBALL_DATA_API_KEY=<key>` (a free football-data.org registration) for the Champions League calendar; everything else works without it.
+Optionally add `FOOTBALL_DATA_API_KEY=<key>` (a free football-data.org registration) for the Champions League calendar and each club's coach (`python -m fpl_nexus.ingest.coaches`); everything else works without it.
 
 Use your Supabase **session pooler** connection details. The application also accepts `SUPABASE_DATABASE_URL`, but **`DATABASE_URL` takes precedence** when both are set. A leftover localhost URL will still select the local database.
 

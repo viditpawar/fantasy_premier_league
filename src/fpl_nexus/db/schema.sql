@@ -397,6 +397,17 @@ CREATE TABLE IF NOT EXISTS club_rotation (
     computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (season, team_id)
 );
+-- Coach regimes (audit R12, models/rotation.py): the current coach from
+-- `club_coaches` and, when a change was observed, the same figures over the
+-- matches played after it. Additive columns; older rows keep nulls.
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS coach TEXT;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS coach_change_after TIMESTAMPTZ;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS coach_change_by TIMESTAMPTZ;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS regime_matches INT;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS regime_changes_per_match NUMERIC;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS regime_early_off_share NUMERIC;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS regime_subs_per_match NUMERIC;
+ALTER TABLE club_rotation ADD COLUMN IF NOT EXISTS ambiguous_matches INT;
 
 -- Transfer flow for a future price-change model: FPL's running transfer totals
 -- for the gameweek, for the ~150 players moving most at each ingest.
@@ -913,11 +924,26 @@ CREATE TABLE IF NOT EXISTS ledger_history (
     PRIMARY KEY (season, deadline_gw, source, player_code, generated_at)
 );
 
+-- Each Premier League club's head coach as football-data.org names him, one
+-- row per club per run (audit R12, ingest/coaches.py). The free tier gives no
+-- appointment dates, so a change is only known to lie between the last
+-- observation of one coach and the first of the next. Collection began on
+-- 6 December 2026; earlier changes are not recorded.
+CREATE TABLE IF NOT EXISTS club_coaches (
+    season TEXT NOT NULL,
+    club_code INT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    coach_id INT,
+    coach_name TEXT,
+    source TEXT NOT NULL DEFAULT 'football-data.org',
+    PRIMARY KEY (season, club_code, observed_at)
+);
+
 DO $$
 DECLARE
     t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history'] LOOP
+    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches'] LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %I', t);
         EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I '
                        'FOR EACH ROW EXECUTE FUNCTION forbid_change()', t);
@@ -926,7 +952,7 @@ BEGIN
                        'FOR EACH STATEMENT EXECUTE FUNCTION forbid_change()', t);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history'] LOOP
+        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches'] LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);

@@ -54,11 +54,35 @@ Every source is free. Each entry says what it gives, whether it is deadline-safe
 
 ## football-data.org (free key, in use from 6 December 2026)
 
-- **What:** Champions League matches involving Premier League clubs, 2023-24 onward (`python -m fpl_nexus.ingest.calendar`, table `club_matches`). The free tier serves 12 competitions at 10 requests a minute; the client follows the API's throttling headers.
+- **What:**
+  - Champions League matches involving Premier League clubs, 2023-24 onward (`python -m fpl_nexus.ingest.calendar`, table `club_matches`);
+  - each club's current head coach, from 6 December 2026 (`python -m fpl_nexus.ingest.coaches`, table `club_coaches`, append-only, one row per club per run; a stage of both pipelines, skipped without the key).
+- **Free tier, as listed for this key on 6 December 2026:** the Premier League, Championship, Bundesliga, Serie A, La Liga, Ligue 1, Eredivisie, Primeira Liga, Brazil's Série A, the Champions League, the World Cup and the European Championship, at 10 requests a minute. The client follows the API's throttling headers.
 - **Key:** a free registration; the key goes in `.env` as `FOOTBALL_DATA_API_KEY` and is never committed. Without it the command skips itself.
 - **Matching:** clubs are matched to FPL's club codes through each season's Premier League matches (kickoff and pairing), not by hand; every season matched all 20 clubs.
-- **Gaps:** seasons before 2023-24, the Europa League, the Conference League and the domestic cups are not in the free tier, and there are no player minutes. Clubs in the other European competitions therefore look like clubs without Europe.
-- **Use:** congestion features for the minutes model were tested under a fixed rule (D4, `docs/nexus-roadmap.md`) and rejected on 6 December 2026; the calendar is still collected for a later test, and nothing uses it.
+- **Gaps:**
+  - seasons before 2023-24, the Europa League, the Conference League and the domestic cups are not in the free tier, and there are no player minutes. Clubs in the other European competitions therefore look like clubs without Europe;
+  - free-tier match details have no line-ups, formations, goals, substitutions or bookings (checked 6 December 2026);
+  - a coach comes with an empty contract (no start or end date), so the source gives no appointment dates and no history. A change is known only to lie between two runs.
+- **Use:**
+  - congestion features for the minutes model were tested under a fixed rule (D4, `docs/nexus-roadmap.md`) and rejected on 6 December 2026; the calendar is still collected for a later test, and nothing uses it;
+  - coaches name each club on `/nexus/minutes`, and split its rotation profile when a new coach is recorded (descriptive; no model reads it).
+- **Runs:** the key is not in GitHub Actions, so both commands run only on this laptop (the deadline pipeline records coaches each time it runs). Adding the key as an Actions secret would make the record daily; that is the owner's choice.
+
+## Investigated for audit R12 (6 December 2026)
+
+The brief asked for free, legally accessible sources of other football information. Each was checked; what could not be had for free is kept as a known limitation, and nothing is filled in by guesswork.
+
+| Information | Free, permitted source | Outcome |
+| --- | --- | --- |
+| Europa League, Conference League | None found: not in football-data.org's free tier; openfootball has no 2026-27 folder, and its 2025-26 one holds only these competitions' qualifying rounds | Limitation: those clubs look like clubs without Europe |
+| FA Cup, EFL Cup | None found: not in football-data.org's free tier; openfootball has no domestic cups | Limitation: a cup match between league rounds is invisible |
+| International fixtures | football-data.org: World Cup and European Championship tournaments only, no qualifiers or friendlies | Not integrated: no international window this season is covered |
+| Player appearances outside the league | None free and licensed | Limitation: non-league minutes are unknown |
+| Actual formations and tactical positions | Not in the FPL API; not in football-data.org's free match details | Not available |
+| Manager changes | football-data.org's current coach per club (no dates) | In use from 6 December 2026: `club_coaches`; rotation profiles split at a recorded change |
+| Player transfers between clubs | FPL: every match row belongs to a fixture, so a January move shows in the history; `bootstrap-static` gives the current club | Already covered |
+| Penalty and set-piece duties | FPL's set-piece order | Already collected: `player_snapshots` from 6 December 2026 (the archive keeps only an end-of-season value, which would leak) |
 
 ## Not used, and why
 
@@ -74,4 +98,5 @@ Every source is free. Each entry says what it gives, whether it is deadline-safe
 ## Not reconstructible
 
 - **Team news, penalty order and price-change pressure before 6 December 2026.** Snapshots start then, so news-based models can be validated only on later gameweeks.
+- **Coach changes before 6 December 2026**, and the exact date of any later one: the free source gives the current coach only.
 - **Confirmed line-ups:** they arrive about an hour before kickoff, after the FPL deadline.

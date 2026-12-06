@@ -69,6 +69,7 @@ def train_stages(if_stale: bool) -> list[Stage]:
         Stage("ensemble_ledger", ("fpl_nexus.models.ensemble", "predict", "--save"), depends=("nexus_ledger",),
               timeout_minutes=25, note="shadow forecast to the ledger"),
         Stage("starts", ("fpl_nexus.models.starts", "publish"), note="start chances (ledger + website)"),
+        Stage("coaches", ("fpl_nexus.ingest.coaches",), retries=1, note="football-data.org; skipped without a key"),
         Stage("rotation", ("fpl_nexus.models.rotation", "publish")),
         Stage("prices", ("fpl_nexus.models.prices", "publish"), timeout_minutes=15),
         Stage("profiles", ("fpl_nexus.models.profiles", "publish"), timeout_minutes=15),
@@ -98,6 +99,9 @@ def deadline_stages(state: str | None, critique: bool = False) -> list[Stage]:
         Stage("ensemble_ledger", ("fpl_nexus.models.ensemble", "predict", "--save"), depends=("nexus_ledger",),
               timeout_minutes=25),
         Stage("starts", ("fpl_nexus.models.starts", "publish"), depends=("ingest",)),
+        Stage("coaches", ("fpl_nexus.ingest.coaches",), depends=("ingest",), retries=1,
+              note="football-data.org; skipped without a key"),
+        Stage("rotation", ("fpl_nexus.models.rotation", "publish"), depends=("ingest",)),
         Stage("brief", brief, mandatory=True, depends=("champion",), timeout_minutes=20,
               note="decision, checks and verification, saved"),
     ]

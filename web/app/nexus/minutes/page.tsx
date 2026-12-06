@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getWorkspace } from "@/lib/workspace";
 import { getLatestGameweek, getSquadCodes } from "@/lib/queries";
 import { getClubRotation, getStartChances, type StartChance } from "@/lib/nexus-queries";
-import { POSITIONS, percent, startBand } from "@/lib/nexus";
+import { POSITIONS, coachNote, percent, startBand } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { PlayerKit } from "@/components/PlayerKit";
 
@@ -113,7 +113,7 @@ export default async function MinutesPage(props: PageProps<"/nexus/minutes">) {
           <caption className="sr-only">Starting XI changes and substitutions per club this season</caption>
           <thead><tr><th>Club</th><th className="num">Matches</th><th className="num">XI changes</th><th className="num">Last 5</th><th className="num nx-hide-sm">Players started</th><th className="num nx-hide-sm">Off before 70&apos;</th><th className="num nx-hide-sm">Subs used</th></tr></thead>
           <tbody>{rotation.map((club) => <tr key={club.team}>
-            <td><span className="nx-player"><PlayerKit code={club.teamCode} className="h-7 w-7 shrink-0" /><strong>{club.team}</strong></span></td>
+            <td><span className="nx-player"><PlayerKit code={club.teamCode} className="h-7 w-7 shrink-0" /><span><strong>{club.team}</strong>{club.coach && <small>{club.coach}{club.regime ? ` · new, ${coachNote(club.regime, formatWhen(club.regime.by))}` : ""}</small>}</span></span></td>
             <td className="num">{club.matches}</td>
             <td className="num"><span className="nx-points">{club.changesPerMatch?.toFixed(1) ?? "-"}</span></td>
             <td className="num">{club.changesRecent?.toFixed(1) ?? "-"}</td>
@@ -123,7 +123,7 @@ export default async function MinutesPage(props: PageProps<"/nexus/minutes">) {
           </tr>)}</tbody>
         </table>
       </div>
-      <p className="workspace-footnote mt-3">XI changes: starters who did not start the club&apos;s previous league match, averaged over the season and over the last 5. Cup matches are not in FPL&apos;s data, so a cup game in between does not count. Off before 70&apos;: the share of starters substituted before 70 minutes. Updated {formatWhen(rotation[0].computedAt)}.</p>
+      <p className="workspace-footnote mt-3">XI changes: starters who did not start the club&apos;s previous league match, averaged over the season and over the last 5. Cup matches are not in FPL&apos;s data, so a cup game in between does not count. Off before 70&apos;: the share of starters substituted before 70 minutes. Coaches as football-data.org names them, recorded from 6 Dec 2026; a change before then is not recorded, so a club&apos;s season figures can mix coaches. A coach marked new arrived between two records; his own figures count only matches after he was first recorded. Updated {formatWhen(rotation[0].computedAt)}.</p>
     </section>}
   </main>;
 }

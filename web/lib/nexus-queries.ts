@@ -361,12 +361,16 @@ export interface ClubRotation {
   earlyOffShare: number | null;
   subsPerMatch: number | null;
   computedAt: string;
+  /** The current coach as football-data.org names him (recorded from 6 Dec 2026); null before the first record. */
+  coach: string | null;
+  /** When a different coach was recorded before him: the window his arrival lies in, and his figures since. */
+  regime: { after: string; by: string; matches: number; changesPerMatch: number | null; earlyOffShare: number | null; subsPerMatch: number | null; ambiguous: number } | null;
 }
 
 /** Each club's line-up changes and substitution habits this season (descriptive, from finished league matches). */
 export async function getClubRotation(sb: SupabaseClient, season: string): Promise<ClubRotation[]> {
   const [{ data: rows }, { data: teams }] = await Promise.all([
-    sb.from("club_rotation").select("team_id, matches, changes_per_match, changes_recent, players_started, early_off_share, subs_per_match, computed_at").eq("season", season),
+    sb.from("club_rotation").select("team_id, matches, changes_per_match, changes_recent, players_started, early_off_share, subs_per_match, computed_at, coach, coach_change_after, coach_change_by, regime_matches, regime_changes_per_match, regime_early_off_share, regime_subs_per_match, ambiguous_matches").eq("season", season),
     sb.from("teams").select("id, short_name, code").eq("season", season),
   ]);
   const byId = new Map((teams ?? []).map((team) => [team.id as number, team]));
@@ -376,6 +380,12 @@ export async function getClubRotation(sb: SupabaseClient, season: string): Promi
       team: team.short_name as string, teamCode: team.code as number, matches: row.matches as number,
       changesPerMatch: num(row.changes_per_match), changesRecent: num(row.changes_recent), playersStarted: num(row.players_started),
       earlyOffShare: num(row.early_off_share), subsPerMatch: num(row.subs_per_match), computedAt: row.computed_at as string,
+      coach: (row.coach as string | null) ?? null,
+      regime: row.coach_change_by ? {
+        after: row.coach_change_after as string, by: row.coach_change_by as string, matches: (row.regime_matches as number | null) ?? 0,
+        changesPerMatch: num(row.regime_changes_per_match), earlyOffShare: num(row.regime_early_off_share),
+        subsPerMatch: num(row.regime_subs_per_match), ambiguous: (row.ambiguous_matches as number | null) ?? 0,
+      } : null,
     }] : [];
   }).sort((a, b) => (b.changesPerMatch ?? 0) - (a.changesPerMatch ?? 0));
 }

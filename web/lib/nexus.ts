@@ -131,6 +131,14 @@ export function matchBrier(rows: Array<MatchForecastRow & { result: "H" | "D" | 
   return { matches: rows.length, model, flat };
 }
 
+/** A new coach's own record: matches since he was first recorded, with his XI changes when he has any. */
+export function coachNote(regime: { matches: number; changesPerMatch: number | null }, firstRecorded: string): string {
+  const since = `first recorded ${firstRecorded}`;
+  if (!regime.matches) return `${since}, no matches since`;
+  const changes = regime.changesPerMatch == null ? "" : `, ${regime.changesPerMatch.toFixed(1)} XI changes a match`;
+  return `${since}: ${regime.matches} match${regime.matches === 1 ? "" : "es"}${changes}`;
+}
+
 export function percent(value: number | null | undefined, digits = 0): string {
   return value == null || Number.isNaN(value) ? "-" : `${(value * 100).toFixed(digits)}%`;
 }
