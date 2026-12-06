@@ -31,8 +31,10 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
+import textwrap
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -110,11 +112,15 @@ def run_stage(stage: Stage, runner=subprocess.run, log=print) -> dict:
     attempts, status, error = 0, "failed", ""
     for attempts in range(1, stage.retries + 2):
         try:
-            done = runner([sys.executable, "-m", *stage.args], capture_output=True, text=True,
-                          timeout=stage.timeout_minutes * 60, env={**os.environ, **stage.env})
+            done = runner([sys.executable, "-m", *stage.args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=stage.timeout_minutes * 60,
+                          env={**os.environ, "PYTHONIOENCODING": "utf-8", **stage.env})
         except subprocess.TimeoutExpired:
             status, error = "timeout", f"no result after {stage.timeout_minutes} minutes"
             continue
+        output = "\n".join(part.rstrip() for part in (done.stdout, done.stderr) if part and part.strip())
+        if output:
+            log(textwrap.indent(output, "    | "))     # the stage's own report stays in the run log
         if done.returncode == 0:
             status, error = "ok", ""
             break
@@ -274,7 +280,14 @@ def run(conn_factory, pipeline: str, stages: list[Stage], *, season: str, force:
             conn.commit()
 
     log(f"Pipeline {pipeline} ({run_id}): {len(stages)} stages")
-    results = run_all(stages, record, runner, log)
+    try:
+        results = run_all(stages, record, runner, log)
+    except BaseException as exc:      # interrupted, cancelled or timed out: never leave the run marked active
+        with conn_factory() as conn:
+            conn.execute("update pipeline_runs set finished_at = %s, status = 'failed', detail = %s where run_id = %s",
+                         (datetime.now(UTC), json.dumps({"interrupted": type(exc).__name__}), run_id))
+            conn.commit()
+        raise
     status = outcome(results)
     with conn_factory() as conn:
         try:
@@ -314,6 +327,8 @@ def main() -> None:
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # A cancelled or timed-out CI job sends SIGTERM: exit through `run`, which closes the run as failed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     from fpl_nexus.config import current_season
     from fpl_nexus.db.connection import get_connection
 

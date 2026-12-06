@@ -434,6 +434,19 @@ The blueprint lists market-implied probabilities as a data source. Bookmaker pri
   | `ensemble` | 4.404 → 4.512 | 2,723 → 2,765 | 6.46 / 6.58 (was 6.11 / 6.50) |
 
   This season (GW1-13), the ensemble's top five is 4.93 against learned's 4.44; in 2025-26 it is 4.39 against 4.54. The odds are the first new information to move the top of the ranking. The 2025-26 gap remains, so the ledger's live weeks decide next.
+- **Rerun against the A4 champion (6 December 2026, audit V4): still no switch.** The tables above used champion forecasts cached before A4 (served bans skipped in the history). With every frame rebuilt and fingerprinted:
+
+  | Both seasons | Top five | Replay points | Average error 2025-26 / 2026-27 |
+  | --- | --- | --- | --- |
+  | `learned` (A4) | **4.486** | 2,769 | 0.976 / 1.157 |
+  | `nexus` with odds | 4.464 | 2,767 | **0.963** / 1.160 |
+  | `blend` with odds | 4.409 | **2,885** | 0.967 / 1.154 |
+  | `ensemble` with odds | 4.439 | 2,827 | 0.968 / **1.152** |
+
+  - A4 changed the champion and the history features every source shares: the replay's minutes bar for purchases and the form and season baselines. Nexus's own forecasts are unchanged.
+  - Scoring the same tables with the old lineup code and with the shared FPL rules (audit V5) gives identical points in every week of both seasons and every source, so the shared rules play no part in these differences.
+  - Every challenger fails the top five: the ensemble by 0.047, not 0.002. Nexus now also fails on replay points (2,767 against 2,769).
+  - The ensemble's settings were chosen on 2023-25 with the pre-A4 history features. They were not chosen again: that would be a second tuning pass, and the live ledger is the clean test.
 
 ## Start model (plan fixed 6 December 2026, before any run)
 
@@ -689,7 +702,7 @@ The blueprint lists an LSTM or Temporal Fusion Transformer as an optional experi
 | MAE, regular starters | 2.295 | 2.298 |
 | Pooled top five per position | 4.535 | 4.370 |
 
-The error test passes (slightly better overall, level on regulars) but the top-five test fails: the GRU's top five is 0.165 points lower (95% interval −0.382 to +0.037). It ranks the best players worse, which is what decisions use. The learned forecasts are the cached phase 5 ones, from before A4; the current champion is a little more accurate, so the comparison, if anything, favours the GRU. Not used anywhere; `python -m fpl_nexus.evaluate.sequence run` reproduces it (report `data/models/sequence-experiment.json`). Torch is needed only for this experiment and is not a project dependency.
+The error test passes (slightly better overall, level on regulars) but the top-five test fails: the GRU's top five is 0.165 points lower (95% interval −0.382 to +0.037). It ranks the best players worse, which is what decisions use. The learned forecasts were the cached phase 5 ones, from before A4. Re-judged on 6 December against the A4 champion, with the GRU's saved forecasts and the same rule, it is still rejected: MAE 0.9691 against 0.9755, top five 4.37 against 4.479 (95% interval −0.364 to +0.132). Not used anywhere; `python -m fpl_nexus.evaluate.sequence run` reproduces it (report `data/models/sequence-experiment.json`). Torch is needed only for this experiment and is not a project dependency.
 
 ## Football calendar and congestion (D4; plan fixed 6 December 2026, before any data was fetched for a test)
 

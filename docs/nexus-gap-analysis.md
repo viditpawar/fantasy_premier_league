@@ -28,7 +28,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Champion model | `learned-hgb-v3`: gradient boosting over 40 features, held-out gate, daily retraining | Historically validated, **promoted** | `advisor/learned.py`, `train.yml` |
 | Match model | `match-poisson-odds-v1`: Poisson attack and defence, time decay, promoted clubs, odds blend 0.75 | Historically validated (2025-26 held out) | `models/match.py` |
 | Player model | `nexus-components-v1`: minutes classes, goal and assist shares, clean sheets, saves, defensive contribution, bonus, cards; FPL scoring by season | Historically validated as forecasts; in shadow | `models/components.py`, `models/nexus.py`, `models/scoring.py` |
-| Ensemble | `nexus-ensemble-v1`: boosted trees over learned features plus Nexus components | Backtested; fails the top-five test by 0.002 with odds; in shadow | `models/ensemble.py` |
+| Ensemble | `nexus-ensemble-v1`: boosted trees over learned features plus Nexus components | Backtested; fails the top-five test (4.439 against 4.486 after the A4 rerun; by 0.002 before it); in shadow | `models/ensemble.py` |
 | Simulation | 10,000 correlated gameweeks, BPS bonus with FPL's tie rule, blank and haul chances, captaincy odds | Historically validated (80% interval coverage); in shadow | `simulate/` |
 | Optimization (champion) | MILP squad plans over 4 weeks: transfers, Wildcard, captain, bench, club and budget rules | Tested, **promoted** | `advisor/optimizer.py` |
 | Optimization (challenger) | 1-6 week plans, banked transfers, all four chips, hits, safe/balanced/aggressive modes, legality replay | Season-replayed (D1): +33 planning and +69 chip points over the one-week optimizer, within noise; in shadow | `optimize/`, `evaluate/plan_replay.py` |
@@ -264,7 +264,8 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - Each frame now carries a fingerprint: the model code's hash, the settings, and a digest of the finished results the frame was built from (every season up to its own). A frame without one, or with a different one, is rebuilt. Live points and odds for coming fixtures do not change it.
   - The CI cache can still restore an older entry, but a stale frame inside it is rebuilt.
   - `tests/test_backtest_cache.py`: 4 tests pass.
-  - The comparisons are being rerun against the A4 champion (R1).
+  - Rerun against the A4 champion (R1), with every frame rebuilt: still no switch. The ensemble's top-five gap is 0.047, not 0.002, and the GRU is still rejected. Both runs are in `experiment_log` and `docs/model-evaluation.md`, beside the earlier entries, which are kept.
+  - The old and shared lineup scoring were compared on the same tables: identical in every week. The differences come from A4 itself, which changed the champion and the shared history features.
 
 ### V5. Decision scoring misses Bench Boost, chips that change the squad, hits and validity (P0, confirmed)
 
@@ -315,7 +316,11 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - A deadline run lists every reason it is not ready.
   - `python -m fpl_nexus.pipeline show` prints the latest run.
   - `tests/test_pipeline.py`: 9 tests pass. Two of them run on an isolated Postgres: the manifest is written, a concurrent run is refused, and the public key cannot read the manifest.
-  - Still to do: apply the tables to production and move `train.yml` onto the pipeline command.
+  - The tables were applied to production on 6 Dec, after the isolated test database. Row-level security is on, with no public policy.
+  - `train.yml` now runs one step, `python -m fpl_nexus.pipeline run train`, and the job timeout is 90 minutes. That step replaced 13 `continue-on-error` steps.
+  - Each stage's own output is copied into the run log.
+  - An interrupted, cancelled or timed-out run is closed as failed (SIGTERM is handled), so it cannot block later runs.
+  - Two more tests cover this.
 
 ### V7. Personal strategy is publicly readable (P0, confirmed; fix needs approval)
 
@@ -396,15 +401,15 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V1 | P0 | Start chances deleted on publish | Fixed 6 Dec: `minutes_forecasts` ledger (append-only trigger), migration tested on an isolated Postgres, applied; GW15 recorded |
 | V2 | P0 | Odds overwritten; inferred timing treated as observed | Fixed 6 Dec: `odds_snapshots` (append-only), time basis, quality checks, strict selection; timing sensitivity reported |
 | V3 | P0 | Prospective eligibility and unequal samples | Fixed 6 Dec: per-week eligibility (pre-deadline, versioned, 95% coverage), identical samples, missing counted |
-| V4 | P0 | Stale backtest caches (pre-A4 champion) | Fixed 6 Dec: frames fingerprinted by code, settings and results; comparisons rerunning (R1) |
+| V4 | P0 | Stale backtest caches (pre-A4 champion) | Fixed 6 Dec: frames fingerprinted by code, settings and results; comparisons rerun (R1) |
 | V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Fixed 6 Dec: shared FPL rules, gross/hit/net, regrets, blocked and squad-chip briefs unavailable, options scored |
-| V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Implemented 6 Dec: manifest, mandatory stages, deadline readiness; production tables and the workflow switch pending |
+| V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Fixed 6 Dec: manifest (applied to production), mandatory stages, deadline readiness; the train workflow runs through it |
 | V7 | P0 | Personal strategy publicly readable | Proposal; needs approval |
 | V8 | P1 | News evidence independence and contradictions | Fixed 6 Dec: evidence clusters, a score per status (heuristic), contradictions kept, newer reports flagged |
 | V9 | P1 | Claim-level RAG grounding | Open |
 | V10 | P1 | Confirmed news only warns | Fixed 6 Dec: a confirmed out for a starter or incoming player blocks the brief until it is rerun |
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
-| R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Open (after V4) |
+| R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |
 | R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Open |
 | R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Open |
 | R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |

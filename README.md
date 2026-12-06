@@ -357,7 +357,7 @@ python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
   - the quote is word for word in the text, with words that support the status;
   - the quote is not an instruction.
   Sentences that try to instruct the model are removed before it reads anything.
-- **Credibility:** claims are combined per player from independent sources (one syndicated headline counts once). FPL's own status decides the status, and contradictions are flagged rather than resolved.
+- **Credibility:** claims are combined per player. An outlet's several articles, one syndicated headline and one quote repeated by other outlets each count once. Every status (out, doubt, available, back) gets its own evidence score from the outlets' reliability, so a report that disagrees never adds to it. The score is a heuristic, not a probability. FPL's own status decides. A newer confirmed report that disagrees with it is flagged, not dropped. Contradictions stay flagged until a confirmed report newer than all of them settles them.
 - **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status. Every claim in the answer must cite `[n]` or `[FPL]`. An answer citing evidence that does not exist is rejected. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
 - **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
 
@@ -389,7 +389,35 @@ One run gathers the champion's recommendation (transfers, XI, captain, chips) an
 - start chances;
 - a legality check.
 
-Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+Only the champion decides. The other steps raise flags. The brief is blocked by a failed legality check, or by a confirmed, uncontradicted report that a recommended starter or incoming player is out (including one newer than FPL's status), until it is rerun with him out. Uncertain news stays a warning. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+
+### Deadline readiness (one command)
+
+```bash
+python -m fpl_nexus.pipeline run deadline --state current-state.json [--critique]
+python -m fpl_nexus.pipeline show        # the latest runs, stage by stage
+```
+
+This runs everything a deadline decision needs, in order, each stage in its own process with a timeout and a retry limit:
+- the database schema (additive migrations only);
+- FPL ingest;
+- bookmaker odds;
+- news collection and extraction;
+- the champion's predictions;
+- the shadow forecasts for the ledger;
+- start chances;
+- the saved, verified brief.
+
+The schema, ingest, champion and brief stages are mandatory. If one fails, the stages that need it are skipped and the run fails. Every run and stage is recorded in `pipeline_runs` and `pipeline_stages`, which are not publicly readable. A second run while one is active is refused.
+
+The run ends with **READY** or a **NOT READY** list. The list names every problem:
+- a failed stage;
+- a brief that is not ready;
+- FPL data more than 6 hours old;
+- odds for the round not yet observed before the deadline;
+- a ledger source with no forecast.
+
+The training workflow runs its own stages the same way (`python -m fpl_nexus.pipeline run train`), so a failed optional step shows as a warning on the run instead of a silent green tick.
 
 ### Differential strategy (optional)
 
@@ -497,7 +525,7 @@ python -m fpl_nexus.evaluate.ablation news   # does stored news improve start ch
 
 The training workflow runs the monitor daily. It stores three things:
 - each ledger source's score for every finished gameweek;
-- the decision ledger: the last brief before each deadline, scored with automatic substitutions, against the best XI the same 15 could have fielded (regret);
+- the decision ledger: the last valid brief before each deadline, scored by FPL's rules (automatic substitutions, vice-captain, Triple Captain, Bench Boost, hit costs). It records gross, hit and net points for the recommendation and for what you actually did, plus lineup, captain and transfer regret (hindsight). The roll option and each rejected alternative are scored too. Blocked briefs, and Free Hit and Wildcard weeks, are marked unavailable rather than scored;
 - health checks on freshness, data quality, forecast drift, champion-challenger disagreement and bias.
 
 Warnings and failures appear as annotations on the workflow run and in the next gameweek brief. `/nexus/accuracy` shows the checks; `/nexus/decision` shows the decision ledger.
@@ -676,6 +704,7 @@ Forecasts are cached per season in the model directory, so a rerun takes about a
 - All three fail the top-five test, which carries the most weight: over both seasons, Nexus scores 4.33 per pick, the blend 4.50 and the ensemble 4.40, against 4.51 for the learned model.
 - The gap comes from 2025-26. This season the ensemble beats the learned model on every measure, but 13 gameweeks are too few to decide.
 - **With bookmaker odds in the match model**, the ensemble's pooled top five rose from 4.40 to 4.512, against the learned model's 4.514. It still fails the rule, by 0.002. Replay points are 2,765 against 2,688, and Nexus rose from 4.33 to 4.46. The rule is not relaxed for a near miss, so the live ledger decides next.
+- **Rerun against the A4 champion (audit V4).** Those comparisons had reused champion forecasts cached before the suspension fix. Rebuilt, the learned model's pooled top five is 4.486 and its replay 2,769. The ensemble scores 4.439 and 2,827, the blend 4.409 and 2,885, and Nexus 4.464 and 2,767. Every challenger still fails the top-five test, the ensemble now by 0.047, so there is no switch. Cached forecasts now carry a fingerprint of their code, settings and data, so a stale cache cannot be reused again.
 
 Full tables are in [docs/nexus-roadmap.md](docs/nexus-roadmap.md).
 
@@ -701,7 +730,7 @@ python -m fpl_nexus.evaluate.sequence run            # the GRU sequence model (n
 python -m fpl_nexus.models.calendar check            # the football calendar (needs FOOTBALL_DATA_API_KEY)
 ```
 
-- **Sequence model (GRU), rejected.** A recurrent network over each player's last 8 gameweeks, joined with the learned model's features. On 2025-26 its average error was slightly lower (0.969 against 0.977), but its top five per position was worse (4.37 against 4.535), so it ranks the best players worse and is not used.
+- **Sequence model (GRU), rejected.** A recurrent network over each player's last 8 gameweeks, joined with the learned model's features. On 2025-26 its average error was slightly lower (0.969 against 0.977), but its top five per position was worse (4.37 against 4.535), so it ranks the best players worse and is not used. Re-judged against the A4 champion (4.479), it is still rejected.
 - **Weekly price changes, passed.** From five seasons of weekly prices, ownership and transfers, a boosted-tree model gives each player's chance of a rise or fall in the week after the deadline. On held-out 2024-25 and 2025-26 its log loss was 0.187 and 0.181, against 0.280 and 0.275 for a transfer-threshold rule, with well-calibrated chances. Published daily at `/nexus/prices` (`python -m fpl_nexus.models.prices publish`), as information only.
 - **Football calendar (D4), rejected.** Champions League dates from football-data.org (free key) as congestion features in the minutes model. On the rows next to a European match it helped in 2025-26 but hurt in 2024-25, so the fixed rule rejected it. The calendar is still collected.
 - The full record, with dates and what each was tuned on, is in [docs/model-evaluation.md](docs/model-evaluation.md).

@@ -152,3 +152,26 @@ def test_anon_cannot_read_the_manifest(factory):
             rows = []
         assert rows == []
         conn.rollback()
+
+
+def test_each_stage_report_stays_in_the_run_log():
+    def runner(command, **kwargs):
+        assert kwargs["encoding"] == "utf-8" and kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
+        return SimpleNamespace(returncode=0, stdout="Gate passed: MAE 0.97\n", stderr="")
+
+    lines = []
+    result = pipeline.run_stage(Stage("champion", ("m.champion",), mandatory=True), runner=runner, log=lines.append)
+    assert result["status"] == "ok" and any("Gate passed: MAE 0.97" in line for line in lines)
+
+
+@needs_db
+def test_an_interrupted_run_is_closed_as_failed_and_does_not_block_the_next(factory):
+    def interrupted(command, **kwargs):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        pipeline.run(factory, "train", STAGES, season="2099-00", runner=interrupted, log=lambda *_: None)
+    with factory() as conn:
+        assert conn.execute("select status from pipeline_runs").fetchall() == [("failed",)]
+    runner, _ = fake_runner({})
+    assert pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner, log=lambda *_: None)["status"] == "ok"
