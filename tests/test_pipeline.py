@@ -46,7 +46,7 @@ def test_all_ok():
 
 
 def test_an_optional_failure_degrades_but_does_not_stop_the_champion():
-    runner, calls = fake_runner({"m.odds": ["fail", "fail"]})
+    runner, _ = fake_runner({"m.odds": ["fail", "fail"]})
     results = pipeline.run_all(STAGES, runner=runner, log=lambda *_: None)
     assert results["odds"]["status"] == "failed" and results["odds"]["attempts"] == 2   # retried once
     assert "ValueError: boom" in results["odds"]["error"]
