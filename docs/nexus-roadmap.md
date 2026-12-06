@@ -645,6 +645,21 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - The as-of forecasts reproduce the walk-forward Nexus forecasts (correlation 0.9994 on a sample deadline).
   - **Chip timing is a weakness.** Chips are chosen only once the 4-week horizon reaches the end of their window, so all four land in the last four weeks of each half (GW16-19 and GW35-38), including a Wildcard in GW38. A longer horizon or a season-level chip plan is the next thing to test.
 
+## Position-aware line-up sampling (audit R7; plan fixed 6 December 2026, before the candidate's run)
+
+- **Problem, measured first (diagnosis, nothing changed).** The simulator draws each club's 60-minute appearances by ordered systematic sampling over all outfield players together (keepers apart), so every player keeps his own chance but the mix of positions is left to chance. On 2025-26 (740 club-matches, 400 draws each), the means match what clubs fielded (defenders 3.97 simulated against 3.98 observed, forwards 1.00 against 1.00), but the counts are too spread out:
+  - six or more defenders past 60 minutes: 5.0% of simulated club-matches, 0.7% observed;
+  - no forward past 60 minutes: 20.7% against 13.8%;
+  - eleven or more outfield players past 60 minutes, which cannot happen: 1.9% against 0%;
+  - no keeper past 60 minutes: 2.3% against 0.4%. The keepers are already sampled apart, so this comes from their chances not summing to one; it is reported, not part of this test.
+- **Candidate:** the same sampling within each club and position (defenders, midfielders, forwards separately). Each player still keeps his own chances, so every expected-points forecast is unchanged; only how the positions combine within a draw changes. The 1-59 minute appearances are unchanged.
+- **Measure:** for each position, the total variation distance between the simulated and observed distributions of 60-minute players per club-match, summed over defenders, midfielders and forwards. Seasons: 2024-25, 2025-26 and this season (walk-forward), 400 draws, the same seed.
+- **Adopted only if all hold:**
+  - the summed distance is lower in each of the three seasons;
+  - impossible draws (eleven or more outfield players past 60 minutes) do not increase;
+  - the simulator's points calibration (`python -m fpl_nexus.simulate evaluate`, 2025-26 and this season) does not get worse: 80% interval coverage moves by no more than 1 point, and the blank and haul rate errors do not grow by more than 0.5 points.
+- **Otherwise** the current sampling stays, and the result is recorded either way.
+
 ## Realistic optimizer replay (audit R3; plan fixed 6 December 2026, before any run)
 
 D1 replayed the phase 4 optimizer with a 4-week horizon and no hits. R3 tests the horizon and transfer hits, under the same harness. Every week it plays automatic chips (Wildcard, Free Hit, Bench Boost, Triple Captain, two sets split at GW19). Free transfers roll and bank up to five. Selling prices follow FPL's rule, sold players can be bought back, the budget is the replay's own bank, and blank and double gameweeks come from the fixtures.
