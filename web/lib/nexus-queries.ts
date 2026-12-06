@@ -265,6 +265,7 @@ export interface Brief {
   to_check?: string[];
   steps: Record<string, BriefStep>;
   critique?: { model: string; text: string } | null;
+  debate?: { against: { model: string; text: string } | null; for: { model: string; text: string } | null } | null;
 }
 
 /** The latest saved gameweek brief, with earlier briefs for the same gameweek. */
@@ -480,6 +481,20 @@ export async function getRivalSwings(sb: SupabaseClient, season: string, leagueI
         benched: mine.has(code) && own === 0, net: own - eo / 100 }];
     }),
   };
+}
+
+// --- Experiment log ---------------------------------------------------------------------------------------------
+
+export interface ExperimentEntry { id: number; runOn: string; name: string; tunedOn: string | null; result: string; decision: string; commit: string | null }
+
+/** The append-only experiment log, newest first. */
+export async function getExperimentLog(sb: SupabaseClient, limit = 60): Promise<ExperimentEntry[]> {
+  const { data } = await sb.from("experiment_log").select("id, run_on, name, tuned_on, result, decision, commit_sha")
+    .order("run_on", { ascending: false }).order("id", { ascending: false }).limit(limit);
+  return (data ?? []).map((row) => ({
+    id: row.id as number, runOn: row.run_on as string, name: row.name as string, tunedOn: (row.tuned_on as string | null) ?? null,
+    result: row.result as string, decision: row.decision as string, commit: (row.commit_sha as string | null) ?? null,
+  }));
 }
 
 // --- News ----------------------------------------------------------------------------------------------------

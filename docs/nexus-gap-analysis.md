@@ -50,7 +50,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Penalty and set-piece duties | FPL publishes the current order; snapshots began on 6 Dec 2026 | Deadline-safe history before 6 Dec; any model use (needs history to validate) |
 | Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief; similar players and unusual finishing (`models/profiles.py`) | Whether finishing gaps close is untested (too few flags at the half-season) |
 | Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
-| Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
+| Experiment tracking | JSON reports per run; the append-only `experiment_log` (backfilled from the record table; fixed-rule runs record themselves; shown on `/nexus/accuracy`) | MLflow itself (not needed at this scale) |
 | Mini-league and rank | League standings, top-50 benchmark; top-10k effective ownership after each deadline and rank odds as reports; mini-league rival swings after each deadline, exact (`advisor/field.py`, `/leagues/[id]`) | A pre-deadline EO estimate that passes validation (last week's picks failed, D3); simulated rank odds against a mini-league |
 
 ## 3. Missing

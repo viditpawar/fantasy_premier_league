@@ -387,7 +387,7 @@ One run gathers the champion's recommendation (transfers, XI, captain, chips) an
 - start chances;
 - a legality check.
 
-Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
 
 ### Differential strategy (optional)
 

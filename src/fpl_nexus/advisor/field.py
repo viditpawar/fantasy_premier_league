@@ -290,7 +290,16 @@ def main() -> None:
 
     client = FPLClient()
     if args.command == "validate":
-        print(json.dumps(validate(client, args.gameweek, args.size), indent=2))
+        result = validate(client, args.gameweek, args.size)
+        print(json.dumps(result, indent=2))
+        from fpl_nexus.db.connection import get_connection
+        from fpl_nexus.evaluate.experiments import record
+
+        with get_connection() as conn:
+            record(conn, f"Top-10k EO for GW{args.gameweek} from the previous deadline's picks (D3)",
+                   f"MAE {result['mae']} over {result['players']} players (bound {VALIDATION_MAE})",
+                   "Passed" if result["passed"] else "Failed", detail=result)
+            conn.commit()
         return
     if args.command == "sample":
         result = field(client, args.gameweek, args.size)

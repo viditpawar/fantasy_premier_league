@@ -429,6 +429,21 @@ CREATE TABLE IF NOT EXISTS league_rival_eo (
     PRIMARY KEY (season, league_id, gameweek, player_code)
 );
 
+-- The append-only experiment log: every test, its result and the decision.
+-- Code only inserts; a changed decision is a new row.
+CREATE TABLE IF NOT EXISTS experiment_log (
+    id BIGSERIAL PRIMARY KEY,
+    logged_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    run_on DATE NOT NULL,
+    name TEXT NOT NULL,
+    tuned_on TEXT,
+    result TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    detail JSONB,
+    commit_sha TEXT,
+    source TEXT NOT NULL DEFAULT 'run'
+);
+
 -- Verdicts of fixed historical checks, so pages word their claims by them.
 CREATE TABLE IF NOT EXISTS analysis_checks (
     name TEXT PRIMARY KEY,
@@ -551,7 +566,7 @@ BEGIN
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
             'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
-            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo'])
+            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo', 'experiment_log'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -560,7 +575,7 @@ BEGIN
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
             match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
-            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo TO anon;
+            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo, experiment_log TO anon;
     END IF;
 END $$;
 

@@ -70,10 +70,12 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Top-10k EO for GW14 estimated from the same 500 managers' GW13 picks (D3) | – | Mean absolute error 23.8 against a bound of 5 (75 Free Hits; captaincy moved) | Failed: report only, not used in advice |
 | 6 Dec | Similar players: stat neighbours against price neighbours, second-half points per 90 | – | Closer in all three seasons (1.07-1.35 against 1.13-1.39) | Passed: shown as similar (report) |
 | 6 Dec | Unusual finishing: do flagged gaps close in the second half? | – | 0, 1 and 0 flagged players at GW19 | Untested: flags shown without a forward label |
+| 6 Dec | Sequence model (GRU) on 2025-26 | none (fixed design) | MAE 0.9691 vs 0.977; top five 4.37 vs 4.535 | Rejected |
 
 ## Experiment tracking
 
-- MLflow is not adopted yet. Every evaluation writes a JSON report to the model directory (`nexus-backtest.json`, `match-model-report.json`, `nexus-ensemble-selection.json` and others).
+- MLflow is not adopted; at this scale a table does the job. Every evaluation writes a JSON report to the model directory (`nexus-backtest.json`, `match-model-report.json`, `nexus-ensemble-selection.json` and others).
+- `experiment_log` is the single append-only log (`python -m fpl_nexus.evaluate.experiments list`). The rows of the table above were copied in with `backfill`. Fixed-rule runs (D3 validation, the profile checks and the sequence model) record themselves, with the commit that ran them. Entries are never edited: a changed decision is a new entry. It is shown at `/nexus/accuracy`.
 - Every decision is recorded in this table and in the roadmap, rejected ones included.
 - Forward results are stored automatically: `ledger_scores` (forecast accuracy per source and gameweek), `decision_scores` (each brief's points and regret) and `monitor_runs` (health checks), by `python -m fpl_nexus.evaluate.monitor run`, daily in CI.
 - A local MLflow server would add a service to keep running without changing any decision. Revisit it if the number of experiments grows past what this table can hold.

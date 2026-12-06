@@ -1,8 +1,15 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getLedgerAccuracy, getModelImportance, getMonitor } from "@/lib/nexus-queries";
+import { getExperimentLog, getLedgerAccuracy, getModelImportance, getMonitor } from "@/lib/nexus-queries";
 import { SOURCE_LABELS, SOURCE_NOTES, matchBrier, points, scoreSources, stepTone, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
+
+function decisionTone(decision: string): "good" | "critical" | "muted" {
+  const text = decision.toLowerCase();
+  if (/^(kept|adopted|passed|preferred)/.test(text)) return "good";
+  if (/^(rejected|failed)/.test(text)) return "critical";
+  return "muted";
+}
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Nexus accuracy" };
@@ -11,7 +18,7 @@ const TOP = 20;
 
 export default async function AccuracyPage() {
   const { sb, season } = await getWorkspace();
-  const [ledger, importance, monitor] = await Promise.all([getLedgerAccuracy(sb, season).catch(() => null), getModelImportance(sb, season).catch(() => null), getMonitor(sb, season).catch(() => null)]);
+  const [ledger, importance, monitor, experiments] = await Promise.all([getLedgerAccuracy(sb, season).catch(() => null), getModelImportance(sb, season).catch(() => null), getMonitor(sb, season).catch(() => null), getExperimentLog(sb).catch(() => [])]);
   const drivers = importance?.items.slice(0, 12) ?? [];
   const topDriver = drivers[0]?.mean_abs ?? 1;
   const scores = ledger ? scoreSources(ledger.predictions, TOP) : [];
@@ -85,6 +92,20 @@ export default async function AccuracyPage() {
           <td><span className="nx-chip" data-tone={stepTone(check.status)}>{check.status}</span></td>
           <td className="num">{check.value ?? "-"}</td>
           <td style={{ whiteSpace: "normal" }}>{check.detail ?? ""}</td>
+        </tr>)}</tbody>
+      </table></div>
+    </section>}
+
+    {experiments.length > 0 && <section className="nx-section" id="experiments">
+      <div className="nx-section-head"><div><span className="section-label">EXPERIMENT LOG</span><h2>Everything tried, and what was decided</h2><p>Every test with a rule fixed before it ran, rejected ones included. The log only grows: a changed decision is a new entry.</p></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">Experiments and decisions</caption>
+        <thead><tr><th>Date</th><th>Experiment</th><th>Result</th><th>Decision</th></tr></thead>
+        <tbody>{experiments.map((entry) => <tr key={entry.id}>
+          <td>{new Date(`${entry.runOn}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</td>
+          <td style={{ whiteSpace: "normal", minWidth: "12rem" }}><strong>{entry.name}</strong>{entry.tunedOn && <small className="block text-xs text-fg-muted">Tuned on {entry.tunedOn}</small>}</td>
+          <td style={{ whiteSpace: "normal", minWidth: "14rem" }}>{entry.result}</td>
+          <td style={{ whiteSpace: "normal", minWidth: "9rem" }}><span className="nx-chip" data-tone={decisionTone(entry.decision)}>{entry.decision}</span></td>
         </tr>)}</tbody>
       </table></div>
     </section>}

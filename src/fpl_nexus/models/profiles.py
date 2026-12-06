@@ -328,6 +328,16 @@ def main() -> None:
             REPORT.write_text(json.dumps({**verdicts, "computed_at": datetime.now(UTC).isoformat()}, indent=2),
                               encoding="utf-8")
             print(json.dumps(verdicts, indent=2))
+            from fpl_nexus.evaluate.experiments import record
+
+            gaps = {s: (v["similar"]["stat_gap"], v["similar"]["price_gap"]) for s, v in verdicts["seasons"].items()}
+            record(conn, "Similar players: stat neighbours against price neighbours",
+                   "; ".join(f"{s} {a} vs {b}" for s, (a, b) in gaps.items()),
+                   "Passed" if verdicts["similar_passed"] else "Failed", detail=verdicts)
+            record(conn, "Unusual finishing: do flagged gaps close?",
+                   "; ".join(f"{s} {v['finishing']['above']['players']} flagged" for s, v in verdicts["seasons"].items()),
+                   "Passed" if verdicts["cooling_passed"] else "Untested or failed: no forward label", detail=verdicts)
+            conn.commit()
             return
         result = current(conn, season)
         if args.command == "publish":

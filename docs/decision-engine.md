@@ -7,6 +7,7 @@ python -m fpl_nexus.agents brief --state current-state.json             # print 
 python -m fpl_nexus.agents brief --state current-state.json --save      # store it (website: /nexus/decision)
 python -m fpl_nexus.agents brief --state current-state.json --critique  # add a model's critique (opinion only)
 python -m fpl_nexus.agents brief --state current-state.json --sensitivity  # what-ifs for every starter (~3 min)
+python -m fpl_nexus.agents brief --state current-state.json --debate       # a two-sided model debate (opinion only)
 ```
 
 Nothing in the engine logs in to FPL or makes a transfer. The brief is advice to act on by hand.
@@ -69,6 +70,14 @@ The same rules as the advisor, applied without a chat model:
 - name risks the checks missed.
 
 The critique is stored beside the brief, labelled opinion. It never changes the recommendation. A brief without a critique is complete.
+
+## The debate (optional)
+
+`--debate` runs two rounds on the same compact brief the critique sees. Both use Codex (`gpt-6.2-astra`) by default, falling back to the local model:
+1. the strongest honest case against the recommendation, at most five numbered points, each citing its figures;
+2. an answer to each point from the data alone, conceding what the data supports and naming the points that should change the decision, if any.
+
+Both are stored beside the brief, labelled opinion, and shown side by side at `/nexus/decision`. They cannot change the recommendation.
 
 ## Sensitivity (optional)
 

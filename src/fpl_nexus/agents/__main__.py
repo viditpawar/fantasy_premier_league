@@ -4,6 +4,7 @@
     python -m fpl_nexus.agents brief --state current-state.json --save     # also store it for the website
     python -m fpl_nexus.agents brief --state current-state.json --critique # add a model's critique (opinion only)
     python -m fpl_nexus.agents brief --state current-state.json --sensitivity  # what-ifs for every starter (~3 min)
+    python -m fpl_nexus.agents brief --state current-state.json --debate       # a two-sided model debate (opinion only)
 
 The brief is advice. Nothing here logs in to FPL or makes a transfer.
 """
@@ -40,12 +41,15 @@ def render(brief: dict) -> str:
             lines.append(f"    · {flag}")
     if brief.get("critique"):
         lines.append(f"\nCritique ({brief['critique']['model']}, opinion only):\n{brief['critique']['text']}")
+    for side, title in (("against", "Debate, the case against"), ("for", "Debate, the answer")):
+        part = (brief.get("debate") or {}).get(side)
+        if part:
+            lines.append(f"\n{title} ({part['model']}, opinion only):\n{part['text']}")
     return "\n".join(lines)
 
 
-def critique(brief: dict) -> dict | None:
-    from fpl_nexus.news import llm
-
+def _compact(brief: dict) -> dict:
+    """The brief as the models see it: the decision, the starters and every check."""
     compact = {k: brief[k] for k in ("gameweek", "headline", "status", "to_check") if k in brief}
     champ = brief["steps"].get("champion", {})
     compact["recommendation"] = {k: champ.get(k) for k in ("action", "moves", "horizon_gain", "formation",
@@ -57,7 +61,13 @@ def critique(brief: dict) -> dict | None:
     starts = {p["player"]: p["p_start"] for p in brief["steps"].get("minutes", {}).get("players", [])}
     for p in compact["starters"]:
         p["start_chance"] = starts.get(p["player"])
-    text = f"{CRITIQUE_SYSTEM}\n\nBrief (JSON):\n{json.dumps(compact, default=str)}"
+    return compact
+
+
+def critique(brief: dict) -> dict | None:
+    from fpl_nexus.news import llm
+
+    text = f"{CRITIQUE_SYSTEM}\n\nBrief (JSON):\n{json.dumps(_compact(brief), default=str)}"
     try:
         return {"model": llm.CODEX_MODEL, "text": llm.codex_text(text)}
     except llm.ModelUnavailable:
@@ -65,6 +75,41 @@ def critique(brief: dict) -> dict | None:
             return {"model": llm.CHAT_MODEL, "text": llm.chat_text(CRITIQUE_SYSTEM, text)}
         except llm.ModelUnavailable:
             return None
+
+
+DEBATE_AGAINST = (
+    "You are one side of a debate about a Fantasy Premier League recommendation produced by a tested model and "
+    "rule checks. Make the strongest honest case AGAINST it, using only the data given; invent no statistics or "
+    "news. At most five numbered points, each citing the figures it rests on."
+)
+DEBATE_FOR = (
+    "You are the other side of the debate. Answer each numbered point of the case against, using only the data "
+    "given; invent nothing. Concede any point the data supports. End with one line: which points should change "
+    "the decision, if any. Neither side can change the recommendation; both are shown as opinion."
+)
+
+
+def _opinion(system: str, text: str) -> tuple[str, str] | None:
+    from fpl_nexus.news import llm
+
+    try:
+        return llm.CODEX_MODEL, llm.codex_text(f"{system}\n\n{text}")
+    except llm.ModelUnavailable:
+        try:
+            return llm.CHAT_MODEL, llm.chat_text(system, text)
+        except llm.ModelUnavailable:
+            return None
+
+
+def debate(brief: dict) -> dict | None:
+    """Two rounds on the same data: the case against the recommendation, then the answer to it."""
+    data = json.dumps(_compact(brief), default=str)
+    against = _opinion(DEBATE_AGAINST, f"Brief (JSON):\n{data}")
+    if against is None:
+        return None
+    answer = _opinion(DEBATE_FOR, f"Brief (JSON):\n{data}\n\nCase against:\n{against[1]}")
+    return {"against": {"model": against[0], "text": against[1]},
+            "for": None if answer is None else {"model": answer[0], "text": answer[1]}}
 
 
 def main() -> None:
@@ -75,6 +120,8 @@ def main() -> None:
     brief_cmd.add_argument("--save", action="store_true", help="store the brief for the website")
     brief_cmd.add_argument("--critique", action="store_true", help="add a model's critique (opinion only)")
     brief_cmd.add_argument("--json", action="store_true", help="print the brief as JSON")
+    brief_cmd.add_argument("--debate", action="store_true",
+                           help="add a two-sided model debate about the recommendation (opinion only)")
     brief_cmd.add_argument("--sensitivity", action="store_true",
                            help="run every starter through the injury and rotation what-ifs")
     args = parser.parse_args()
@@ -89,6 +136,8 @@ def main() -> None:
         brief = build_brief(conn, state, sensitivity=args.sensitivity)
         if args.critique and brief.get("gameweek"):
             brief["critique"] = critique(brief)
+        if args.debate and brief.get("gameweek"):
+            brief["debate"] = debate(brief)
         if args.save and brief.get("gameweek"):
             save(conn, brief)
             print("  [brief] saved")

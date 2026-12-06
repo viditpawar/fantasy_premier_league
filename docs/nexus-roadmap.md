@@ -662,6 +662,28 @@ The blueprint's analysis list includes cluster analysis ("group statistically si
   - This season: 466 players profiled; 5 flagged, all for assists; no goal or club flags. Silhouette 0.23-0.33 (loose groups).
   - Published daily to `player_profiles`, `club_finishing` and `analysis_checks`; shown on `/nexus/profiles` and player pages.
 
+## Sequence model (blueprint 03, optional; plan fixed 6 December 2026, before any run)
+
+The blueprint lists an LSTM or Temporal Fusion Transformer as an optional experiment after tree models. One fixed design, no tuning:
+
+- **Model:** a GRU (one layer, 32 units) reads each player's last 8 gameweeks of the season, deadline-safe (served bans skipped, as in A4). Per gameweek it sees minutes, points, goals, assists, xG, xA, BPS, saves, fixtures and a played flag. Its final state is joined with the champion's own feature vector, then passed through a dense layer (32 units) to predicted points per fixture.
+- **Training:** squared error, Adam, 12 epochs, batch 256, seeds 0, 1 and 2 averaged; trained on 2022-23 to 2024-25.
+- **Test:** 2025-26 walk-forward, fine-tuned for 3 epochs on everything known before GW1 and then every 4 gameweeks. The champion refits before every gameweek, so the GRU is at a slight disadvantage.
+- **Metrics:** the phase 5 ones on the backtest's core rows: MAE and the pooled top five per position, against learned-hgb-v3.
+- **Rule:** it goes forward (as a candidate ensemble input, through the full backtest) only if its MAE is no worse than learned's plus 0.01 and its top five is at least learned's. Otherwise it is rejected and recorded.
+
+**Implementation note (before any result):** the first run produced missing forecasts, because some of the champion's features are missing for some rows and the trees take that natively while a network cannot. The fix, made before any metric was computed: each missing value becomes the training mean, plus a missing flag per feature that is ever missing in training. Forecasts are now saved, and a run with any missing forecast stops instead of being judged.
+
+**Result (6 December 2026): rejected.** On 29,338 core rows of 2025-26:
+
+| | learned-hgb-v3 | GRU |
+| --- | --- | --- |
+| MAE, all rows | 0.977 | 0.969 |
+| MAE, regular starters | 2.295 | 2.298 |
+| Pooled top five per position | 4.535 | 4.370 |
+
+The error test passes (slightly better overall, level on regulars) but the top-five test fails: the GRU's top five is 0.165 points lower (95% interval −0.382 to +0.037). It ranks the best players worse, which is what decisions use. The learned forecasts are the cached phase 5 ones, from before A4; the current champion is a little more accurate, so the comparison, if anything, favours the GRU. Not used anywhere; `python -m fpl_nexus.evaluate.sequence run` reproduces it (report `data/models/sequence-experiment.json`). Torch is needed only for this experiment and is not a project dependency.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -676,7 +698,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 02 Data: StatsBomb event data, community sentiment | ✗ | StatsBomb's open data does not cover the current Premier League; sentiment is low-trust and left out |
 | 03 ML: gradient boosting, start probability, Poisson, ensemble | ✅/◐ | `learned-hgb-v3`; Nexus minutes classifier; Poisson match model; `nexus-ensemble-v1` in shadow (failed the top-five test) |
 | 03 ML: Bayesian models | ◐ | Empirical-Bayes shrinkage of every rate towards price and position priors |
-| 03 ML: LSTM or Temporal Fusion Transformer | ✗ | Optional experiment; tree models first, as the blueprint advises |
+| 03 ML: LSTM or Temporal Fusion Transformer | ✅ (rejected) | A GRU over each player's last 8 gameweeks, tested under a fixed rule: MAE 0.969 against 0.977 but top five 4.37 against 4.54, so rejected (`evaluate/sequence.py`, see "Sequence model") |
 | 03 Features: xG/xA per 90, rolling 3/5/10, home/away, opponent strength, fixture difficulty, substitution patterns, defensive contributions | ✅ | `advisor/features.py`, `models/players.py` |
 | 03 Features: days since last match, recent minutes load | ◐ | Days since last appearance and recent minutes; no European fixtures |
 | 03 Features: finishing quality | ✗ | Tested for the elite under-forecast and rejected (see the ensemble section) |
@@ -695,10 +717,10 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
 | 09 Manager DNA | ◐ | Club rotation profiles on `/nexus/minutes`: XI changes from the previous league match, players used, starters off before 70 minutes, substitutes per match (`models/rotation.py`, `club_rotation`, refreshed daily in CI). Descriptive only, not a model input. Formations and tactical positions are not in the FPL API |
 | 09 Price change predictor | ◐ | Collecting: FPL's running transfer totals for the ~150 biggest movers at every ingest (`player_transfer_flow`, from 6 Dec 2026). No model until there is enough history to validate one against actual price changes |
-| 09 Counterfactuals, AI debate | ◐ | The decision ledger scores the rejected options and the hindsight best XI (regret); the brief stores an optional model critique as opinion. No multi-model debate |
+| 09 Counterfactuals, AI debate | ✅ | Counterfactuals: the decision ledger scores the rejected options and the hindsight best XI (regret), and the brief's `--sensitivity` what-ifs rerun the decision without each starter. Debate: `--debate` has a model argue against the recommendation, then answer point by point from the same data; both are stored as opinion and cannot change the decision (`/nexus/decision`) |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
-| 10 Experiment tracking, data-quality suite, monitoring | ✅/◐ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow |
+| 10 Experiment tracking, data-quality suite, monitoring | ✅ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow; the append-only `experiment_log` (every fixed-rule run records itself; `/nexus/accuracy`) |
 | 11 Evaluation metrics (MAE, RMSE, Brier, log loss, Spearman, calibration, captaincy, transfer ROI, cumulative points) | ✅ | `evaluate/backtest.py`, `evaluate/ledger.py` |
 | 11 Baselines: highest scorers, recent form, FPL's pre-deadline expected points, no transfers | ✅/◐ | All in the backtest except FPL's forecast, which is in the ledger from GW15 (the archive's copy leaks results) |
 | 11 Ablation of LLM news | ◐ | Harness built with the mechanism and rule fixed (`python -m fpl_nexus.evaluate.ablation news`); waiting for 12 qualifying gameweeks from GW16 |

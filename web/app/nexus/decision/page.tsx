@@ -147,6 +147,14 @@ export default async function DecisionPage() {
       <div className="card nx-quote"><pre>{brief.critique.text}</pre></div>
     </section>}
 
+    {brief.debate?.against && <section className="nx-section">
+      <div className="nx-section-head"><div><span className="section-label">DEBATE · {brief.debate.against.model}</span><h2>The case against, and the answer</h2><p>Two rounds on the brief&apos;s data alone: one argues against the recommendation, the other answers point by point and concedes what the data supports. Opinion only: neither side can change the recommendation.</p></div></div>
+      <div className="grid gap-3 md:grid-cols-2">
+        <div className="card nx-quote"><span className="section-label">AGAINST</span><pre>{brief.debate.against.text}</pre></div>
+        {brief.debate.for && <div className="card nx-quote"><span className="section-label">ANSWER</span><pre>{brief.debate.for.text}</pre></div>}
+      </div>
+    </section>}
+
     {history.length > 1 && <section className="nx-section">
       <div className="nx-section-head"><div><span className="section-label">HISTORY</span><h2>Earlier briefs for GW{brief.gameweek}</h2></div></div>
       <div className="card overflow-x-auto"><table className="nx-table">
