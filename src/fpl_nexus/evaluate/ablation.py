@@ -3,7 +3,8 @@
 The rule and the mechanism were fixed in docs/nexus-roadmap.md (phase 6)
 before any qualifying gameweek existed:
 
-- base: the start chance stored before each deadline (`nexus_minutes`);
+- base: the last start chance generated and recorded before each deadline
+  (`minutes_forecasts`, the append-only ledger; audit V1);
 - with news: the same chance moved on the log-odds scale by
   `b_out * out + b_doubt * doubt + b_back * back`, each term the combined news
   confidence for that status in the 4 days before the deadline;
@@ -89,8 +90,21 @@ def judge(weeks: list[dict]) -> dict:
             "passed": brier_base - brier_news >= GAIN and error < CALIBRATION, "weeks": judged}
 
 
+def pre_deadline_starts(conn, season: str, gameweek: int, deadline) -> dict[int, dict]:
+    """Per player, the last start chance generated and recorded before `deadline`."""
+    from fpl_nexus.models.starts import latest_before
+
+    return latest_before([
+        {"player_code": r[0], "generated_at": r[1], "recorded_at": r[2], "p_start": float(r[3]), "fixtures": r[4],
+         "model": r[5], "artifact": r[6]}
+        for r in conn.execute(
+            """select player_code, generated_at, recorded_at, p_start, fixture_count, model, artifact
+               from minutes_forecasts where season = %s and gameweek = %s""", (season, gameweek)).fetchall()],
+        deadline)
+
+
 def load_weeks(conn, season: str) -> list[dict]:
-    """Qualifying gameweeks: complete, single-fixture rows with a stored start chance."""
+    """Qualifying gameweeks: complete, single-fixture rows with a pre-deadline start chance."""
     from fpl_nexus.advisor.gameweeks import COMPLETED
     from fpl_nexus.news.extract import player_signals
 
@@ -99,17 +113,16 @@ def load_weeks(conn, season: str) -> list[dict]:
         (season, FIRST_GW)).fetchall()
     weeks = []
     for gameweek, deadline in gameweeks:
-        rows = conn.execute(
-            """select m.player_code, m.p_start, s.starts
-               from nexus_minutes m
-               join (select player_code, sum(starts) as starts, sum(coalesce(fixture_count, 1)) as fixtures
-                     from player_gameweek_stats where season = %s and gameweek = %s group by player_code) s
-                 on s.player_code = m.player_code
-               where m.season = %s and m.gameweek = %s and s.fixtures = 1 and s.starts is not null""",
-            (season, gameweek, season, gameweek)).fetchall()
+        deadline = deadline.astimezone(UTC) if deadline.tzinfo else deadline.replace(tzinfo=UTC)
+        forecasts = pre_deadline_starts(conn, season, gameweek, deadline)
+        actual = {r[0]: r[1] for r in conn.execute(
+            """select player_code, sum(starts) from player_gameweek_stats where season = %s and gameweek = %s
+               group by player_code having sum(coalesce(fixture_count, 1)) = 1 and sum(starts) is not null""",
+            (season, gameweek)).fetchall()}
+        rows = sorted((code, f["p_start"], actual[code]) for code, f in forecasts.items()
+                      if f["fixtures"] == 1 and code in actual)
         if not rows:
             continue
-        deadline = deadline.astimezone(UTC) if deadline.tzinfo else deadline.replace(tzinfo=UTC)
         signals = {}
         for signal in player_signals(conn, season, NEWS_DAYS, now=deadline):
             if signal["kind"] in KINDS:

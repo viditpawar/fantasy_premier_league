@@ -510,8 +510,8 @@ CREATE TABLE IF NOT EXISTS nexus_outlook (
 );
 
 -- Start chances for the open gameweek (FPL Nexus start model, shadow): start,
--- substitute appearance and no appearance, before team news. Replaced on
--- every publish.
+-- substitute appearance and no appearance, before team news. Only the latest
+-- forecast: every publish is also appended to `minutes_forecasts` (below).
 CREATE TABLE IF NOT EXISTS nexus_minutes (
     season TEXT NOT NULL,
     gameweek INT NOT NULL,
@@ -800,6 +800,98 @@ DECLARE
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         FOREACH t IN ARRAY ARRAY['ledger_scores', 'decision_scores', 'monitor_runs'] LOOP
+            EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+            EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
+            EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
+            EXECUTE format('GRANT SELECT ON %I TO anon', t);
+        END LOOP;
+    END IF;
+END $$;
+
+-- Append-only forecast evidence (deep validation audit V1 and V2,
+-- docs/nexus-gap-analysis.md section 15). Rows are only ever added: a trigger
+-- refuses updates and deletes, so later evaluations can always find what was
+-- known before each deadline.
+CREATE OR REPLACE FUNCTION forbid_change() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION '% is append-only', TG_TABLE_NAME;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Every published start-chance forecast (V1). `nexus_minutes` keeps only the
+-- latest one for the website; this table keeps them all. `fixture_count` is the
+-- player's club fixtures in the target gameweek (0 blank, 2 double).
+CREATE TABLE IF NOT EXISTS minutes_forecasts (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    player_code INT NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    deadline_time TIMESTAMPTZ NOT NULL,
+    model TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    data_snapshot TIMESTAMPTZ,
+    fixture_ids INT[] NOT NULL DEFAULT '{}',
+    fixture_count INT NOT NULL,
+    p_start NUMERIC NOT NULL,
+    p_sub NUMERIC NOT NULL,
+    p_none NUMERIC NOT NULL,
+    p60 NUMERIC NOT NULL,
+    p60_start NUMERIC NOT NULL,
+    minutes_start NUMERIC NOT NULL,
+    minutes_sub NUMERIC NOT NULL,
+    expected_minutes NUMERIC NOT NULL,
+    PRIMARY KEY (season, gameweek, player_code, generated_at)
+);
+CREATE INDEX IF NOT EXISTS minutes_forecasts_week ON minutes_forecasts (season, gameweek, generated_at);
+
+-- Every distinct odds observation (V2). `fixture_odds` keeps the latest for the
+-- match model and the website. `retrieved_at` is measured; `estimated_at` is the
+-- publisher's documented collection schedule; `time_basis` says which one
+-- establishes that the odds existed before the deadline: 'observed' when this
+-- program downloaded them before the deadline, 'publisher' when the source
+-- states its own time, 'inferred' when only the schedule estimate does.
+CREATE TABLE IF NOT EXISTS odds_snapshots (
+    season TEXT NOT NULL,
+    fixture_id INT NOT NULL,
+    source TEXT NOT NULL,
+    retrieved_at TIMESTAMPTZ NOT NULL,
+    market TEXT NOT NULL,
+    published_at TIMESTAMPTZ,
+    estimated_at TIMESTAMPTZ,
+    time_basis TEXT NOT NULL CHECK (time_basis IN ('observed', 'publisher', 'inferred')),
+    deadline_time TIMESTAMPTZ,
+    file_url TEXT NOT NULL,
+    file_sha256 TEXT NOT NULL,
+    match_date DATE NOT NULL,
+    odds_home NUMERIC NOT NULL,
+    odds_draw NUMERIC NOT NULL,
+    odds_away NUMERIC NOT NULL,
+    odds_over NUMERIC NOT NULL,
+    odds_under NUMERIC NOT NULL,
+    p_home NUMERIC NOT NULL,
+    p_draw NUMERIC NOT NULL,
+    p_away NUMERIC NOT NULL,
+    p_over_2_5 NUMERIC NOT NULL,
+    home_goals NUMERIC NOT NULL,
+    away_goals NUMERIC NOT NULL,
+    PRIMARY KEY (season, fixture_id, source, retrieved_at)
+);
+
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots'] LOOP
+        EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %I', t);
+        EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I '
+                       'FOR EACH ROW EXECUTE FUNCTION forbid_change()', t);
+        EXECUTE format('DROP TRIGGER IF EXISTS append_only_truncate ON %I', t);
+        EXECUTE format('CREATE TRIGGER append_only_truncate BEFORE TRUNCATE ON %I '
+                       'FOR EACH STATEMENT EXECUTE FUNCTION forbid_change()', t);
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots'] LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);

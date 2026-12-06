@@ -168,3 +168,209 @@ See [model-evaluation.md](model-evaluation.md). In short:
 - **The local LLM is small** (3B parameters). Its extractions are checked against a schema and FPL's own flags, and they never raise availability.
 - **GitHub's scheduled runs are unreliable.** Deadline-critical steps are also run by hand.
 - **Free-tier limits:** Supabase 500 MB. Snapshots add rows only on change; news items store excerpts, not articles.
+
+## 15. Deep validation audit (6 December 2026, second pass)
+
+A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance Upgrade") listed suspected correctness problems found by reading the code. Each one was checked against the code and the production database at commit `a368155` before anything was changed. **Confirmed** means it was reproduced; **disproved** means the code or data shows it cannot happen. "Verification" is filled in as each fix lands, with the commit.
+
+### V1. Start chances are deleted on every publish (P0, confirmed)
+
+- **Where:** `models/starts.py` `publish()`; `evaluate/ablation.py` `load_weeks()`.
+- **Cause:** `publish()` runs `delete from nexus_minutes where season = …` and then inserts the open gameweek. `load_weeks()` reads `nexus_minutes` for every completed gameweek and does not check that the forecast was made before the deadline.
+- **Reproduction:** on 6 Dec 19:50 UTC the table held one gameweek (GW15, 679 rows, published 14:38 UTC). Publishing GW16 would delete GW15.
+- **Lost data:** start chances were first published on 6 Dec, for GW15 only, so nothing older existed to lose. Nothing is reconstructed: a walk-forward rerun is not a forecast that existed before the deadline.
+- **Fix:** an append-only `minutes_forecasts` ledger. Each row carries:
+  - the deadline and the generation and recording times;
+  - the model version and an artifact fingerprint;
+  - a data snapshot id;
+  - every probability and expected-minutes value, with the fixture count stated.
+
+  `nexus_minutes` stays as the latest forecast for the website. The ablation selects the last forecast recorded before each deadline.
+- **Regression tests:**
+  - publishing GW16 and GW17 keeps GW15;
+  - several forecasts in one gameweek are all kept;
+  - the evaluation picks the last pre-deadline forecast and ignores later ones;
+  - blank and double gameweeks are stated explicitly.
+- **Verification (6 Dec):**
+  - `tests/test_minutes_ledger.py`: 7 tests, 4 of them on an isolated Postgres 16 (Docker), all pass.
+  - Production migration applied (additive: two tables, append-only triggers). The first ledger forecast is GW15: 679 players, generated 19:45 UTC, deadline 12 Dec 13:30 UTC.
+  - The news ablation reads the ledger.
+
+### V2. Odds are overwritten and their timing is inferred (P0, confirmed)
+
+- **Where:** `ingest/odds.py` `store()` and `collected_at()`; `models/match.py`, which uses odds when `collected_at <= deadline`.
+- **Cause:**
+  - The upsert on `(season, fixture_id, source)` replaces the earlier probabilities and timestamps.
+  - `collected_at` is an estimate (Friday or Tuesday, 16:00 UTC) from the publisher's notes, not a measured time.
+- **Reproduction:** all 140 rows for 2026-27 were downloaded on 6 Dec 14:37 UTC, after the deadline of every fixture they cover. Their estimated collection times are all before the deadlines, so the match model treats them as pre-deadline information.
+- **Fix:** an append-only `odds_snapshots` table. Each row carries:
+  - the original decimal odds;
+  - the margin-free probabilities and the derived goal rates;
+  - the retrieval time, any time the publisher provides, the estimated time, and a time basis (`observed`, `publisher` or `inferred`);
+  - the source file and its SHA-256;
+  - the market coverage and the deadline.
+
+  `fixture_odds` stays as the latest view. Strict prospective evaluation uses only `observed` snapshots retrieved before the deadline; historical results that use `inferred` times are labelled "reconstructed". Quality checks are added.
+- **Regression tests:**
+  - a revised file adds a snapshot and keeps the old one;
+  - re-reading an unchanged file adds nothing;
+  - the strict selection rejects inferred or post-deadline rows;
+  - the quality checks catch bad sums, missing odds, duplicates and extreme goal rates.
+
+### V3. Prospective evaluation counts calendar weeks and compares unequal samples (P0, confirmed in part)
+
+- **Where:** `evaluate/prospective.py` `complete_weeks()` and `check()`; `evaluate/backtest.py` `season_table()`, `errors()`, `ranking()` and `replay()`.
+- **Confirmed:**
+  - `complete_weeks()` counts finished gameweeks, with no check of coverage, model version or source presence.
+  - `season_table()` marks a row "core" when `nexus` and `learned` exist, so `ensemble` and `fpl-ep` can be missing inside the core. `errors()` takes a pandas mean, which skips missing values, so those sources are scored on fewer rows than the champion.
+  - `replay()` reads a missing forecast as 0.0 points.
+- **Disproved:**
+  - **Duplicate forecasts:** the ledger's primary key `(season, deadline_gw, source, gameweek, player_code)` allows one forecast per source, player and gameweek, so `aggfunc="last"` never chooses between duplicates.
+  - **Post-deadline forecasts:** `ledger.record()` writes nothing once the deadline has passed (checked at record time), so post-deadline forecasts cannot enter the ledger.
+  - **Historical backtests:** `available()` drops any source with a missing core row, so historical comparisons use identical samples.
+- **Limitation kept:** `record()` keeps only the last forecast before each deadline per source. That is the forecast the rule scores; earlier same-week versions are not kept (P2).
+- **Fix:** eligibility at gameweek and player level. A gameweek qualifies for a comparison only when:
+  - the results are complete;
+  - the champion and the challenger were both recorded before the deadline, with model versions;
+  - each covers at least 95% of the players who played.
+
+  Comparisons use the common player-gameweek rows only. Missing counts and reasons, coverage and versions are reported. The minimum stays at 10 qualifying gameweeks.
+- **Regression tests:**
+  - a challenger missing a gameweek, or with low coverage, gets a smaller qualifying count;
+  - accuracy uses identical rows;
+  - a missing forecast is never scored as zero;
+  - finished gameweeks alone do not reach the minimum.
+
+### V4. The champion's backtest forecasts predate the A4 fix (P0, confirmed)
+
+- **Where:** `evaluate/backtest.py` `cached()`; the GitHub cache key in `.github/workflows/train.yml`.
+- **Cause:** `cached()` reuses any stored pickle that covers the needed gameweeks. Locally it records no code, data or configuration fingerprint. In CI the key hashes code only, and `restore-keys` accepts older entries.
+- **Reproduction:**
+  - The local `backtest-*-learned.pkl` files were written on 5 Dec, 23:04-23:23 Arizona time.
+  - A4 (suspension weeks skipped in the champion's history) was committed on 6 Dec at 03:44 Arizona time.
+  - Every comparison run since then reused pre-A4 champion forecasts: the GRU, D4 and the ensemble checks.
+- **Fix:** each cached frame stores a fingerprint of the model code, settings and source data (row counts and latest ingest per season). A mismatch rebuilds the frame. Then the comparisons are rerun against the A4 champion and any difference from earlier reports is recorded.
+- **Regression tests:** a cache with a different fingerprint is rebuilt; an identical one is reused.
+
+### V5. Decision scoring misses Bench Boost, chips that change the squad, hits and validity (P0, confirmed)
+
+- **Where:** `evaluate/monitor.py` `score_brief()` and `score_decisions()`; `agents/brief.py` `choose()`.
+- **Correct already:** automatic substitutions (keeper for keeper, legal formations, bench order), vice-captain fallback, Triple Captain, negative points, blanks and doubles. Chip names match between `advisor/context.py` and the scorer.
+- **Confirmed:**
+  - Bench Boost: the bench is never counted.
+  - Free Hit and Wildcard: the brief does not carry the chip's squad, so scoring the old squad would be wrong.
+  - Recommended hit cost is not computed. `verify` blocks unplanned hits only when free transfers are known.
+  - Actual manager points are stored gross and never netted.
+  - `score_decisions()` scores the last pre-deadline brief whatever its status, so a blocked brief would be scored.
+  - Alternatives are stored as moves without lineups, so rolling and rejected bundles are never scored.
+  - Captaincy, transfer and chip regret are not computed.
+  - Two scoring implementations exist: `monitor.lineup_points` and `backtest.week_points`.
+- **Fix:**
+  - one FPL scoring module;
+  - `score_brief()` handles Bench Boost, and marks Free Hit and Wildcard briefs unavailable unless the chip's squad is stored;
+  - gross, hit and net are computed for both the recommendation and the manager;
+  - lineup, captaincy, transfer and chip regret, each labelled as hindsight;
+  - blocked briefs are recorded as unavailable;
+  - new briefs store the roll option's and each alternative's lineup and captain, so they can be scored. Briefs saved before this cannot be.
+- **Regression tests:** Bench Boost, Triple Captain, vice fallback, double absences, a goalkeeper substitution, a hit deduction, a blocked brief, and a roll alternative scored.
+
+### V6. A green workflow does not mean the pipeline worked (P0, confirmed)
+
+- **Where:** `.github/workflows/train.yml` and `ingest.yml`.
+- **Cause:** 13 steps have `continue-on-error: true`, including the steps that record shadow forecasts to the ledger. Nothing records which stages ran, failed or produced how many rows. There is no single deadline command.
+- **Already in place:**
+  - GitHub concurrency groups stop overlapping runs.
+  - The champion retrains only when a gameweek has finished (`--if-stale`).
+  - The brief's freshness step checks the age of the ingest, predictions, odds, news and ledger.
+- **Partly confirmed:** the ensemble step refits its model on every run (a cost issue, not a correctness one; P2).
+- **Fix:**
+  - a `pipeline_runs` / `pipeline_stages` manifest (commit, times, stage status, errors, row counts, coverage, model versions, gameweek, deadline);
+  - mandatory and optional stages;
+  - one `python -m fpl_nexus.pipeline deadline` command that runs the deadline workflow and reports anything missing or stale;
+  - the workflows run their steps through it, so failures are visible.
+- **Regression tests:** a failed optional stage is recorded and does not stop the run; a failed mandatory stage marks the run failed and keeps the brief from showing as ready; a second run while one is active is refused.
+
+### V7. Personal strategy is publicly readable (P0, confirmed; fix needs approval)
+
+- **Where:** `db/schema.sql` row-level security; `web/lib/supabase.ts`; the deployed website.
+- **Confirmed:** the website reads the database with the public key, and the personal tables (recommendations, saved team, decision history, league data) have public read policies, as do the public pages that show them. Details are kept out of this public repository until the fix is approved.
+- **Not exposed:** the service-role key (server and CI only) and the football-data.org key (`.env` and GitHub secrets).
+- **Proposal:** given to the owner directly. Not applied: it changes access and needs the owner's approval.
+
+### V8. News confidence counts one outlet many times and adds up contradictions (P1, confirmed)
+
+- **Where:** `news/extract.py` `combine()`.
+- **Cause:**
+  - The independence key is `(source, title_key)`, so an outlet's several articles count as several sources.
+  - The same statement under different headlines counts again.
+  - Every claim, whatever its status, multiplies into one confidence, so a contradicting report raises the confidence of the reported status.
+- **Fix:** cluster evidence by player, claim and original statement; take at most one weight per outlet per cluster; compute a separate score for each competing status; label the score as heuristic, not a probability.
+- **Regression tests:** five outlets repeating one quote count once; an outlet's three articles count once; a contradiction lowers the selected status's score.
+
+### V9. RAG citations are checked for range, not support (P1, confirmed)
+
+- **Where:** `news/retrieve.py` `check_citations()`.
+- **Cause:**
+  - The check passes when the numbers are in range.
+  - `[FPL]` passes even when no FPL fact was supplied.
+  - No sentence-level check exists.
+- **Fix:**
+  - structured claim-level answers (claim, sources, quote, time, certainty);
+  - checks that each cited item names the player, that the quote appears in it and is no later than the question time, and that `[FPL]` cites facts actually supplied;
+  - unsupported claims removed or qualified;
+  - a small labelled evaluation set.
+
+### V10. Confirmed news only warns (P1, confirmed)
+
+- **Where:** `agents/brief.py` `news()` and `verify()`.
+- **Cause:**
+  - `verify` blocks a starter only on FPL's own status.
+  - A credible, confirmed "out" from a club or press conference not yet reflected by FPL is only a warning.
+- **Fix:** confirmed unavailability (club or manager statement, high-credibility source) requires a rerun with that player out, or blocks the brief. Uncertain news stays scenario analysis; the champion's forecast is unchanged and kept for evaluation.
+
+### V11. Transfer flow covers only the 150 biggest movers (P1, confirmed)
+
+- **Where:** `ingest/snapshots.py` `transfer_rows()` (`TRANSFER_PLAYERS = 150`).
+- **Cause:** players enter the sample only after they are already moving, so a nightly price model trained on it would miss the start of a move. The weekly price model does not use this table: it uses the archive and each player's FPL history, the full universe.
+- **Fix:** record every player each ingest (about 700 rows; well within the free tier).
+
+### Other items in the brief
+
+The following are improvement work, not defects, and are listed in the register below. Each is judged under its own fixed rule:
+- the predictive work (§12-13, §17, §19);
+- optimizer replay with hits and opportunity cost (§14);
+- price timing (§15);
+- effective ownership (§16);
+- more football data (§18);
+- the decision center (§20-21).
+
+## 16. Issue register
+
+P0: correctness, data loss, temporal leakage, critical reliability. P1: predictive quality and actionable decisions. P2: advanced capabilities and experiments. P3: optional.
+
+| ID | Priority | Issue | Status |
+| --- | --- | --- | --- |
+| V1 | P0 | Start chances deleted on publish | Fixed 6 Dec: `minutes_forecasts` ledger (append-only trigger), migration tested on an isolated Postgres, applied; GW15 recorded |
+| V2 | P0 | Odds overwritten; inferred timing treated as observed | Open |
+| V3 | P0 | Prospective eligibility and unequal samples | Open |
+| V4 | P0 | Stale backtest caches (pre-A4 champion) | Open |
+| V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Open |
+| V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Open |
+| V7 | P0 | Personal strategy publicly readable | Proposal; needs approval |
+| V8 | P1 | News evidence independence and contradictions | Open |
+| V9 | P1 | Claim-level RAG grounding | Open |
+| V10 | P1 | Confirmed news only warns | Open |
+| V11 | P1 | Transfer flow sample of 150 movers | Open |
+| R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Open (after V4) |
+| R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Open |
+| R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Open |
+| R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |
+| R5 | P1 | Price timing in transfer advice | Not before validation |
+| R6 | P2 | Effective ownership model (D3 failed) and rival simulation | Open |
+| R7 | P2 | Simulator: formation-aware lineups, joint availability, correlated bonus | Open |
+| R8 | P2 | Learning-to-rank and other targeted experiments | Open |
+| R9 | P2 | Decision-level disagreement and ablation (prediction against optimizer) | Open |
+| R10 | P2 | Ledger keeps only the last forecast per deadline | Open |
+| R11 | P2 | Ensemble refits on every run | Open |
+| R12 | P2 | More free competition data (Europa, cups) and manager tenure | Open |
+| R13 | P3 | Decision center consolidation and labels | Open |

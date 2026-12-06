@@ -454,7 +454,7 @@ The minutes classes follow from these.
 
   - The minutes classes are no better (gain 0.0000-0.0001), because the classifier already reads recent starts.
   - What is new: separate start and bench chances, 60+ given a start (calibration error 0.015-0.018), and minutes given each.
-  - `python -m fpl_nexus.models.starts publish` writes the open gameweek's chances to `nexus_minutes` for the website (daily in the training workflow).
+  - `python -m fpl_nexus.models.starts publish` appends the open gameweek's chances to `minutes_forecasts` (append-only, with deadline, model, artifact fingerprint and data snapshot) and makes them the latest in `nexus_minutes` for the website (daily in the training workflow). Until 6 Dec 2026 each publish deleted the season's earlier chances (audit V1); only GW15 had been published, so nothing older was lost.
   - Team news is not an input yet; FPL's chance of playing is shown beside the chances.
 
 ## Phase 6 status: news store, extraction and questions (6 December 2026)
@@ -486,7 +486,7 @@ Status: **implemented and tested; shadow only, not a model input.** Package `src
   - **Pass:** Brier lower by at least 0.002, with calibration error still below 0.02.
   - **Until then:** news is shown beside the forecasts and never changes them.
   - **Mechanism (fixed 6 December 2026, before any ablation week existed):**
-    - the start chance stored before each deadline (`nexus_minutes`) is adjusted on the log-odds scale by `b_out × out + b_doubt × doubt + b_back × back`, where each term is the combined news confidence for that status in the 4 days before the deadline (0 when there is none);
+    - the start chance stored before each deadline (`nexus_minutes`) is adjusted on the log-odds scale by `b_out × out + b_doubt × doubt + b_back × back`, where each term is the combined news confidence for that status in the 4 days before the deadline (0 when there is none). *Storage corrected on 6 Dec 2026 (audit V1), rule unchanged: the stored chance is now the last one generated and recorded before the deadline in the append-only `minutes_forecasts` ledger;*
     - the three amounts are fitted by likelihood on earlier ablation gameweeks only (walk-forward), and need 2 earlier gameweeks;
     - labels are FPL's `starts` in single-fixture weeks;
     - `python -m fpl_nexus.evaluate.ablation news` reports "waiting" until 10 gameweeks can be judged (12 qualifying gameweeks, since the first two only fit).

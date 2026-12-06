@@ -17,6 +17,12 @@ inputs and boosting settings are the minutes classifier's, copied, not tuned.
     python -m fpl_nexus.models.starts evaluate   # against the classifier (about 2 minutes)
     python -m fpl_nexus.models.starts publish    # the open gameweek's chances, for the website
 
+Every publish is also appended to `minutes_forecasts` (never updated or
+deleted), with its deadline, model, an artifact fingerprint and the data
+snapshot; `nexus_minutes` holds only the latest for the website. Evaluations
+read the ledger through `latest_before`: the last forecast generated and
+recorded before each deadline (audit V1).
+
 Result (6 December 2026): the 0/1-59/60+ chances equal the classifier's (log-loss
 gain 0.0000-0.0001, the rule needed 0.002), so Nexus's points keep the
 classifier. The start chances are well calibrated (error 0.005-0.010), so they are
@@ -26,6 +32,7 @@ published as a shadow output.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -237,7 +244,8 @@ def live(conn, settings=None) -> dict:
     from fpl_nexus.models.players import history_features, load_rows
 
     settings = settings or Settings()
-    now = match._days(datetime.now(UTC))
+    generated_at = datetime.now(UTC)
+    now = match._days(generated_at)
     matches = match.load_matches(conn)
     season = max(matches.season)
     target = match.open_gameweek(matches, season, now)
@@ -245,9 +253,9 @@ def live(conn, settings=None) -> dict:
         return {"season": season, "target": None}
     rows = load_rows(conn, matches)
     players = pd.DataFrame(conn.execute(
-        """select p.code, p.web_name, p.element_type, p.now_cost
+        """select p.code, p.web_name, p.element_type, p.now_cost, p.team_id
            from players p where p.season = %s and p.element_type between 1 and 4""", (season,),
-    ).fetchall(), columns=["player_code", "name", "position", "now_cost"])
+    ).fetchall(), columns=["player_code", "name", "position", "now_cost", "team_id"])
     queries = pd.DataFrame({"query_id": players.index, "player_code": players["player_code"], "time": now})
     frame = players.join(history_features(rows, queries, settings.history))
     frame["price"] = frame["price"].fillna(frame["now_cost"] / 10)
@@ -255,14 +263,72 @@ def live(conn, settings=None) -> dict:
     single = features(rows, settings)
     single = single[(single["fixture_count"] == 1) & (single["kickoff"] + match.RESULT_DELAY_DAYS < now)]
     chances = predict(fit(single), frame)
-    return {"season": season, "target": int(target), "players": frame.join(chances)}
+    deadline = conn.execute("select deadline_time from gameweeks where season = %s and id = %s",
+                            (season, int(target))).fetchone()
+    snapshot = conn.execute("select completed_at from data_refresh_status where season = %s", (season,)).fetchone()
+    fixtures: dict[int, list[int]] = {}
+    for fixture, home, away in conn.execute(
+            "select id, team_h, team_a from fixtures where season = %s and gameweek = %s order by id",
+            (season, int(target))).fetchall():
+        fixtures.setdefault(home, []).append(fixture)
+        fixtures.setdefault(away, []).append(fixture)
+    out = frame.join(chances)
+    out["fixture_ids"] = [fixtures.get(int(t), []) for t in out["team_id"]]
+    return {"season": season, "target": int(target), "players": out, "generated_at": generated_at,
+            "deadline": deadline[0] if deadline else None, "data_snapshot": snapshot[0] if snapshot else None,
+            "artifact": artifact(settings, single)}
+
+
+def artifact(settings, training: pd.DataFrame) -> str:
+    """A fingerprint of what the forecast came from: model, settings and training rows."""
+    latest = str(training["kickoff"].max()) if len(training) else "none"
+    text = f"{MODEL_NAME}|{settings!r}|{len(training)}|{latest}"
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def latest_before(rows: list[dict], deadline) -> dict[int, dict]:
+    """Per player, the last forecast generated and recorded strictly before `deadline`.
+
+    Ties on `generated_at` cannot happen (it is part of the key); rows at or
+    after the deadline never qualify, whenever they were made.
+    """
+    chosen: dict[int, dict] = {}
+    for row in rows:
+        if row["generated_at"] >= deadline or row["recorded_at"] >= deadline:
+            continue
+        best = chosen.get(row["player_code"])
+        if best is None or row["generated_at"] > best["generated_at"]:
+            chosen[row["player_code"]] = row
+    return chosen
 
 
 def publish(conn, result: dict) -> dict:
-    """Replace the season's published start chances. The caller commits."""
+    """Append the forecast to the ledger, then make it the website's latest. The caller commits.
+
+    Both writes are in the caller's transaction, so the website never shows a
+    forecast the ledger does not hold. Nothing is written once the deadline has
+    passed.
+    """
+    from datetime import UTC, datetime
+
     if result["target"] is None:
         return {"published": 0, "reason": "no open deadline"}
+    if result.get("deadline") is None or datetime.now(UTC) >= result["deadline"]:
+        return {"published": 0, "reason": f"GW{result['target']} deadline unknown or passed"}
     table = result["players"]
+    conn.cursor().executemany(
+        """insert into minutes_forecasts (season, gameweek, player_code, generated_at, deadline_time, model,
+               artifact, data_snapshot, fixture_ids, fixture_count, p_start, p_sub, p_none, p60, p60_start,
+               minutes_start, minutes_sub, expected_minutes)
+           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+        [(result["season"], result["target"], int(r.player_code), result["generated_at"], result["deadline"],
+          MODEL_NAME, result["artifact"], result.get("data_snapshot"), list(r.fixture_ids), len(r.fixture_ids),
+          round(float(r.p_start), 4), round(float(r.p_sub), 4), round(float(r.p_none), 4),
+          round(float(r.p_full), 4), round(float(r.p60_start), 4), round(float(r.minutes_start), 1),
+          round(float(r.minutes_sub), 1), round(float(r.expected_minutes), 1))
+         for r in table.itertuples()],
+    )
+    # The latest view: replaced, because the ledger above keeps the history.
     conn.execute("delete from nexus_minutes where season = %s", (result["season"],))
     conn.cursor().executemany(
         """insert into nexus_minutes (season, gameweek, player_code, model, p_start, p_sub, p_none,
