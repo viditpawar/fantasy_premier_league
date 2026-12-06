@@ -457,6 +457,35 @@ The minutes classes follow from these.
   - `python -m fpl_nexus.models.starts publish` writes the open gameweek's chances to `nexus_minutes` for the website (daily in the training workflow).
   - Team news is not an input yet; FPL's chance of playing is shown beside the chances.
 
+## Phase 6 status: news store, extraction and questions (6 December 2026)
+
+Status: **implemented and tested; shadow only, not a model input.** Package `src/fpl_nexus/news/`; tables `news_items`, `news_signals`, `news_embeddings` (pgvector).
+
+- **Collect** (`news collect`; daily in CI):
+  - RSS headlines and summaries from five outlets, each with a prior reliability: BBC 0.85, Sky 0.80, ESPN 0.75, Fantasy Football Scout 0.70, football.london 0.60. The Guardian's feed refuses automated clients, so it is left out.
+  - FPL's own status changes from `player_snapshots`, turned into signals by fixed rules (reliability 1.0).
+  - Every item keeps its URL, publication and retrieval times, and the players and clubs it names. Names are matched longest first, and a name shared by two players needs the club in the text.
+- **Extract** (`news run`; local, every three hours, because Ollama runs on the laptop): `qwen2.5:3b` returns JSON claims. Code keeps a claim only if all of these hold:
+  - the player is listed;
+  - the status is definite;
+  - the quote is verbatim, with supporting words;
+  - the quote is no instruction;
+  - any return date is plausible.
+  Failed claims are dropped, never repaired.
+- **Credibility** (`news signals`): independent sources only, each weighted by reliability; FPL's own status decides; contradictions flagged.
+- **Ask:** hybrid retrieval, then an answer with checked citations (see the README). Codex (ChatGPT, `gpt-6.2-astra`) answers when installed; the local model is the fallback, so ChatGPT is never required.
+- **First run (6 December 2026):**
+  - 124 RSS items and 198 FPL status items stored, and 322 embedded.
+  - The evidence-word gate cut the model's claims from 55 to 22 (match reports read as "available" were the main noise).
+  - 198 FPL rule signals.
+  - A prompt-injection test article produced no claim.
+  - Codex's answer on João Pedro cited FPL (0%, thigh) and Fantasy Football Scout (GW15 or 16, unconfirmed) correctly.
+- **Not yet shown:** that news improves any forecast. The ablation (backlog D2) is fixed now, before any data exists:
+  - **What:** start-chance Brier score with and without the combined news signal, on gameweeks from GW16 onwards.
+  - **When:** after at least 10 gameweeks of stored news.
+  - **Pass:** Brier lower by at least 0.002, with calibration error still below 0.02.
+  - **Until then:** news is shown beside the forecasts and never changes them.
+
 
 ## Blueprint coverage (December 2026)
 
@@ -467,7 +496,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 01 Architecture: ingest, storage, ML, optimization, dashboard | ✅ | `ingest/`, Supabase, `models/`, `simulate/`, `optimize/`, `web/` |
 | 01 Architecture: LLM and agent layer, FastAPI orchestrator | ◐ | Codex news scout (`advisor/news.py`) and CLI commands; no agent supervisor or API service yet (phase 6) |
 | 02 Data: FPL API, historical archive, xG/xA | ✅ | Live ingest and the archive; FPL's own xG replaces Understat (same events, free, already joined) |
-| 02 Data: injuries, club news, press conferences, journalists | ◐ | FPL availability flags and the on-demand Codex scout; nothing stored or retrieved yet (phase 6) |
+| 02 Data: injuries, club news, press conferences, journalists | ◐ | Stored RSS headlines (5 outlets) and FPL status changes with sources (`news/`); press conferences and journalists' posts are not collected |
 | 02 Data: market-implied probabilities | ✅ | football-data.co.uk pre-closing odds, deadline-checked, blended into the match model (`ingest/odds.py`, `fixture_odds`) |
 | 02 Data: StatsBomb event data, community sentiment | ✗ | StatsBomb's open data does not cover the current Premier League; sentiment is low-trust and left out |
 | 03 ML: gradient boosting, start probability, Poisson, ensemble | ✅/◐ | `learned-hgb-v3`; Nexus minutes classifier; Poisson match model; `nexus-ensemble-v1` in shadow (failed the top-five test) |
@@ -476,10 +505,10 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 03 Features: xG/xA per 90, rolling 3/5/10, home/away, opponent strength, fixture difficulty, substitution patterns, defensive contributions | ✅ | `advisor/features.py`, `models/players.py` |
 | 03 Features: days since last match, recent minutes load | ◐ | Days since last appearance and recent minutes; no European fixtures |
 | 03 Features: finishing quality | ✗ | Tested for the elite under-forecast and rejected (see the ensemble section) |
-| 03 Features: penalty and set-piece duties, injury history, competition for places, manager tenure | ✗ | Need stored snapshots of FPL's set-piece order and news (phase 6) |
+| 03 Features: penalty and set-piece duties, injury history, competition for places, manager tenure | ◐ | Set-piece order and news snapshotted from 6 Dec 2026 (`player_snapshots`); features need weeks of history before they can be tested |
 | 03 Expected points by component, configurable scoring by season | ✅ | `models/components.py`, `models/scoring.py` (reproduces FPL's totals) |
 | 03 Keep point estimate, distribution, minutes, availability and model version | ✅ | Prediction ledger, `nexus_outlook` |
-| 04 LLMs for news extraction, RAG with pgvector, source logging | ◐/✗ | Codex scout only; RAG and pgvector are phase 6 |
+| 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
 | 05 Multi-agent system with a supervisor and verification | ◐ | Deterministic verification exists (rules checks, evidence check, legality replay); LLM agents are phase 6 |
 | 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
 | 06 SHAP explanations, clustering, anomaly detection | ✗ | Component breakdowns explain Nexus; SHAP for the boosted models is still to do |
@@ -488,10 +517,11 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐/✗ | `/leagues` shows standings; injury page and assistant come with phase 6 |
 | 09 Rotation intelligence (start / sub / no appearance) | ✅ | Nexus minutes model; calibrated on held-out seasons |
 | 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt |
-| 09 Manager DNA, price change predictor, news credibility, counterfactuals, AI debate | ✗ | Later phases |
+| 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
+| 09 Manager DNA, price change predictor, counterfactuals, AI debate | ✗ | Later phases |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
 | 10 Experiment tracking, data-quality suite, monitoring | ◐ | Reports saved per run, `diagnostics.audit_data`, the ledger; no MLflow |
 | 11 Evaluation metrics (MAE, RMSE, Brier, log loss, Spearman, calibration, captaincy, transfer ROI, cumulative points) | ✅ | `evaluate/backtest.py`, `evaluate/ledger.py` |
 | 11 Baselines: highest scorers, recent form, FPL's pre-deadline expected points, no transfers | ✅/◐ | All in the backtest except FPL's forecast, which is in the ledger from GW15 (the archive's copy leaks results) |
-| 11 Ablation of LLM news | ✗ | Phase 6 |
+| 11 Ablation of LLM news | ✗ | Rule fixed (phase 6 status); needs 10+ gameweeks of stored news |

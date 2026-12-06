@@ -387,6 +387,65 @@ CREATE TABLE IF NOT EXISTS nexus_minutes (
     PRIMARY KEY (season, gameweek, player_code)
 );
 
+-- Football news (FPL Nexus phase 6). Items are headlines and the feed's own
+-- short summary with a link, never whole articles. FPL's official status
+-- changes (from player_snapshots) are items too, with source 'fpl'.
+CREATE TABLE IF NOT EXISTS news_items (
+    id BIGSERIAL PRIMARY KEY,
+    season TEXT NOT NULL,
+    source TEXT NOT NULL,
+    category TEXT NOT NULL,
+    credibility NUMERIC NOT NULL,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    summary TEXT,
+    title_key TEXT NOT NULL,
+    published_at TIMESTAMPTZ,
+    retrieved_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    player_codes INT[] NOT NULL DEFAULT '{}',
+    club_codes INT[] NOT NULL DEFAULT '{}',
+    extracted_at TIMESTAMPTZ,
+    embedded_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS news_items_published ON news_items (season, published_at DESC);
+CREATE INDEX IF NOT EXISTS news_items_players ON news_items USING GIN (player_codes);
+CREATE INDEX IF NOT EXISTS news_items_text ON news_items
+    USING GIN (to_tsvector('english', title || ' ' || coalesce(summary, '')));
+
+-- Structured claims from news items: by rule for FPL's own news, by a local
+-- language model for headlines. `quote` is verbatim from the item, checked in
+-- code; claims that fail the checks are never stored.
+CREATE TABLE IF NOT EXISTS news_signals (
+    id BIGSERIAL PRIMARY KEY,
+    item_id BIGINT NOT NULL REFERENCES news_items (id) ON DELETE CASCADE,
+    season TEXT NOT NULL,
+    player_code INT NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL,
+    expected_return DATE,
+    confirmed BOOLEAN NOT NULL,
+    quote TEXT NOT NULL,
+    extractor TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (item_id, player_code, kind)
+);
+CREATE INDEX IF NOT EXISTS news_signals_player ON news_signals (season, player_code);
+
+-- Embeddings for retrieval, where the pgvector extension exists (Supabase has
+-- it; a plain local Postgres may not, and retrieval then uses keywords only).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') THEN
+        CREATE EXTENSION IF NOT EXISTS vector;
+        CREATE TABLE IF NOT EXISTS news_embeddings (
+            item_id BIGINT PRIMARY KEY REFERENCES news_items (id) ON DELETE CASCADE,
+            model TEXT NOT NULL,
+            embedding vector(768) NOT NULL
+        );
+        ALTER TABLE news_embeddings ENABLE ROW LEVEL SECURITY;
+    END IF;
+END $$;
+
 -- Public read-only access for the frontend (Supabase anon key). The ingest
 -- job connects as the table owner, which bypasses RLS, so this only
 -- restricts anonymous/frontend access, never the pipeline itself. Only
@@ -402,7 +461,7 @@ BEGIN
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
-            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes'])
+            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -410,7 +469,7 @@ BEGIN
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
-            match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes TO anon;
+            match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals TO anon;
     END IF;
 END $$;
 

@@ -35,6 +35,9 @@ Every source is free. Each entry says what it gives, whether it is deadline-safe
 
 - **Gives:** headline, short summary, link and publication time.
 - **Use:** stored as excerpts with source, URL and times. Full articles are never copied. See the news pipeline.
+- **Feeds and prior reliability** (`news/sources.py`): BBC Sport Premier League 0.85, Sky Sports 0.80, ESPN 0.75, Fantasy Football Scout 0.70, football.london 0.60. FPL's own status is 1.0.
+- **Left out:** the Guardian, whose feed returns 403 to automated clients. The block is respected, not worked around.
+- **Limits:** one request per feed per run, every three hours locally and once a day in CI.
 
 ### ChatGPT through the Codex CLI (existing subscription)
 

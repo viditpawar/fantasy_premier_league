@@ -119,9 +119,9 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | A2 | Bookmaker odds in the match model | – | Match gate on 2025-26 held out | Historically validated |
 | A3 | Start / substitute / no-appearance model | – | Lower multiclass log loss and Brier than the current classifier on 2022-25, then on 2025-26 held out | Planned (tonight) |
 | A4 | Skip known suspension weeks in `features.py` | A1 for future weeks | Retrain gate passes; the GW13 Bogle case reproduces without `run_cf.py` | Planned |
-| B1 | News collector (RSS, FPL news) | A1 | Items stored with URL, publication and retrieval time; duplicates merged | Planned (tonight) |
-| B2 | Local LLM extraction (Ollama) | B1 | Schema-valid output; names matched to FPL ids; instructions inside articles ignored (test) | Planned (tonight) |
-| B3 | Retrieval and `ask` with citations | B1, B2 | Every answer cites stored items; says "no evidence" when there is none | Planned (tonight) |
+| B1 | News collector (RSS, FPL news) | A1 | Items stored with URL, publication and retrieval time; duplicates merged | Tested (`news/collect.py`) |
+| B2 | Local LLM extraction (Ollama) | B1 | Schema-valid output; names matched to FPL ids; instructions inside articles ignored (test) | Tested (`news/extract.py`) |
+| B3 | Retrieval and `ask` with citations | B1, B2 | Every answer cites stored items; says "no evidence" when there is none | Tested (`news/retrieve.py`) |
 | B4 | Decision pipeline and gameweek brief | A2, B3 | Runs end to end; fails safe per step; legality verified | Planned (tonight) |
 | C1 | Website: decision, odds, news and minutes pages | B4 | Pages show only stored data, with shadow labels | Planned (tonight) |
 | C2 | Explainability (permutation importance, component breakdown) | – | Published per model version | Planned |

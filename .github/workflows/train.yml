@@ -45,6 +45,14 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.ingest.odds --current
+      # News headlines (RSS) and FPL's own status changes, stored with their
+      # links. No model runs here: claims are read and embedded on the laptop
+      # with Ollama (python -m fpl_nexus.news run).
+      - name: Collect news (RSS and FPL status)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.news collect
       # FPL Nexus match model, in shadow: record this deadline's fixture
       # forecasts so they can be scored once played. Never blocks training.
       - name: Record match forecasts (shadow)

@@ -329,6 +329,28 @@ Accepted items can only lower availability, never raise it above FPL's own statu
 - `rotation` applies across the horizon.
 - `fit` is recorded for context and changes nothing.
 
+### Stored news and questions (FPL Nexus, in shadow)
+
+A news store with sources, for checking availability before a deadline. It is not a model input yet: its effect has to be measured first (see the roadmap).
+
+```bash
+python -m fpl_nexus.news collect          # RSS headlines and FPL's own status changes (no model; CI runs it daily)
+python -m fpl_nexus.news run              # collect, then read claims and embed with Ollama (local)
+python -m fpl_nexus.news signals --days 4 # availability per player: status, confidence, sources, quote
+python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
+```
+
+- **Collection:** headlines and summaries (not full articles) from BBC Sport, Sky Sports, ESPN, Fantasy Football Scout and football.london, each with a prior reliability. FPL's own status changes come from `player_snapshots` and are turned into signals by fixed rules. Each item keeps its link, publication time and retrieval time.
+- **Extraction:** a local model (Ollama `qwen2.5:3b`) returns claims as JSON. Code keeps a claim only if:
+  - the player is one the item names;
+  - the status is definite;
+  - the quote is word for word in the text, with words that support the status;
+  - the quote is not an instruction.
+  Sentences that try to instruct the model are removed before it reads anything.
+- **Credibility:** claims are combined per player from independent sources (one syndicated headline counts once). FPL's own status decides the status, and contradictions are flagged rather than resolved.
+- **Questions:** `ask` ranks stored items by meaning (local `nomic-embed-text` embeddings in pgvector), keywords, recency, source reliability and whether they name the player. It then gives a model only that numbered evidence and FPL's current status. Every claim in the answer must cite `[n]` or `[FPL]`. An answer citing evidence that does not exist is rejected. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
+- **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
+
 ### Differential strategy (optional)
 
 Add `"strategy": "differential"` to `current-state.json` to ask for calculated risks. The context always includes `decision.differential`, which holds up to two low-ownership picks (at most 15% owned, using ownership captured at the last deadline):
