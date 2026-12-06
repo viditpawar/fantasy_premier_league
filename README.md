@@ -389,6 +389,7 @@ python -m fpl_nexus.agents brief --state current-state.json --save --critique
 One run gathers the champion's recommendation (transfers, XI, captain, chips) and the checks around it:
 - data freshness;
 - the challenger models' forecasts for the same players;
+- the call each challenger would make through the champion's own rules, with both calls valued under both forecasts;
 - bookmaker odds against the match model;
 - stored news;
 - start chances;

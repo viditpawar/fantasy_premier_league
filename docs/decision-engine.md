@@ -14,13 +14,14 @@ Nothing in the engine logs in to FPL or makes a transfer. The brief is advice to
 
 ## The steps
 
-A supervisor (`agents/brief.py`) runs seven steps in order. Each step returns a status: `ok`, `warn`, `skipped`, `error` or `fail`. A step that raises an error is recorded, and the others still run.
+A supervisor (`agents/brief.py`) runs eight steps in order. Each step returns a status: `ok`, `warn`, `skipped`, `error` or `fail`. A step that raises an error is recorded, and the others still run.
 
 | Step | What it does | Decides? |
 | --- | --- | --- |
 | freshness | Ages of the FPL ingest, champion predictions, odds, news and ledger forecasts; whether the last gameweek is finished | No: flags |
 | champion | The advisor's decision (`advisor.context.build_context`): transfers, XI, bench, captain, vice-captain, chips | **Yes** |
 | challengers | Nexus, the ensemble and FPL's own forecast for the same 15 players, from the ledger | No: flags gaps of 1.5+ points and captain disagreements |
+| decisions | Nexus's and the ensemble's forecasts through the champion's own decision rules: the call each would make, and both calls valued under both forecasts (audit R9) | No: flags a different transfer or captain |
 | market | Bookmaker odds (deadline-checked) against the match model for each starter's fixture | No: flags gaps of 10+ percentage points |
 | news | Stored news signals (last 4 days) for the squad and incoming players | No: flags out or doubt on a starter or incoming player, and contradictions |
 | minutes | The start model's chances for the 15 players | No: flags starters below 60% |
@@ -91,6 +92,17 @@ Each what-if is applied the way checked team news would be. The item is marked w
 - the predicted points for the coming gameweek lost after that best response.
 
 It reports what the champion would do; it does not change the saved recommendation. On the website it is the "What if a starter drops out?" table at `/nexus/decision`.
+
+## Decision by model (audit R9)
+
+Player-level gaps do not say whether a challenger would act differently. The `decisions` step answers that. For Nexus and the ensemble, it reads the ledger's last forecasts for this deadline (every week of the horizon) and runs the champion's full decision again with them. The squad, bank, free transfers, evidence check and transfer bar stay the champion's, so only the forecasts differ. FPL's own forecast covers one gameweek, too short for a four-week decision, so it is left out. Forecasts that miss a current player or a week of the horizon are refused rather than read as zero.
+
+Both calls are then valued under both sets of forecasts, the way the advisor values its plans: the best XI plus the captain's second score over the horizon, against keeping the squad. The step stores, for each challenger:
+- its call (moves, captain and vice);
+- its call valued by its own forecasts and by the champion's, with whether it clears the advisor's bar and which incoming players the champion's evidence check would not buy;
+- the champion's call valued by its forecasts.
+
+The challengers spread their forecasts more widely than the champion, so a model's gains are compared with its own, not across models. A call that every model values above zero is the robust one. The step is `warn` when a challenger would make different transfers or pick another captain, and it never changes the recommendation. On the website it is the "Same rules, different forecasts" table at `/nexus/decision`.
 
 ## Storage
 

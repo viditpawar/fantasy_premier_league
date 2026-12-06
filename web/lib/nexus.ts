@@ -157,6 +157,7 @@ export const STEP_LABELS: Record<string, string> = {
   freshness: "Data freshness",
   champion: "Champion decision",
   challengers: "Challenger models",
+  decisions: "Decision by model",
   market: "Market vs model",
   news: "Team news",
   minutes: "Start chances",

@@ -433,7 +433,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | R6 | P2 | Effective ownership model (D3 failed) and rival simulation | Open |
 | R7 | P2 | Simulator: formation-aware lineups, joint availability, correlated bonus | Open |
 | R8 | P2 | Learning-to-rank and other targeted experiments | Open |
-| R9 | P2 | Decision-level disagreement and ablation (prediction against optimizer) | Open |
+| R9 | P2 | Decision-level disagreement and ablation (prediction against optimizer) | Live part done 6 Dec: the brief's `decisions` step runs Nexus and the ensemble through the champion's rules and values both calls under both forecasts; the historical ablation (forecasts × optimizer) is open |
 | R10 | P2 | Ledger keeps only the last forecast per deadline | Fixed 6 Dec: append-only `ledger_history` keeps every changed deadline-week forecast with its time and version (migration tested on an isolated Postgres, applied); the scored copy is unchanged |
 | R11 | P2 | Ensemble refits on every run | Open |
 | R12 | P2 | More free competition data (Europa, cups) and manager tenure | Open |

@@ -494,13 +494,60 @@ def compute_chip_advice(
     return advice
 
 
+def champion_predictions(conn, season: str, target: int, horizon: int, latest_finished: int | None) -> tuple[dict, dict]:
+    """The champion's predictions for [target, target + horizon) and its status: local model or published."""
+    # A local artifact must not override a newer weekly deployment decision.
+    bundle, learned_status = load_active(season, latest_finished)
+    if bundle is not None and bundle["meta"]["trained_through"] == latest_finished:
+        return predict_upcoming(conn, bundle, season, target, horizon), learned_status
+    predictions, published = load_published(conn, season, target, horizon, latest_finished)
+    published_week = (published.get("summary") or {}).get("trained_through")
+    if bundle is not None and (
+        published["status"] == "absent"
+        or (published_week is not None and published_week < bundle["meta"]["trained_through"])
+    ):
+        return predict_upcoming(conn, bundle, season, target, horizon), learned_status
+    local_report = learned_status.get("summary") or {}
+    if (
+        local_report.get("version") == LEARNED_VERSION
+        and local_report.get("season") == season
+        and published_week is not None
+        and published_week < local_report.get("trained_through", 0) <= (latest_finished or 0)
+        and local_report.get("gate", {}).get("passed") is False
+    ):
+        return {}, learned_status
+    if published["status"] != "absent" or learned_status["status"] == "absent":
+        learned_status = published
+    return predictions, learned_status
+
+
+def challenger_predictions(forecasts: dict, codes: list[int], target: int, horizon: int,
+                           source: str | None) -> tuple[dict, dict]:
+    """A challenger's forecasts for the champion's decision rules (audit R9); never live advice.
+
+    They must cover every current player and every week of the horizon: a gap
+    would read as zero points and invent a sale, so it is refused instead.
+    """
+    weeks = set(range(target, target + horizon))
+    missing = set(codes).difference(forecasts)
+    short = [code for code, entry in forecasts.items() if not weeks <= set(entry["points"])]
+    if missing or short:
+        raise ValueError(f"{source} forecasts miss {len(missing)} current player(s) and part of "
+                         f"GW{target}-{target + horizon - 1} for {len(short)}.")
+    return forecasts, {"status": "shadow", "source": source}
+
+
 def build_context(
     conn: psycopg.Connection,
     state: dict | None = None,
     now: datetime | None = None,
     news: list | None = None,
     players_out: list | None = None,
+    forecasts: dict | None = None,
+    forecast_source: str | None = None,
 ) -> dict:
+    """Everything the advisor decides from. `forecasts` replaces the champion's predictions with a
+    challenger's (`{player_code: {"points": {gw: points}, "p60": p}}`), for decision-level comparisons only."""
     now = now or datetime.now(UTC)
     team_id = get_team_id(conn)
     season_row = conn.execute("select max(season) from gameweeks").fetchone()
@@ -564,39 +611,27 @@ def build_context(
     policy = ranking_policy(evaluate_warehouse(conn))
     latest_finished = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     horizon = min(4, 39 - target)
-    # A local artifact must not override a newer weekly deployment decision.
-    bundle, learned_status = load_active(season, latest_finished)
-    if bundle is not None and bundle["meta"]["trained_through"] == latest_finished:
-        predictions = predict_upcoming(conn, bundle, season, target, horizon)
+    if forecasts is None:
+        predictions, learned_status = champion_predictions(conn, season, target, horizon, latest_finished)
     else:
-        predictions, published = load_published(
-            conn, season, target, horizon, latest_finished
-        )
-        published_week = (published.get("summary") or {}).get("trained_through")
-        if bundle is not None and (
-            published["status"] == "absent"
-            or (published_week is not None and published_week < bundle["meta"]["trained_through"])
-        ):
-            predictions = predict_upcoming(conn, bundle, season, target, horizon)
-        else:
-            local_report = learned_status.get("summary") or {}
-            if (
-                local_report.get("version") == LEARNED_VERSION
-                and local_report.get("season") == season
-                and published_week is not None
-                and published_week < local_report.get("trained_through", 0) <= (latest_finished or 0)
-                and local_report.get("gate", {}).get("passed") is False
-            ):
-                predictions = {}
-            elif published["status"] != "absent" or learned_status["status"] == "absent":
-                learned_status = published
+        predictions, learned_status = challenger_predictions(forecasts, all_codes, target, horizon, forecast_source)
     if predictions and set(all_codes).difference(predictions):
         predictions = {}
         learned_status = {
             **learned_status, "status": "inactive",
             "reason": "Predictions do not cover the current player list; refresh predictions.",
         }
-    if predictions:
+    if predictions and forecasts is not None:
+        policy = {
+            **policy,
+            "selected": "learned",
+            "learned_version": forecast_source,
+            "forecast_source": forecast_source,
+            "reason": f"Shadow forecasts ({forecast_source}) through the champion's decision rules; not promoted, "
+                      "never the live recommendation.",
+            "limitation": "Predictions ignore team news; they are estimates with substantial error, not guarantees.",
+        }
+    elif predictions:
         policy = {
             **policy,
             "selected": "learned",

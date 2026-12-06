@@ -8,11 +8,18 @@ import { money } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Gameweek decision" };
 
-const ORDER = ["freshness", "champion", "challengers", "market", "news", "minutes", "verify"];
+const ORDER = ["freshness", "champion", "challengers", "decisions", "market", "news", "minutes", "verify"];
 const WHAT_IF_ORDER = ["misses_week", "out_long", "rotation"] as const;
 const WHAT_IF_LABELS: Record<(typeof WHAT_IF_ORDER)[number], string> = { misses_week: "Misses the week", out_long: "Out long-term", rotation: "Rotation risk" };
 interface WhatIfRow { player: string; scenario: string; loss?: number; changes?: string[] }
 const STATUS_TEXT: Record<string, string> = { ready: "Ready", check: "Check first", blocked: "Blocked" };
+
+function MoveGain({ value }: { value: { horizon_gain: number; clears_bar: boolean; unsupported: string[] } | null }) {
+  if (!value) return <>-</>;
+  return <><span className="nx-points">{value.horizon_gain > 0 ? "+" : ""}{points(value.horizon_gain, 2)}</span>
+    {!value.clears_bar && <small className="block text-xs text-fg-muted">below the bar</small>}
+    {value.unsupported.length > 0 && <small className="block text-xs text-fg-muted">would not buy {value.unsupported.join(", ")}</small>}</>;
+}
 
 function Opinion({ text }: { text: string }) {
   return <pre>{emphasisParts(text).map((part, index) => part.bold ? <strong key={index}>{part.text}</strong> : part.text)}</pre>;
@@ -37,6 +44,17 @@ interface ChampionStep extends BriefStep {
   model?: string;
 }
 
+interface MoveValue { horizon_gain: number; next_gameweek_gain: number; clears_bar: boolean; unsupported: string[] }
+interface DecisionRow {
+  source: string;
+  action?: string;
+  moves?: Array<{ player_out: string; player_in: string }>;
+  captain?: string | null;
+  its_pick?: { champion: MoveValue | null; challenger: MoveValue | null };
+  champion_pick?: { champion: MoveValue | null; challenger: MoveValue | null };
+  error?: string;
+}
+
 interface ChallengerRow { player: string; champion: number | null; gap: number | null; [source: string]: string | number | null }
 
 export default async function DecisionPage() {
@@ -58,6 +76,8 @@ export default async function DecisionPage() {
   const whatIfPlayers = [...new Set(whatIfs.map((row) => row.player))]
     .sort((a, b) => Math.max(...whatIfs.filter((r) => r.player === b).map((r) => r.loss ?? 0)) - Math.max(...whatIfs.filter((r) => r.player === a).map((r) => r.loss ?? 0)));
   const sources = ((brief.steps.challengers?.sources as string[] | undefined) ?? []);
+  const decisionRows = ((brief.steps.decisions?.decisions as DecisionRow[] | undefined) ?? []).filter((row) => !row.error);
+  const ownValue = decisionRows[0]?.champion_pick?.champion ?? null;
   const deadline = new Date(brief.deadline);
   const lines = ["GKP", "DEF", "MID", "FWD"].map((position) => (champ.starters ?? []).filter((p) => p.position === position));
 
@@ -65,7 +85,7 @@ export default async function DecisionPage() {
     <NexusHeader
       active="/nexus/decision"
       kicker={`GAMEWEEK BRIEF · GW${brief.gameweek}`}
-      title={<>The GW{brief.gameweek} call, <em>checked seven ways.</em></>}
+      title={<>The GW{brief.gameweek} call, <em>checked eight ways.</em></>}
       description={<>The current model ({data.championModel ?? "learned"}) makes the call with the advisor&apos;s rules: no points hits, and a transfer needs a real gain over four gameweeks and next week. Nexus, the bookmakers, the news and the start model only raise flags; a failed legality check blocks the brief. Generated {formatWhen(brief.generated_at)}, deadline {formatWhen(brief.deadline)}.</>}
       stats={[
         { value: <span className="nx-chip" data-tone={stepTone(brief.status)} style={{ fontSize: 13 }}>{STATUS_TEXT[brief.status] ?? brief.status}</span>, label: "brief status" },
@@ -101,7 +121,7 @@ export default async function DecisionPage() {
     </section>
 
     <section className="nx-section">
-      <div className="nx-section-head"><div><span className="section-label">CHECKS</span><h2>Seven steps, one brief</h2><p>Each step runs on its own: one failing never stops the others. Only the champion decides.</p></div></div>
+      <div className="nx-section-head"><div><span className="section-label">CHECKS</span><h2>Eight steps, one brief</h2><p>Each step runs on its own: one failing never stops the others. Only the champion decides.</p></div></div>
       <div className="nx-steps">{ORDER.filter((name) => brief.steps[name]).map((name) => <StepCard key={name} name={name} step={brief.steps[name]} />)}</div>
     </section>
 
@@ -120,6 +140,26 @@ export default async function DecisionPage() {
         </table>
       </div>
       <p className="workspace-footnote mt-3">Gap is the current model minus the challengers&apos; average. A large gap is a reason to look closer, not a verdict: the current model passed the backtest and the challengers have not yet.</p>
+    </section>}
+
+    {decisionRows.length > 0 && <section className="nx-section" id="decisions">
+      <div className="nx-section-head"><div><span className="section-label">DECISION BY MODEL</span><h2>Same rules, different forecasts</h2><p>Each challenger&apos;s forecasts run through the current model&apos;s own decision rules (same squad, bank, free transfers, evidence check and bar), so only the forecasts differ. Both calls are then valued under both sets of forecasts: predicted points over {champ.horizon ?? 4} gameweeks against keeping the squad, best XI plus captain.</p></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">The call each model&apos;s forecasts would make, and each call valued under both forecasts</caption>
+        <thead><tr><th>Forecasts</th><th>Its call</th><th>Captain</th><th className="num">Its call, by its forecasts</th><th className="num">Its call, by the current model</th><th className="num">Current call, by its forecasts</th></tr></thead>
+        <tbody>
+          <tr><td><strong>{SOURCE_LABELS.learned}</strong></td><td>{champ.moves?.length ? champ.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ") : "Roll"}</td><td>{champ.captain?.player ?? "-"}</td><td className="num"><MoveGain value={ownValue} /></td><td className="num"><MoveGain value={ownValue} /></td><td className="num"><MoveGain value={ownValue} /></td></tr>
+          {decisionRows.map((row) => <tr key={row.source}>
+            <td><strong>{SOURCE_LABELS[row.source as LedgerSource] ?? row.source}</strong></td>
+            <td>{row.moves?.length ? row.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ") : "Roll"}</td>
+            <td>{row.captain ?? "-"}</td>
+            <td className="num"><MoveGain value={row.its_pick?.challenger ?? null} /></td>
+            <td className="num"><MoveGain value={row.its_pick?.champion ?? null} /></td>
+            <td className="num"><MoveGain value={row.champion_pick?.challenger ?? null} /></td>
+          </tr>)}
+        </tbody>
+      </table></div>
+      <p className="workspace-footnote mt-3">{String(brief.steps.decisions?.summary ?? "")} The challengers spread their forecasts more widely, so compare a model&apos;s numbers with its own, not across models. A call every model values above zero is the robust one. &quot;Below the bar&quot; means it would not pass the advisor&apos;s 1.5 points a transfer. The challengers are in shadow: only the current model decides.</p>
     </section>}
 
     {(champ.alternatives?.length ?? 0) > 0 && <section className="nx-section">

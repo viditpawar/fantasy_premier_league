@@ -6,6 +6,7 @@ and the others still run. The steps:
   freshness    ages of the data, predictions, odds, news and ledger
   champion     the advisor's decision (learned-hgb-v3 and its optimizer): transfers, XI, captain, chips
   challengers  Nexus, the ensemble and FPL's own forecast for the same players; disagreements flagged
+  decisions    Nexus's and the ensemble's forecasts through the champion's own rules: the call each would make
   market       bookmaker odds against the match model for each starter's fixture
   news         stored news signals for the squad and incoming players
   minutes      the start model's chances for the XI
@@ -24,12 +25,14 @@ import math
 from collections import Counter
 from datetime import UTC, datetime
 
-from fpl_nexus.advisor.model import TRANSFER_TIE_MARGIN, week_score
+from fpl_nexus.advisor.model import TRANSFER_TIE_MARGIN, best_lineup, week_score
 from fpl_nexus.advisor.rules import available, validate_lineup, validate_squad
 
-STEPS = ("freshness", "champion", "challengers", "market", "news", "minutes", "verify")
+STEPS = ("freshness", "champion", "challengers", "decisions", "market", "news", "minutes", "verify")
 SENSITIVITY_SCENARIOS = ("misses_week", "out_long", "rotation")
 CHALLENGERS = ("nexus", "ensemble", "fpl-ep")
+# FPL's own forecast covers one gameweek, too short for the four-week decision, so only these make whole decisions.
+DECISION_SOURCES = ("nexus", "ensemble")
 # A challenger disagrees when its forecast differs from the champion's by this many points.
 DISAGREEMENT_POINTS = 1.5
 # Market and model disagree on a clean sheet or a win by this much probability.
@@ -281,6 +284,141 @@ def challengers(conn, season: str, target: int, champion_step: dict) -> dict:
                 flags=flags)
 
 
+def ledger_forecasts(conn, season: str, deadline_gw: int, source: str) -> dict[int, dict]:
+    """A source's forecasts as the ledger last recorded them before `deadline_gw`'s deadline, every week kept."""
+    rows = conn.execute(
+        """select player_code, gameweek, predicted_points, p60 from ledger_predictions
+           where season = %s and deadline_gw = %s and source = %s""", (season, deadline_gw, source)).fetchall()
+    out: dict[int, dict] = {}
+    for code, gameweek, points, p60 in rows:
+        entry = out.setdefault(int(code), {"points": {}, "p60": None})
+        entry["points"][int(gameweek)] = float(points)
+        if int(gameweek) == deadline_gw and p60 is not None:
+            entry["p60"] = float(p60)
+    return out
+
+
+def _move_key(moves: list[dict]) -> frozenset:
+    return frozenset((m["out_id"], m["in_id"]) for m in moves)
+
+
+def value_moves(context: dict, players: list[dict], moves: list[dict]) -> dict | None:
+    """Any set of moves valued under one context's forecasts, the way the advisor values its plans.
+
+    The best XI plus the captain's second score, summed over the horizon, against
+    keeping the squad. `clears_bar` applies the advisor's bar for a plan (1.5 a
+    transfer over the horizon and 0.25 next gameweek); `unsupported` lists incoming
+    players that this context's evidence check would never buy. None when an
+    incoming player is unknown to the context.
+    """
+    from fpl_nexus.advisor.model import MIN_GAIN
+    from fpl_nexus.advisor.optimizer import describe_plan
+
+    if not moves:
+        return {"horizon_gain": 0.0, "next_gameweek_gain": 0.0, "clears_bar": True, "unsupported": []}
+    squad = context["squad"]
+    known = {p["player_id"]: p for p in players}
+    incoming = {m["out_id"]: known.get(m["in_id"]) for m in moves}
+    if any(p is None for p in incoming.values()):
+        return None
+    new_squad = [incoming.get(p["player_id"], p) for p in squad]
+    target = context["for_gameweek"]
+    weeks = list(range(target, target + context["decision"]["horizon"]))
+    baseline = [best_lineup(squad, gw) for gw in weeks]
+    bank = (context.get("budget") or {}).get("bank") or 0
+    plan = describe_plan("compare", "free_transfers", squad, new_squad, weeks, baseline, bank)
+    return {"horizon_gain": round(plan["horizon_gain"], 2), "next_gameweek_gain": round(plan["next_gameweek_gain"], 2),
+            "clears_bar": plan["horizon_gain"] >= MIN_GAIN * len(moves) and plan["next_gameweek_gain"] >= 0.25,
+            "unsupported": [p["player"] for p in incoming.values() if not (p.get("evidence") or {}).get("supported")]}
+
+
+def _words(moves: list[dict]) -> str:
+    return "; ".join(f"{m['player_out']} → {m['player_in']}" for m in moves) or "roll"
+
+
+def decisions(conn, state: dict | None, context: dict, context_players: list[dict], base: dict,
+              players: dict[int, dict], now: datetime, sources: tuple[str, ...] = DECISION_SOURCES) -> dict:
+    """Decision-level disagreement (audit R9): each challenger's forecasts through the champion's own rules.
+
+    Prediction and decision policy are kept apart: the squad, bank, free transfers,
+    evidence check and transfer bar are the champion's, and only the forecasts
+    change (the ledger's last record for this deadline). Both picks are then
+    valued under both forecasts with `value_moves`, in the same units (the
+    optimizer's own gains differ: single moves leave out the armband).
+    `context_players` are the champion context's enriched players. The
+    challengers are not promoted, so nothing here changes the recommendation.
+    """
+    from fpl_nexus.advisor.context import build_context
+
+    from .sensitivity import differences
+
+    season, target = context["season"], context["for_gameweek"]
+    champion_by_champion = value_moves(context, context_players, base["moves"])
+    rows = []
+    for source in sources:
+        forecasts = ledger_forecasts(conn, season, target, source)
+        if not forecasts:
+            rows.append({"source": source, "error": "no forecast recorded for this deadline"})
+            continue
+        their_players: list[dict] = []
+        try:
+            theirs = build_context(conn, state, now=now, forecasts=forecasts, forecast_source=source,
+                                   players_out=their_players)
+        except ValueError as exc:
+            rows.append({"source": source, "error": str(exc)})
+            continue
+        result = champion(theirs, players)
+        rows.append({
+            "source": source, "action": result["action"],
+            "moves": [{"player_out": m["player_out"], "player_in": m["player_in"]} for m in result["moves"]],
+            "captain": (result.get("captain") or {}).get("player"),
+            "vice": (result.get("vice_captain") or {}).get("player"),
+            # Each pick under each forecast: {"champion": ..., "challenger": ...}.
+            "its_pick": {"champion": value_moves(context, context_players, result["moves"]),
+                         "challenger": value_moves(theirs, their_players, result["moves"])},
+            "champion_pick": {"champion": champion_by_champion,
+                              "challenger": value_moves(theirs, their_players, base["moves"])},
+            "transfers_change": _move_key(result["moves"]) != _move_key(base["moves"]),
+            "captain_change": (result.get("captain") or {}).get("player") != (base.get("captain") or {}).get("player"),
+            "changes": differences(base, result),
+        })
+    done = [r for r in rows if "error" not in r]
+    if not done:
+        return step("skipped" if all("no forecast" in r["error"] for r in rows) else "error",
+                    "No challenger could make a whole decision: " + "; ".join(f"{r['source']}: {r['error']}"
+                                                                             for r in rows), decisions=rows)
+    differ = [r for r in done if r["transfers_change"] or r["captain_change"]]
+    if differ:
+        parts = [_disagreement(r) for r in differ]
+        summary = "Same rules, different forecasts: " + "; ".join(parts) + "."
+    else:
+        verb = "makes" if len(done) == 1 else "make"
+        summary = (f"{' and '.join(r['source'] for r in done)}, through the same rules, {verb} the same transfers "
+                   "and captain.")
+    status = "warn" if differ else "error" if len(done) < len(rows) else "ok"
+    return step(status, summary, decisions=rows, champion_moves=_words(base["moves"]))
+
+
+def _gain(value: dict | None) -> str:
+    return "?" if value is None else f"{value['horizon_gain']:+.2f}"
+
+
+def _disagreement(row: dict) -> str:
+    text = f"{row['source']} would {_words(row['moves']) if row['transfers_change'] else 'make the same moves'}"
+    if row["captain_change"]:
+        text += f", captain {row['captain']}"
+    if row["transfers_change"]:
+        own, champ = row["its_pick"], row["champion_pick"]
+        text += (f" ({row['source']}'s forecasts: its pick {_gain(own['challenger'])}, the champion's "
+                 f"{_gain(champ['challenger'])}; the champion's forecasts: its pick {_gain(own['champion'])}, "
+                 f"the champion's {_gain(champ['champion'])}")
+        unsupported = (own["champion"] or {}).get("unsupported")
+        if unsupported:
+            text += f"; the champion's evidence check would not buy {', '.join(unsupported)}"
+        text += ")"
+    return text
+
+
 def poisson_clean_sheet(rate: float) -> float:
     return math.exp(-rate)
 
@@ -495,8 +633,9 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
 
     now = now or datetime.now(UTC)
     brief = {"generated_at": now.isoformat(), "steps": {}, "status": "blocked"}
+    context_players: list[dict] = []     # every player as the champion sees them (decision-level comparison)
     try:
-        context = build_context(conn, state, now=now)
+        context = build_context(conn, state, now=now, players_out=context_players)
     except Exception as exc:  # noqa: BLE001 - the brief reports why it could not decide
         brief["steps"]["champion"] = step("fail", f"The advisor could not run: {exc}")
         brief["headline"] = "No recommendation: " + str(exc)
@@ -528,6 +667,7 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
         return brief
     incoming = [players[m["in_id"]]["player_code"] for m in chosen["moves"] if m["in_id"] in players]
     run("challengers", challengers, conn, season, target, chosen)
+    run("decisions", decisions, conn, state, context, context_players, chosen, players, now)
     run("market", market, conn, season, target, deadline, chosen)
     run("news", news, conn, season, chosen, incoming)
     run("minutes", minutes, conn, season, target, chosen)
