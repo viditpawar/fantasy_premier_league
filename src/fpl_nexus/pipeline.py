@@ -226,9 +226,10 @@ def snapshot(conn, season: str) -> dict:
                        if prediction else None)
     news = conn.execute("select max(retrieved_at) from news_items").fetchone()
     out["news_at"] = news[0] if news else None
-    brief = conn.execute("select generated_at, status from gameweek_briefs where season = %s and gameweek = %s "
-                         "order by generated_at desc limit 1", (season, gameweek)).fetchone()
-    out["brief"] = {"generated_at": brief[0], "status": brief[1]} if brief else None
+    brief = conn.execute("select generated_at, status, brief->'to_check' from gameweek_briefs "
+                         "where season = %s and gameweek = %s order by generated_at desc limit 1",
+                         (season, gameweek)).fetchone()
+    out["brief"] = {"generated_at": brief[0], "status": brief[1], "to_check": brief[2] or []} if brief else None
     return out
 
 
@@ -241,7 +242,7 @@ def readiness(status: str, snap: dict, now: datetime) -> list[str]:
     if not brief:
         problems.append("no brief saved for the open deadline")
     elif brief["status"] != "ready":
-        problems.append(f"brief status is {brief['status']}")
+        problems.append(BRIEF_CHECK if brief["status"] == "check" else f"brief status is {brief['status']}")
     fpl = snap.get("fpl_data_at")
     if fpl is None or now - fpl > timedelta(hours=6):
         problems.append("FPL data older than 6 hours")
@@ -254,6 +255,25 @@ def readiness(status: str, snap: dict, now: datetime) -> list[str]:
         if source not in ledger:
             problems.append(f"no {source} forecast in the ledger for this deadline")
     return problems
+
+
+BRIEF_CHECK = "brief status is check"
+
+
+def verdict(problems: list[str], snap: dict) -> tuple[str, list[str]]:
+    """READY, CHECK FIRST or NOT READY, with what to look at.
+
+    CHECK FIRST means the brief's flags are the only reason the run is not
+    ready: the pipeline succeeded and the inputs are fresh, so the advice may
+    be acted on after each listed flag has been looked at. Any other problem
+    (a failed stage, stale data, missing odds or forecasts, a blocked or
+    missing brief) is NOT READY.
+    """
+    if not problems:
+        return "READY", []
+    if problems == [f"{BRIEF_CHECK}"]:
+        return "CHECK FIRST", list((snap.get("brief") or {}).get("to_check") or [])
+    return "NOT READY", problems
 
 
 def run(conn_factory, pipeline: str, stages: list[Stage], *, season: str, force: bool = False, trigger: str = "local",
@@ -296,11 +316,12 @@ def run(conn_factory, pipeline: str, stages: list[Stage], *, season: str, force:
             conn.rollback()
             snap = {"error": f"{type(exc).__name__}: {exc}"}
         problems = readiness(status, snap, datetime.now(UTC)) if pipeline == "deadline" else []
+        label = verdict(problems, snap)[0] if pipeline == "deadline" else None
         conn.execute(
             """update pipeline_runs set finished_at = %s, status = %s, gameweek = %s, deadline = %s, detail = %s
                where run_id = %s""",
             (datetime.now(UTC), status, snap.get("gameweek"), snap.get("deadline"),
-             json.dumps({"snapshot": snap, "not_ready": problems}, default=str), run_id))
+             json.dumps({"snapshot": snap, "not_ready": problems, "verdict": label}, default=str), run_id))
         conn.commit()
     return {"run_id": run_id, "status": status, "results": results, "snapshot": snap, "not_ready": problems}
 
@@ -344,6 +365,8 @@ def main() -> None:
                         "order by started_at", (run_id,)).fetchall():
                     tail = (error or "").strip().splitlines()[-1:] or [""]
                     print(f"    {'*' if mandatory else ' '} {stage:<16} {s:<8} {tail[0][:100]}")
+                if (detail or {}).get("verdict"):
+                    print(f"    verdict: {detail['verdict']}")
                 for problem in (detail or {}).get("not_ready", []):
                     print(f"    not ready: {problem}")
         return
@@ -361,12 +384,16 @@ def main() -> None:
         if r["status"] != "ok":
             print(f"  {'MANDATORY' if r['mandatory'] else 'optional'} {name}: {r['status']}")
     if args.pipeline == "deadline":
-        if result["not_ready"]:
-            print("NOT READY:")
-            for problem in result["not_ready"]:
-                print(f"  - {problem}")
-        else:
+        label, items = verdict(result["not_ready"], result["snapshot"])
+        if label == "READY":
             print("READY: every mandatory stage succeeded, the brief is ready and the inputs are fresh.")
+        elif label == "CHECK FIRST":
+            print("CHECK FIRST: every mandatory stage succeeded and the inputs are fresh. Look at each flag in the "
+                  "brief before acting:")
+        else:
+            print("NOT READY: do not act on this brief until these are fixed:")
+        for item in items:
+            print(f"  - {item}")
     sys.exit(1 if result["status"] == "failed" else 0)
 
 

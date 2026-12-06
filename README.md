@@ -416,12 +416,15 @@ This runs everything a deadline decision needs, in order, each stage in its own 
 
 The schema, ingest, champion and brief stages are mandatory. If one fails, the stages that need it are skipped and the run fails. Every run and stage is recorded in `pipeline_runs` and `pipeline_stages`, which are not publicly readable. A second run while one is active is refused.
 
-The run ends with **READY** or a **NOT READY** list. The list names every problem:
-- a failed stage;
-- a brief that is not ready;
-- FPL data more than 6 hours old;
-- odds for the round not yet observed before the deadline;
-- a ledger source with no forecast.
+The run ends with one of three verdicts, also stored with the run:
+- **READY:** every stage succeeded, the inputs are fresh and the brief has nothing to look at.
+- **CHECK FIRST:** every stage succeeded and the inputs are fresh, but the brief has flags (for example a challenger that would make a different call, or a starter with a low start chance). They are listed; act after looking at each one.
+- **NOT READY:** do not act yet. The list names every problem:
+  - a failed stage;
+  - a blocked brief, or none saved;
+  - FPL data more than 6 hours old;
+  - odds for the round not yet observed before the deadline;
+  - a ledger source with no forecast.
 
 The training workflow runs its own stages the same way (`python -m fpl_nexus.pipeline run train`), so a failed optional step shows as a warning on the run instead of a silent green tick.
 

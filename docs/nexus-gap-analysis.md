@@ -313,7 +313,7 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
 - **Verification (6 Dec):**
   - `python -m fpl_nexus.pipeline run train|deadline` runs each stage as its own process, with a timeout and a retry limit. Each stage is recorded in `pipeline_stages` and the run in `pipeline_runs`.
   - Mandatory stages fail the run and skip the stages that depend on them.
-  - A deadline run lists every reason it is not ready.
+  - A deadline run lists every reason it is not ready, and ends READY, CHECK FIRST (the brief's flags are the only reason, listed) or NOT READY (`tests/test_pipeline_verdict.py`). Added 6 Dec: every GW15 brief came out `check`, so before this a run with fresh inputs still printed NOT READY.
   - `python -m fpl_nexus.pipeline show` prints the latest run.
   - `tests/test_pipeline.py`: 9 tests pass. Two of them run on an isolated Postgres: the manifest is written, a concurrent run is refused, and the public key cannot read the manifest.
   - The tables were applied to production on 6 Dec, after the isolated test database. Row-level security is on, with no public policy.
