@@ -427,7 +427,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |
 | R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Diagnosed 6 Dec: champion unbiased unconditionally (low by 0.3-0.6 for nailed starters who play); Nexus bonus too high for £10m+ in all five seasons; fix needs a fixed-rule test; nothing changed |
-| R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Open |
+| R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Rule fixed 6 Dec (roadmap), before any run; running |
 | R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |
 | R5 | P1 | Price timing in transfer advice | Not before validation |
 | R6 | P2 | Effective ownership model (D3 failed) and rival simulation | Open |

@@ -644,6 +644,25 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - The as-of forecasts reproduce the walk-forward Nexus forecasts (correlation 0.9994 on a sample deadline).
   - **Chip timing is a weakness.** Chips are chosen only once the 4-week horizon reaches the end of their window, so all four land in the last four weeks of each half (GW16-19 and GW35-38), including a Wildcard in GW38. A longer horizon or a season-level chip plan is the next thing to test.
 
+## Realistic optimizer replay (audit R3; plan fixed 6 December 2026, before any run)
+
+D1 replayed the phase 4 optimizer with a 4-week horizon and no hits. R3 tests the horizon and transfer hits, under the same harness. Every week it plays automatic chips (Wildcard, Free Hit, Bench Boost, Triple Captain, two sets split at GW19). Free transfers roll and bank up to five. Selling prices follow FPL's rule, sold players can be bought back, the budget is the replay's own bank, and blank and double gameweeks come from the fixtures.
+
+- **Forecasts:** as D1. Nexus is rebuilt as of each deadline, and odds count for the deadline's own round only. There is no injury news, since none was stored historically; availability comes from the minutes model only.
+- **Variants (8):** a horizon of 1, 3, 4 or 6 gameweeks, and at most 0 or 1 hit (−4) a week. All use balanced mode, 1,000 simulations and automatic chips. Points are actual and net of hits.
+- **Opening squads:**
+  - Each season starts every variant from the same squad.
+  - Tuning seasons: the phase 5 one-week optimizer's GW1 squad on Nexus walk-forward forecasts (`plan_replay control --tuning`). Nexus stands in for both models in the purchase pool, because the learned model's walk-forward frames are not kept for those seasons.
+  - Test seasons: D1's control squads.
+- **Choice, on 2023-24 and 2024-25 only:** the variant with the most points over both seasons. Within 1% of the best, the shorter horizon wins, then fewer hits.
+- **Test, run once:** the chosen variant on 2025-26 and this season. It replaces D1's setting (horizon 4, no hits) as the phase 4 default only if its total over both test seasons is at least D1's: 2,869 (2,160 + 709). The 95% interval of the difference, resampling gameweeks, is reported. If D1's setting is chosen, the test is D1's own result and nothing changes.
+- **Reported, not tuned:**
+  - the value of allowing a hit (one hit allowed minus none) at each horizon;
+  - transfers, hits and chips used per variant;
+  - points per transfer made, as the free-transfer opportunity cost.
+- **Not validated here, and listed as such:** the solver's fixed settings. These are the later-week discount (0.9), the transfer margin (0.5), the value of a banked free transfer (1.0), the bench weight and the chip timing. Each needs its own fixed-rule test, chosen on the tuning seasons.
+- **Live advice is unchanged:** the phase 4 optimizer stays in shadow. The champion's advisor makes the live decision.
+
 ## Similar players and unusual finishing (blueprint 06; plan fixed 6 December 2026, before any run)
 
 The blueprint's analysis list includes cluster analysis ("group statistically similar players") and anomaly detection ("identify unusually good or bad performances"). Both are reports, not model inputs. `python -m fpl_nexus.models.profiles`.
