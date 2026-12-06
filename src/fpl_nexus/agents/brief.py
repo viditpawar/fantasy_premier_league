@@ -425,7 +425,11 @@ def _gain(value: dict | None) -> str:
 
 
 def _disagreement(row: dict) -> str:
-    text = f"{row['source']} would {_words(row['moves']) if row['transfers_change'] else 'make the same moves'}"
+    if not row["transfers_change"]:
+        call = "make the same moves"
+    else:
+        call = f"make {_words(row['moves'])}" if row["moves"] else "roll"
+    text = f"{row['source']} would {call}"
     if row["captain_change"]:
         text += f", captain {row['captain']}"
     if row["transfers_change"]:

@@ -125,7 +125,7 @@ def test_a_pick_the_champion_would_never_buy_is_named():
            "captain_change": False, "its_pick": {"champion": value, "challenger": value},
            "champion_pick": {"champion": None, "challenger": value}}
     assert brief._disagreement(row) == (
-        "nexus would P4 → P60 (nexus's forecasts: its pick +3.00, the champion's +3.00; the champion's "
+        "nexus would make P4 → P60 (nexus's forecasts: its pick +3.00, the champion's +3.00; the champion's "
         "forecasts: its pick +3.00, the champion's ?; the champion's evidence check would not buy P60)")
 
 
