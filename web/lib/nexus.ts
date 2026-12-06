@@ -141,6 +141,11 @@ export function points(value: number | null | undefined, digits = 1): string {
 
 /** A brief step's status, as a tone for chips: good, warning, critical or muted. */
 export type StepStatus = "ok" | "warn" | "skipped" | "error" | "fail";
+/** Model opinions use markdown bold; split it out so the page renders it instead of showing asterisks. */
+export function emphasisParts(text: string): Array<{ text: string; bold: boolean }> {
+  return text.split(/\*\*(.+?)\*\*/g).map((part, index) => ({ text: part, bold: index % 2 === 1 })).filter((part) => part.text !== "");
+}
+
 export function stepTone(status: string): "good" | "warning" | "critical" | "muted" {
   if (status === "ok" || status === "ready") return "good";
   if (status === "warn" || status === "check") return "warning";

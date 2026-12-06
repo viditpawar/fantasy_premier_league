@@ -85,3 +85,13 @@ test("start bands, step tones and clean sheets from a goal rate", () => {
   assert.equal(extra.stepTone("skipped"), "muted");
   assert.equal(Math.round(extra.cleanSheetFromRate(1) * 1000), 368);
 });
+
+const { emphasisParts } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+
+test("model opinions render markdown bold without asterisks", () => {
+  assert.deepEqual(emphasisParts("1. **Hold** until **1.758** is known."), [
+    { text: "1. ", bold: false }, { text: "Hold", bold: true }, { text: " until ", bold: false },
+    { text: "1.758", bold: true }, { text: " is known.", bold: false },
+  ]);
+  assert.deepEqual(emphasisParts("No markup, a * star."), [{ text: "No markup, a * star.", bold: false }]);
+});

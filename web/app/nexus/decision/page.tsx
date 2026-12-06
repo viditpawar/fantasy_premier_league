@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
 import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep } from "@/lib/nexus-queries";
-import { STEP_LABELS, SOURCE_LABELS, points, stepTone, type LedgerSource } from "@/lib/nexus";
+import { STEP_LABELS, SOURCE_LABELS, emphasisParts, points, stepTone, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { money } from "@/lib/format";
 
@@ -13,6 +13,10 @@ const WHAT_IF_ORDER = ["misses_week", "out_long", "rotation"] as const;
 const WHAT_IF_LABELS: Record<(typeof WHAT_IF_ORDER)[number], string> = { misses_week: "Misses the week", out_long: "Out long-term", rotation: "Rotation risk" };
 interface WhatIfRow { player: string; scenario: string; loss?: number; changes?: string[] }
 const STATUS_TEXT: Record<string, string> = { ready: "Ready", check: "Check first", blocked: "Blocked" };
+
+function Opinion({ text }: { text: string }) {
+  return <pre>{emphasisParts(text).map((part, index) => part.bold ? <strong key={index}>{part.text}</strong> : part.text)}</pre>;
+}
 
 interface ChampionStep extends BriefStep {
   action?: string;
@@ -144,14 +148,14 @@ export default async function DecisionPage() {
 
     {brief.critique && <section className="nx-section">
       <div className="nx-section-head"><div><span className="section-label">SECOND OPINION · {brief.critique.model}</span><h2>A model&apos;s critique</h2><p>Opinion only. It read the brief and nothing else, and it cannot change the recommendation.</p></div></div>
-      <div className="card nx-quote"><pre>{brief.critique.text}</pre></div>
+      <div className="card nx-quote"><Opinion text={brief.critique.text} /></div>
     </section>}
 
-    {brief.debate?.against && <section className="nx-section">
+    {brief.debate?.against && <section className="nx-section" id="debate">
       <div className="nx-section-head"><div><span className="section-label">DEBATE · {brief.debate.against.model}</span><h2>The case against, and the answer</h2><p>Two rounds on the brief&apos;s data alone: one argues against the recommendation, the other answers point by point and concedes what the data supports. Opinion only: neither side can change the recommendation.</p></div></div>
       <div className="grid gap-3 md:grid-cols-2">
-        <div className="card nx-quote"><span className="section-label">AGAINST</span><pre>{brief.debate.against.text}</pre></div>
-        {brief.debate.for && <div className="card nx-quote"><span className="section-label">ANSWER</span><pre>{brief.debate.for.text}</pre></div>}
+        <div className="card nx-quote"><span className="section-label">AGAINST</span><Opinion text={brief.debate.against.text} /></div>
+        {brief.debate.for && <div className="card nx-quote"><span className="section-label">ANSWER</span><Opinion text={brief.debate.for.text} /></div>}
       </div>
     </section>}
 
