@@ -915,3 +915,37 @@ BEGIN
         END LOOP;
     END IF;
 END $$;
+
+-- Pipeline manifest (audit V6): every run of `python -m fpl_nexus.pipeline`,
+-- its stages, and a freshness and coverage snapshot. Not readable with the
+-- public key (row-level security on, no policy): error tails can mention squads.
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    run_id TEXT PRIMARY KEY,
+    pipeline TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ,
+    status TEXT NOT NULL CHECK (status IN ('running', 'ok', 'degraded', 'failed')),
+    commit_sha TEXT,
+    schema_version TEXT,
+    season TEXT,
+    gameweek INT,
+    deadline TIMESTAMPTZ,
+    trigger TEXT,
+    detail JSONB
+);
+CREATE INDEX IF NOT EXISTS pipeline_runs_started ON pipeline_runs (started_at DESC);
+
+CREATE TABLE IF NOT EXISTS pipeline_stages (
+    run_id TEXT NOT NULL REFERENCES pipeline_runs (run_id),
+    stage TEXT NOT NULL,
+    mandatory BOOLEAN NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'timeout', 'skipped')),
+    attempts INT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ NOT NULL,
+    error TEXT,
+    PRIMARY KEY (run_id, stage)
+);
+
+ALTER TABLE pipeline_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE pipeline_stages ENABLE ROW LEVEL SECURITY;
