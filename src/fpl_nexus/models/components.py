@@ -152,21 +152,25 @@ def minutes_class(minutes: pd.Series) -> np.ndarray:
     return np.where(minutes <= 0, 0, np.where(minutes < 60, 1, 2))
 
 
-def fit_minutes(frame: pd.DataFrame):
-    """Gradient-boosted chances of 0, 1-59 and 60+ minutes in a single fixture."""
+def fit_minutes(frame: pd.DataFrame, features: list[str] | None = None):
+    """Gradient-boosted chances of 0, 1-59 and 60+ minutes in a single fixture.
+
+    `features` defaults to MINUTES_FEATURES; experiments add columns to it.
+    """
     from sklearn.ensemble import HistGradientBoostingClassifier
 
+    features = list(features or MINUTES_FEATURES)
     model = HistGradientBoostingClassifier(
         max_iter=300, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=200,
-        l2_regularization=1.0, categorical_features=[MINUTES_FEATURES.index("position")], random_state=0,
+        l2_regularization=1.0, categorical_features=[features.index("position")], random_state=0,
     )
-    model.fit(frame[MINUTES_FEATURES], minutes_class(frame["minutes"]))
+    model.fit(frame[features], minutes_class(frame["minutes"]))
     return model
 
 
 def predict_minutes(model, frame: pd.DataFrame) -> np.ndarray:
     """(n, 3) probabilities of 0, 1-59 and 60+ minutes."""
-    probabilities = model.predict_proba(frame[MINUTES_FEATURES])
+    probabilities = model.predict_proba(frame[list(model.feature_names_in_)])
     full = np.zeros((len(frame), 3))
     full[:, model.classes_] = probabilities
     return full

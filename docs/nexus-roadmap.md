@@ -62,7 +62,7 @@ The user's full upgrade brief (6 December 2026) extends this roadmap. It does no
 | Brief stage | Backlog | Where it stands |
 | --- | --- | --- |
 | 1. Audit and evaluation foundation | Audit, [model-evaluation.md](model-evaluation.md), [data-sources.md](data-sources.md) | Done 6 Dec |
-| 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 needs a free key |
+| 2. New predictive information | A1 snapshots, A2 odds, D4 calendar | A1 collecting, A2 validated, D4 rejected (calendar collected) |
 | 3. Minutes and rotation | A3 start model, A4 suspension weeks | Done: start chances in shadow; suspension weeks skipped in the champion's features |
 | 4. Statistical and ML improvements | Ensemble, odds, D5 haul and bonus calibration, C2 explanations | Done: odds kept; ensemble and D5 fixes tested and rejected; SHAP for the champion and ensemble |
 | 5. LLM, RAG and agents | B1-B4 (phase 6 below) | Built and tested; news in shadow until its ablation |
@@ -684,6 +684,35 @@ The blueprint lists an LSTM or Temporal Fusion Transformer as an optional experi
 
 The error test passes (slightly better overall, level on regulars) but the top-five test fails: the GRU's top five is 0.165 points lower (95% interval −0.382 to +0.037). It ranks the best players worse, which is what decisions use. The learned forecasts are the cached phase 5 ones, from before A4; the current champion is a little more accurate, so the comparison, if anything, favours the GRU. Not used anywhere; `python -m fpl_nexus.evaluate.sequence run` reproduces it (report `data/models/sequence-experiment.json`). Torch is needed only for this experiment and is not a project dependency.
 
+## Football calendar and congestion (D4; plan fixed 6 December 2026, before any data was fetched for a test)
+
+The free football-data.org key arrived on 6 December. Its free tier serves Premier League and Champions League matches from 2023-24 on; the Europa League, the Conference League and the domestic cups are not included, so congestion is only partly visible (clubs in the other European competitions look like clubs without Europe).
+
+- **Data:** `python -m fpl_nexus.ingest.calendar` stores every Champions League match involving a Premier League club (`club_matches`), 2023-24 onward. Clubs are matched to FPL's club codes through each season's Premier League matches (same kickoff, same pairing), never by hand. Requests follow the API's throttling headers (10 a minute).
+- **Features** (per player and single fixture, from the club's Premier League and Champions League kickoffs; all dates are published well before the deadline):
+  - days since the club's previous match (any covered competition), capped at 14;
+  - a Champions League match in the 4 days before the fixture;
+  - a Champions League match in the 4 days after it;
+  - the club's matches in the 14 days before it.
+  Seasons before 2023-24 have no calendar, so the four features are missing there (the boosting handles missing values).
+- **Model:** the Nexus minutes classifier (0, 1-59 and 60+ minutes), with its inputs and settings unchanged plus the four features. Nothing is tuned.
+- **Test:** the start model's walk-forward (refit every 4 gameweeks, single-fixture rows) on 2024-25 and 2025-26; this season is reported, not judged. "Affected" rows are those with a Champions League match within 4 days before or after the fixture.
+- **Rule:** adopt (in Nexus's minutes, which is in shadow) only if
+  1. the log-loss gain on affected rows is positive in both seasons, and its 95% interval (both seasons pooled, 1,000 bootstrap draws over gameweeks, seed 0) is above zero; and
+  2. the overall log loss is no worse in either season.
+  Otherwise it is rejected and recorded.
+- **The champion is not touched this week.** Even if D4 passes, adding the features to learned-hgb-v3 is a separate step through its own retrain gate, after the GW15 deadline.
+
+**Result (6 December 2026): rejected.** Calendar stored for 2023-24 to 2026-27 (all 20 clubs matched every season; 32, 46, 69 and 40 Champions League matches). Walk-forward log loss of the 0/1-59/60+ classes:
+
+| Season | Rows | Overall gain | Affected rows | Gain on affected rows |
+| --- | --- | --- | --- | --- |
+| 2024-25 | 26,555 | +0.0015 | 2,028 | −0.0048 |
+| 2025-26 | 28,929 | +0.0018 | 3,298 | +0.0020 |
+| 2026-27 (reported) | 9,267 | +0.0013 | 1,305 | +0.0041 |
+
+On the rows the features were meant for, the gain is negative in 2024-25 and the pooled 95% interval is −0.0027 to +0.0013, so condition 1 fails; condition 2 holds. The small overall gain in every season comes from rows without a European match (days since the previous match and matches in 14 days, which also see midweek league rounds). That is a different hypothesis from the one tested; it is not adopted on a second reading. If pursued, it gets its own rule and is judged on gameweeks not yet played. The calendar keeps being collected (`python -m fpl_nexus.ingest.calendar --current`); nothing uses it. Report: `data/models/calendar-check.json`.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -700,7 +729,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 03 ML: Bayesian models | ◐ | Empirical-Bayes shrinkage of every rate towards price and position priors |
 | 03 ML: LSTM or Temporal Fusion Transformer | ✅ (rejected) | A GRU over each player's last 8 gameweeks, tested under a fixed rule: MAE 0.969 against 0.977 but top five 4.37 against 4.54, so rejected (`evaluate/sequence.py`, see "Sequence model") |
 | 03 Features: xG/xA per 90, rolling 3/5/10, home/away, opponent strength, fixture difficulty, substitution patterns, defensive contributions | ✅ | `advisor/features.py`, `models/players.py` |
-| 03 Features: days since last match, recent minutes load | ◐ | Days since last appearance and recent minutes; no European fixtures |
+| 03 Features: days since last match, recent minutes load | ◐ | Days since last appearance and recent minutes; Champions League congestion tested (D4) and rejected; the Europa and Conference Leagues and the cups are not in any free source |
 | 03 Features: finishing quality | ✗ | Tested for the elite under-forecast and rejected (see the ensemble section) |
 | 03 Features: penalty and set-piece duties, injury history, competition for places, manager tenure | ◐ | Set-piece order and news snapshotted from 6 Dec 2026 (`player_snapshots`); features need weeks of history before they can be tested |
 | 03 Expected points by component, configurable scoring by season | ✅ | `models/components.py`, `models/scoring.py` (reproduces FPL's totals) |

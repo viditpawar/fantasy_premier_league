@@ -132,7 +132,7 @@ See [data-sources.md](data-sources.md) for licences, limits and deadline safety.
 | D1 | Season replay of the phase 4 optimizer with chips and hits | – | Same promotion rule; about 3 minutes per deadline, so run overnight | Historically replayed: planning gain +33 (95% interval −136 to +203), chip gain +69; preferred by the fixed reading, not significant. Hits not replayed |
 | D2 | News ablation | B1-B2 and 10+ gameweeks of history | Start-probability Brier improves with news | Harness built, mechanism and rule fixed (`evaluate/ablation.py`); waiting for 12 qualifying gameweeks from GW16 |
 | D3 | Effective ownership and rank odds | Elite samples | EO estimate within 5 points of the top-10k sample | Tested; **failed** (23.8 points: 15% of the field played a Free Hit in GW14 and captaincy moved). Report only, not used in advice |
-| D4 | Calendar and congestion features | football-data.org key | Minutes log loss improves | Blocked on a free key |
+| D4 | Calendar and congestion features | football-data.org key (received 6 Dec) | Minutes log loss improves on rows next to a Champions League match | Rejected: affected-row gain −0.0048 in 2024-25, +0.0020 in 2025-26 (95% −0.0027 to +0.0013); calendar still collected |
 | D5 | Haul and bonus calibration fixes | – | Haul count within 3%; bonus by position within 10% | Tested, both candidates rejected (rate uncertainty lowered hauls; BPS offsets left forwards at +11%); simulator unchanged |
 
 ## 11. Dependencies

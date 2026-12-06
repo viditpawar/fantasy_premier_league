@@ -91,7 +91,7 @@ flowchart LR
     Web --> Local[Local drafts / notes / watchlists]
 ```
 
-- **Python writes the warehouse.** The scheduled ingest runs every two hours; completed historical seasons can be backfilled separately.
+- **Python writes the warehouse.** The ingest is scheduled every two hours, but GitHub often starts scheduled jobs hours late, so run `python -m fpl_nexus.ingest.live` by hand before a decision; completed historical seasons can be backfilled separately.
 - **The points model publishes to the warehouse.** A scheduled workflow retrains it and publishes predictions only when the model passes its gate.
 - **The web app reads Supabase.** It uses the public read-only key and needs no Python HTTP server or database password in the browser.
 - **The advisor is manual.** It creates a prompt for your preferred chat, validates the returned JSON and saves advice only when you run `--apply`. No paid LLM API is required.
@@ -127,6 +127,8 @@ If `.env` already exists, keep it and update the relevant values. Configure:
 DATABASE_URL=postgresql://postgres.<project-ref>:<password>@<session-pooler-host>:5432/postgres
 FPL_TEAM_ID=<your-entry-id>
 ```
+
+Optionally add `FOOTBALL_DATA_API_KEY=<key>` (a free football-data.org registration) for the Champions League calendar; everything else works without it.
 
 Use your Supabase **session pooler** connection details. The application also accepts `SUPABASE_DATABASE_URL`, but **`DATABASE_URL` takes precedence** when both are set. A leftover localhost URL will still select the local database.
 
@@ -689,9 +691,25 @@ python -m fpl_nexus.models.ensemble predict --save   # also record it in the led
 
 The daily training workflow records the ensemble's forecast in the ledger, next to `learned`, `nexus` and FPL's own forecast. These live gameweeks are the clean test for any later switch.
 
+### Experiments, kept and rejected
+
+Every candidate is tested under a rule written down before it runs, and every result is kept, failures included, in the append-only `experiment_log` table (shown at `/nexus/accuracy`):
+
+```powershell
+python -m fpl_nexus.evaluate.experiments list        # every experiment and its decision
+python -m fpl_nexus.evaluate.sequence run            # the GRU sequence model (needs torch; not a dependency)
+python -m fpl_nexus.models.calendar check            # the football calendar (needs FOOTBALL_DATA_API_KEY)
+```
+
+- **Sequence model (GRU), rejected.** A recurrent network over each player's last 8 gameweeks, joined with the learned model's features. On 2025-26 its average error was slightly lower (0.969 against 0.977), but its top five per position was worse (4.37 against 4.535), so it ranks the best players worse and is not used.
+- **Football calendar (D4), rejected.** Champions League dates from football-data.org (free key) as congestion features in the minutes model. On the rows next to a European match it helped in 2025-26 but hurt in 2024-25, so the fixed rule rejected it. The calendar is still collected.
+- The full record, with dates and what each was tuned on, is in [docs/model-evaluation.md](docs/model-evaluation.md).
+
+No points model can be close to perfect: a large part of each week's score is chance (a deflection, a red card, a late injury). The aim is to be measurably better than the alternatives on held-out seasons and on the live ledger, not to promise accuracy that no model has.
+
 ## What “live” means here
 
-The match centre reloads the latest **warehouse snapshot** every minute. Ingestion normally runs every **two hours**, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
+The match centre reloads the latest **warehouse snapshot** every minute. Ingestion is scheduled every **two hours**, but GitHub often starts it hours late, so points, prices and team news can lag the official game. The interface displays the last successful ingest timestamp; loading a page does not make the source data newer.
 
 Gameweek analytics use confirmed finished weeks by default. Unfinished weeks are marked provisional. Saved FPL multipliers include autosubs, captain fallback and chips when those values have been published and ingested.
 
@@ -716,7 +734,7 @@ Add repository secrets:
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| [Live ingest](.github/workflows/ingest.yml) | Every two hours, or manually | Builds the Docker image, applies the schema and ingests the current season |
+| [Live ingest](.github/workflows/ingest.yml) | Scheduled every two hours (GitHub often runs it later), or manually | Builds the Docker image, applies the schema and ingests the current season |
 | [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Then records the FPL Nexus match forecasts and expected points for the open deadline and publishes the simulated outlook for the website (shadow; a failure there never blocks training). Models and full reports are kept as artifacts for 30 days |
 | [Quality checks](.github/workflows/checks.yml) | On pushes to `main` or `master`, and on pull requests | Runs the Python and web tests, linting and the production web build, with the ML dependencies and an isolated test database |
 

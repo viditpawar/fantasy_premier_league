@@ -71,6 +71,7 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Similar players: stat neighbours against price neighbours, second-half points per 90 | – | Closer in all three seasons (1.07-1.35 against 1.13-1.39) | Passed: shown as similar (report) |
 | 6 Dec | Unusual finishing: do flagged gaps close in the second half? | – | 0, 1 and 0 flagged players at GW19 | Untested: flags shown without a forward label |
 | 6 Dec | Sequence model (GRU) on 2025-26 | none (fixed design) | MAE 0.9691 vs 0.977; top five 4.37 vs 4.535 | Rejected |
+| 6 Dec | Football calendar in the minutes classifier (D4) | none (fixed design) | Affected-row log-loss gain 2024-25 -0.0048, 2025-26 0.00204 (95% -0.00267 to 0.0013); overall 2024-25 0.00148, 2025-26 0.00179 | Rejected |
 
 ## Experiment tracking
 

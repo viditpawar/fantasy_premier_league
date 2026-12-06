@@ -50,9 +50,13 @@ Every source is free. Each entry says what it gives, whether it is deadline-safe
 - `qwen2.5:3b` for structured news extraction, and `nomic-embed-text` for embeddings.
 - They run on the RTX 3050 (4 GB). They are not available in GitHub Actions, so news jobs run locally.
 
-## Possible with a free key (user action needed)
+## football-data.org (free key, in use from 6 December 2026)
 
-- **football-data.org free tier:** fixtures and results for 12 competitions, including the Premier League and the Champions League, at 10 requests a minute. It needs a free registration and an API key in `.env` as `FOOTBALL_DATA_API_KEY`. It would give each club's Champions League dates (fixture congestion). It has no player minutes and does not cover the domestic cups.
+- **What:** Champions League matches involving Premier League clubs, 2023-24 onward (`python -m fpl_nexus.ingest.calendar`, table `club_matches`). The free tier serves 12 competitions at 10 requests a minute; the client follows the API's throttling headers.
+- **Key:** a free registration; the key goes in `.env` as `FOOTBALL_DATA_API_KEY` and is never committed. Without it the command skips itself.
+- **Matching:** clubs are matched to FPL's club codes through each season's Premier League matches (kickoff and pairing), not by hand; every season matched all 20 clubs.
+- **Gaps:** seasons before 2023-24, the Europa League, the Conference League and the domestic cups are not in the free tier, and there are no player minutes. Clubs in the other European competitions therefore look like clubs without Europe.
+- **Use:** congestion features for the minutes model were tested under a fixed rule (D4, `docs/nexus-roadmap.md`) and rejected on 6 December 2026; the calendar is still collected for a later test, and nothing uses it.
 
 ## Not used, and why
 

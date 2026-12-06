@@ -19,14 +19,14 @@ The root repository's `.env` is for Python; this directory's `.env.local` is for
 ## FPL Nexus pages (shadow)
 
 - `/nexus`: every player's Nexus expected points for the open deadline after FPL's playing chance, with the 10th-90th percentile range, haul (10+) and blank (2 or fewer) chances from 10,000 simulated gameweeks, a six-week total, and the current model's and FPL's forecasts beside them. Filter by position or your squad, and sort by points, haul chance, the six-week total or points per £m.
-- `/nexus/decision`: the latest saved gameweek brief (`gameweek_briefs`): the recommendation, starting XI, the seven checks, the champion against each challenger, alternatives, an optional model critique and earlier briefs for the gameweek.
+- `/nexus/decision`: the latest saved gameweek brief (`gameweek_briefs`): the recommendation, starting XI, the seven checks, the champion against each challenger, alternatives, an optional model critique, an optional two-round debate (the case against, then the answer), the what-if matrix (each starter missing a week, out long-term or rotated) and earlier briefs for the gameweek.
 - `/nexus/matches`: the match model's expected goals, home/draw/away chances and clean-sheet chances, per gameweek, with margin-free bookmaker odds (`fixture_odds`) beside them and the largest market-model gaps.
 - `/nexus/minutes`: the start model's chances (`nexus_minutes`): start, bench, no appearance and expected minutes, with views for rotation risks, the most nailed players and your squad; below, each club's rotation profile (`club_rotation`).
 - `/nexus/profiles`: similar players and unusual finishing (`player_profiles`, `club_finishing`, with wording set by `analysis_checks`); player pages show each player's five most similar.
 - `/nexus/news`: stored headlines (`news_items`) and availability claims (`news_signals`) combined per player by the same credibility rules as the Python pipeline (`combineClaims` in `lib/nexus.ts`).
-- `/nexus/accuracy`: the prediction ledger's scoreboard. Each finished gameweek's last forecast before the deadline, from every source, against the points scored.
+- `/nexus/accuracy`: the prediction ledger's scoreboard. Each finished gameweek's last forecast before the deadline, from every source, against the points scored; model explanations; and the experiment log (`experiment_log`): every test with a rule fixed before it ran, rejected ones included.
 
-They read `ledger_runs`, `ledger_predictions`, `match_forecasts`, `nexus_outlook`, `nexus_minutes`, `fixture_odds`, `news_items`, `news_signals` and `gameweek_briefs`, which the workflows and the local news task fill. The data helpers are in `lib/nexus.ts` (pure, unit-tested) and `lib/nexus-queries.ts`.
+They read `ledger_runs`, `ledger_predictions`, `match_forecasts`, `nexus_outlook`, `nexus_minutes`, `club_rotation`, `player_profiles`, `club_finishing`, `analysis_checks`, `fixture_odds`, `news_items`, `news_signals`, `gameweek_briefs` and `experiment_log`, which the workflows and the local news task fill. The data helpers are in `lib/nexus.ts` (pure, unit-tested) and `lib/nexus-queries.ts`.
 
 ## Three connected planning tools
 
@@ -45,7 +45,7 @@ Checks are manual preparation reminders. They do not verify or apply changes on 
 - Draft a starting XI from all 15 saved players.
 - Select a starter, then a bench replacement. Illegal formations are rejected.
 - Choose distinct starting captain and vice-captain; move outfield substitutes up/down.
-- Request a heuristic XI based on observed points, season minutes, availability and fixtures.
+- Request a suggested XI: the gated points model's predictions scaled by availability when they are published; otherwise a simple index from observed points, minutes, availability and fixtures.
 - Rehearse 0-, 1- or 90-minute outcomes for starters and substitutes.
 - Inspect formation-aware autosubs, goalkeeper cover and captain fallback.
 - Explore Standard, Bench Boost and Triple Captain scoring scenarios.
@@ -66,7 +66,7 @@ The lineup draft starts from the latest locked squad, not an authenticated curre
 - Save up to eight research views per season/manager/browser.
 - Add players to the shared watchlist, compare up to four or export filtered CSV.
 
-The captain shortlist considers all 15 owned players and marks candidates on the saved bench; they must start before receiving an armband. Its index is a heuristic, not expected points. Research form may include an unfinished saved gameweek.
+The captain shortlist considers all 15 owned players and marks candidates on the saved bench; they must start before receiving an armband. It ranks by the gated model's predicted points times availability when they are published; otherwise by a simple index that is not expected points. Research form may include an unfinished saved gameweek.
 
 ## The rest of the workspace
 
