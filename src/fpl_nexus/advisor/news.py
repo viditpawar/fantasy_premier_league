@@ -15,6 +15,7 @@ about the squad and the leading candidates, and writes the file for review.
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -202,6 +203,10 @@ def scout_prompt(players: list[dict], today: date) -> str:
     )
 
 
+# The ChatGPT model Codex runs; override with FPL_CODEX_MODEL. Codex's own default can change.
+CODEX_MODEL = os.environ.get("FPL_CODEX_MODEL", "gpt-6.2-astra")
+
+
 def scout(players: list[dict], out_path: Path, today: date, timeout: int = 1500) -> dict:
     """Ask the Codex CLI for structured news about ``players``; write it for review."""
     codex = shutil.which("codex")
@@ -215,6 +220,7 @@ def scout(players: list[dict], out_path: Path, today: date, timeout: int = 1500)
         subprocess.run(
             [
                 codex, "exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only",
+                "-m", CODEX_MODEL,
                 "-C", work, "-c", 'web_search="live"', "--output-schema", str(schema),
                 "-o", str(result), "-",
             ],

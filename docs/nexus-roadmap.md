@@ -103,9 +103,8 @@ web/                   Dashboard (Next.js)
   expected stats and starts in GW1-15, before FPL published them. The archive
   import now marks a stat unknown in any gameweek where it totals zero across
   every player, and 2022-23 was re-imported.
-- Possible next benchmark: closing bookmaker odds (free historical CSVs from
-  football-data.co.uk) as a stronger baseline than the league average, and as a
-  possible input.
+- Bookmaker odds were added later as an input (`match-poisson-odds-v1`; see "Phase 5
+  follow-up: bookmaker odds").
 
 ## Phase 2 status (December 2026)
 
@@ -357,6 +356,62 @@ The backtest showed that Nexus forecasts better on average but ranks the top pla
 
   Each new candidate goes through this backtest with the rule unchanged. A rerun on these same two seasons is a weaker test each time, so the ledger is the clean check. From GW15 it records `learned`, `nexus`, `ensemble` and FPL's own forecast before every deadline: gameweeks that no design decision has seen.
 
+## Phase 5 follow-up: bookmaker odds (plan fixed 6 December 2026, before any odds were tested)
+
+The blueprint lists market-implied probabilities as a data source. Bookmaker prices carry information that no current source has: team news, rotation and the market's view of form. They are the first new information added for a candidate to beat `learned-hgb-v3`.
+
+- **Source:** football-data.co.uk's free Premier League files: one per season, plus `fixtures.csv` for the coming matches. The odds used are the average pre-closing 1X2 odds (`AvgH`, `AvgD`, `AvgA`) and the over/under 2.5 goals odds (`Avg>2.5`, `Avg<2.5`). Closing odds are never used. The bookmaker margin is removed by normalising each market.
+- **Deadline safety:** the site collects pre-closing odds on Friday afternoon for matches from Friday to Monday, and on Tuesday afternoon for matches from Tuesday to Thursday. A match's odds count as collected at 16:00 UTC on that day. They are used only if that time is no later than the gameweek's deadline, so a rearranged midweek match in a double gameweek falls back to the model.
+- **Implied expected goals:** for each match, the two Poisson rates whose scorelines best reproduce the home-win, away-win and over-2.5 probabilities, by least squares. This uses the same independent-Poisson scorelines as the match model.
+- **Blend:** on the log scale, `log rate = w * log odds rate + (1 - w) * log model rate` for matches with usable odds. Matches without usable odds keep the model rate.
+  - Candidates for `w`: 0, 0.25, 0.5, 0.75 and 1.
+  - It is chosen by the phase 1 criterion: lowest mean goals log loss over 2022-23 to 2024-25. The model's other settings stay as they are.
+  - The phase 1 gate must then pass on 2025-26 and this season.
+- **Downstream:** with the chosen `w` (if above 0), Nexus's team rates come from the blend everywhere: components, simulation, plans, the ensemble's inputs and live forecasts.
+  - Nexus's walk-forward forecasts are rebuilt for every season.
+  - The ensemble keeps its chosen setting, ensemble-smoother.
+  - The phase 5 backtest is rerun with the promotion rule unchanged, with `nexus`, `blend` and `ensemble` as candidates.
+- **Caveats, stated in advance:**
+  - This is a third test on the same two seasons, which raises the chance of a lucky pass. The GW15+ ledger remains the clean check.
+  - The learned model still sees no odds. If a candidate passes, the gain comes from new information, not from re-tuning.
+- **Data** (`python -m fpl_nexus.ingest.odds`, table `fixture_odds`): every match since 2022-23 matched its fixture (1,650 at the first import).
+  - Of the 1,657 finished matches, 1,567 had odds collected before their deadline.
+  - The 90 excluded are midweek matches in gameweeks whose deadline came before Tuesday's collection (the Boxing Day and New Year rounds), as the rule intends.
+  - Implied goals average 1.55-1.70 at home and 1.26-1.39 away per season, close to the actual averages.
+- **Weight selection** (`python -m fpl_nexus.models.match odds`, 2022-23 to 2024-25; 1,057 of 1,140 matches usable):
+
+  | `odds_weight` | 0 | 0.25 | 0.5 | **0.75** | 1 |
+  | --- | --- | --- | --- | --- | --- |
+  | Goals log loss | 1.5033 | 1.4994 | 1.4974 | **1.4972** | 1.4989 |
+
+  The rule chose 0.75. The model is renamed `match-poisson-odds-v1`, so its recorded forecasts stay separate from the first version's.
+- **Match gate, 2025-26 held out:** passed.
+
+  | 2025-26 held out | Without odds | With odds | League average |
+  | --- | --- | --- | --- |
+  | Goals log loss | 1.449 | **1.435** | 1.474 |
+  | Result log loss | 1.040 | **1.020** | 1.084 |
+  | Clean-sheet Brier | 0.183 | **0.179** | 0.190 |
+
+  This season (GW1-14, 137 matches), it beats the average on every measure. The goals and clean-sheet intervals still include zero.
+- **Backtest with odds (6 December 2026): no switch.** The promotion rule is unchanged. The ensemble now misses the top-five bar by 0.002, a statistical tie, but the rule is not relaxed. All three candidates pass on replay points and error.
+
+  | Both seasons | Top five | Replay points | Average error 2025-26 / 2026-27 |
+  | --- | --- | --- | --- |
+  | `learned` | **4.514** | 2,688 | 0.977 / 1.162 |
+  | `nexus` with odds | 4.464 | 2,766 | **0.963** / 1.160 |
+  | `blend` with odds | 4.483 | **2,797** | 0.968 / 1.158 |
+  | `ensemble` with odds | 4.512 | 2,765 | 0.968 / **1.153** |
+
+  **What the odds added (ablation, same seasons and code; only the match model's odds differ):**
+
+  | | Top five without → with odds | Replay without → with odds | Captain 2025-26 / 2026-27 with odds |
+  | --- | --- | --- | --- |
+  | `nexus` | 4.330 → 4.464 | 2,715 → 2,766 | 5.76 / 6.00 (was 5.46 / 5.17) |
+  | `ensemble` | 4.404 → 4.512 | 2,723 → 2,765 | 6.46 / 6.58 (was 6.11 / 6.50) |
+
+  This season (GW1-13), the ensemble's top five is 4.93 against learned's 4.44; in 2025-26 it is 4.39 against 4.54. The odds are the first new information to move the top of the ranking. The 2025-26 gap remains, so the ledger's live weeks decide next.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -367,7 +422,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 01 Architecture: LLM and agent layer, FastAPI orchestrator | ◐ | Codex news scout (`advisor/news.py`) and CLI commands; no agent supervisor or API service yet (phase 6) |
 | 02 Data: FPL API, historical archive, xG/xA | ✅ | Live ingest and the archive; FPL's own xG replaces Understat (same events, free, already joined) |
 | 02 Data: injuries, club news, press conferences, journalists | ◐ | FPL availability flags and the on-demand Codex scout; nothing stored or retrieved yet (phase 6) |
-| 02 Data: market-implied probabilities | ✗ | Free pre-match odds (football-data.co.uk) are the candidate input for the match model |
+| 02 Data: market-implied probabilities | ✅ | football-data.co.uk pre-closing odds, deadline-checked, blended into the match model (`ingest/odds.py`, `fixture_odds`) |
 | 02 Data: StatsBomb event data, community sentiment | ✗ | StatsBomb's open data does not cover the current Premier League; sentiment is low-trust and left out |
 | 03 ML: gradient boosting, start probability, Poisson, ensemble | ✅/◐ | `learned-hgb-v3`; Nexus minutes classifier; Poisson match model; `nexus-ensemble-v1` in shadow (failed the top-five test) |
 | 03 ML: Bayesian models | ◐ | Empirical-Bayes shrinkage of every rate towards price and position priors |

@@ -500,6 +500,23 @@ def run_full_ingest() -> None:
                     print(f"  [ledger] {name} not recorded: {result.get('reason')}")
             except Exception as exc:  # noqa: BLE001 - ledger snapshots are optional
                 print(f"  [ledger] {name} failed: {exc}")
+        try:
+            # Timestamped availability, news and set-piece history; a savepoint.
+            from fpl_nexus.ingest import snapshots
+
+            with conn.transaction():
+                result = snapshots.record(conn, season, bootstrap)
+            print(f"  [snapshots] {result['recorded']} of {result['players']} players changed")
+        except Exception as exc:  # noqa: BLE001 - snapshots are optional; the ingest must finish
+            print(f"  [snapshots] failed: {exc}")
+        try:
+            # Bookmaker odds for the match model; a savepoint, like the ledger.
+            from fpl_nexus.ingest import odds
+
+            with conn.transaction():
+                odds.ingest(conn, [season], season)
+        except Exception as exc:  # noqa: BLE001 - odds are optional; the model falls back without them
+            print(f"  [odds] failed: {exc}")
         if FPL_TEAM_ID:
             team_id = int(FPL_TEAM_ID)
             entry = client.entry(team_id)

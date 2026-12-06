@@ -235,7 +235,7 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
     model = match.fit(matches, now, match.CONFIG)
     index = np.flatnonzero((matches.season == season) & (matches.gameweek >= target)
                            & (matches.gameweek <= last) & ~matches.done)
-    home_rate, away_rate = match.expected_goals(model, matches, index)
+    home_rate, away_rate = match.expected_goals(model, matches, index, match.CONFIG["odds_weight"])
 
     rows = load_rows(conn, matches)
     players = pd.DataFrame(conn.execute(

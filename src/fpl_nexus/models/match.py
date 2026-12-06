@@ -13,6 +13,10 @@ clubs share a common adjustment until their own results take over. Scorelines
 follow from two Poisson distributions, giving win/draw/loss and clean-sheet
 probabilities.
 
+Where bookmaker odds were collected before the deadline (`fpl_nexus.ingest.odds`),
+the rates implied by the odds are blended in on the log scale with weight
+`odds_weight`, chosen on 2022-23 to 2024-25 like every other setting.
+
 The settings are chosen on 2022-23 to 2024-25 only, tested once on 2025-26,
 and monitored on the current season. Every gameweek is predicted by a fit
 that sees only results available before its deadline. The baseline is the
@@ -21,6 +25,7 @@ plain league average.
     python -m fpl_nexus.models.match evaluate          # select, test, save the report
     python -m fpl_nexus.models.match predict           # the next gameweek's fixtures
     python -m fpl_nexus.models.match predict --ratings # plus club ratings
+    python -m fpl_nexus.models.match odds              # choose the odds weight
 """
 
 from __future__ import annotations
@@ -38,7 +43,7 @@ from scipy.stats import poisson
 
 from fpl_nexus.config import MODEL_DIR
 
-MODEL_NAME = "match-poisson-v1"
+MODEL_NAME = "match-poisson-odds-v1"
 REPORT = "match-model-report.json"
 
 # A result is usable three hours after kickoff, and archive deadlines are
@@ -62,7 +67,9 @@ GRID = {
 }
 # Chosen by `evaluate` on VALIDATION (lowest goals log loss). Keep in step
 # with the latest report; `evaluate` warns when its selection differs.
-CONFIG = {"half_life": 120, "xg_weight": 0.75, "alpha": 0.03}
+CONFIG = {"half_life": 120, "xg_weight": 0.75, "alpha": 0.03, "odds_weight": 0.75}
+# Candidate odds weights, fixed before any odds were tested (docs/nexus-roadmap.md).
+ODDS_WEIGHTS = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 BOOTSTRAP_SAMPLES = 2000
 
@@ -96,18 +103,25 @@ class Matches:
     codes: list[int]
     names: dict[int, str]
     deadlines: dict[tuple[str, int], float] = field(default_factory=dict)
+    # Expected goals implied by bookmaker odds, and whether they were collected
+    # before the fixture's gameweek deadline (only then may they be used).
+    odds_home: np.ndarray | None = None
+    odds_away: np.ndarray | None = None
+    odds_usable: np.ndarray | None = None
 
     def __len__(self) -> int:
         return len(self.fixture)
 
 
-def build_matches(fixture_rows, xg_rows, deadline_rows) -> Matches:
+def build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows=()) -> Matches:
     """Assemble fixtures, per-side expected goals and gameweek deadlines.
 
     fixture_rows: (season, fixture_id, gameweek, kickoff, home_code, away_code,
                    home_name, away_name, home_goals, away_goals, done)
     xg_rows:      (season, fixture_id, was_home, expected goals)
     deadline_rows: (season, gameweek, deadline) for recorded deadlines.
+    odds_rows:    (season, fixture_id, collected_at, home goals, away goals)
+                  implied by bookmaker odds.
     """
     xg = {(season, fixture, bool(home)): float(total) for season, fixture, home, total in xg_rows}
     fixture_rows = sorted(fixture_rows, key=lambda r: (r[3], r[1]))
@@ -155,7 +169,24 @@ def build_matches(fixture_rows, xg_rows, deadline_rows) -> Matches:
         else:
             first = data.kickoff[(data.season == season) & (data.gameweek == gameweek)].min()
             data.deadlines[(season, gameweek)] = first - ARCHIVE_DEADLINE_LEAD.total_seconds() / 86400
+    attach_odds(data, odds_rows)
     return data
+
+
+def attach_odds(data: Matches, odds_rows) -> None:
+    """Implied rates per fixture, usable only if collected by its gameweek's deadline."""
+    odds = {(season, fixture): (_days(collected), float(home), float(away))
+            for season, fixture, collected, home, away in odds_rows}
+    n = len(data)
+    data.odds_home, data.odds_away = np.full(n, np.nan), np.full(n, np.nan)
+    data.odds_usable = np.zeros(n, dtype=bool)
+    for i, key in enumerate(zip(data.season, data.fixture)):
+        if key not in odds:
+            continue
+        collected, home, away = odds[key]
+        deadline = data.deadlines.get((data.season[i], int(data.gameweek[i])))
+        data.odds_home[i], data.odds_away[i] = home, away
+        data.odds_usable[i] = deadline is not None and collected <= deadline and home > 0 and away > 0
 
 
 def load_matches(conn) -> Matches:
@@ -183,7 +214,10 @@ def load_matches(conn) -> Matches:
     deadline_rows = conn.execute(
         "select season, id, deadline_time from gameweeks where deadline_time is not null"
     ).fetchall()
-    return build_matches(fixture_rows, xg_rows, deadline_rows)
+    odds_rows = conn.execute(
+        "select season, fixture_id, collected_at, home_goals, away_goals from fixture_odds"
+    ).fetchall()
+    return build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows)
 
 
 # --- model -------------------------------------------------------------------
@@ -245,9 +279,43 @@ def fit(data: Matches, cutoff: float, config: dict):
     return model
 
 
-def expected_goals(model, data: Matches, index: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def expected_goals(model, data: Matches, index: np.ndarray,
+                   odds_weight: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """The model's rates, blended on the log scale with usable odds-implied rates."""
     rates = model.predict(_sides(data, index))
-    return rates[: len(index)], rates[len(index):]
+    home, away = rates[: len(index)].copy(), rates[len(index):].copy()
+    if odds_weight > 0 and data.odds_usable is not None:
+        usable = data.odds_usable[index]
+        for own, implied in ((home, data.odds_home[index]), (away, data.odds_away[index])):
+            own[usable] = np.exp(odds_weight * np.log(implied[usable])
+                                 + (1 - odds_weight) * np.log(own[usable]))
+    return home, away
+
+
+def implied_rates(p_home, p_away, p_over) -> tuple[np.ndarray, np.ndarray]:
+    """Poisson rates whose scorelines best reproduce home-win, away-win and over-2.5 chances.
+
+    Least squares on the three probabilities, with the same independent
+    scorelines as the model. Rows with a missing probability give NaN.
+    """
+    from scipy.optimize import least_squares
+
+    targets = np.column_stack([p_home, p_away, p_over]).astype(float)
+    home, away = np.full(len(targets), np.nan), np.full(len(targets), np.nan)
+    bounds = (np.log([0.05, 0.05]), np.log([6.0, 6.0]))
+    for i, target in enumerate(targets):
+        if not np.isfinite(target).all():
+            continue
+
+        def residual(x, t=target):
+            rate_home, rate_away = np.exp(x)
+            p = probabilities(np.array([rate_home]), np.array([rate_away]))
+            over = 1 - poisson.cdf(2, rate_home + rate_away)
+            return [p["home"][0] - t[0], p["away"][0] - t[1], over - t[2]]
+
+        fit = least_squares(residual, np.log([1.4, 1.1]), bounds=bounds, xtol=1e-10, ftol=1e-10)
+        home[i], away[i] = np.exp(fit.x)
+    return home, away
 
 
 def baseline_goals(data: Matches, cutoff: float, count: int) -> tuple[np.ndarray, np.ndarray]:
@@ -310,7 +378,7 @@ def walk_forward(data: Matches, season: str, config: dict) -> dict:
             continue
         parts["index"].append(index)
         parts["gameweek"].append(np.full(len(index), gameweek))
-        parts["model"].append(np.stack(expected_goals(model, data, index), axis=1))
+        parts["model"].append(np.stack(expected_goals(model, data, index, config.get("odds_weight", 0.0)), axis=1))
         parts["baseline"].append(np.stack(baseline_goals(data, cutoff, len(index)), axis=1))
     if not parts["index"]:
         return {"matches": 0}
@@ -419,10 +487,29 @@ def select(data: Matches, seasons=VALIDATION, grid=GRID, jobs: int = -1) -> tupl
     """Lowest mean goals log loss over the validation seasons."""
     from joblib import Parallel, delayed
 
-    configs = [dict(zip(grid, values)) for values in product(*grid.values())]
+    configs = [{**CONFIG, **dict(zip(grid, values))} for values in product(*grid.values())]
     results = Parallel(n_jobs=jobs)(delayed(_validation_loss)(data, config, seasons) for config in configs)
     best = min((r for r in results if r["goals_log_loss"] is not None), key=lambda r: r["goals_log_loss"])
-    return {name: best[name] for name in grid}, results
+    return {name: best[name] for name in CONFIG}, results
+
+
+def select_odds_weight(data: Matches, seasons=VALIDATION, weights=ODDS_WEIGHTS, jobs: int = -1) -> dict:
+    """The odds weight with the lowest mean goals log loss over the validation seasons.
+
+    The model's other settings stay at CONFIG. Also reports how many of the
+    validation matches had odds collected before their deadline.
+    """
+    from joblib import Parallel, delayed
+
+    results = Parallel(n_jobs=jobs)(
+        delayed(_validation_loss)(data, {**CONFIG, "odds_weight": w}, seasons) for w in weights)
+    best = min((r for r in results if r["goals_log_loss"] is not None), key=lambda r: r["goals_log_loss"])
+    in_seasons = np.isin(data.season, list(seasons)) & data.done & (data.gameweek > 0)
+    usable = data.odds_usable if data.odds_usable is not None else np.zeros(len(data), dtype=bool)
+    return {"criterion": "mean goals log loss over validation seasons", "seasons": list(seasons),
+            "matches": int(in_seasons.sum()), "with_usable_odds": int((in_seasons & usable).sum()),
+            "selected": best["odds_weight"],
+            "results": [{"odds_weight": r["odds_weight"], "goals_log_loss": r["goals_log_loss"]} for r in results]}
 
 
 def evaluate(data: Matches, current: str, config: dict | None = None, search: bool = True) -> dict:
@@ -435,7 +522,7 @@ def evaluate(data: Matches, current: str, config: dict | None = None, search: bo
             "selected": chosen,
             "results": sorted(results, key=lambda r: r["goals_log_loss"] or 99),
         }
-        config = config or chosen
+        config = config or {**CONFIG, **chosen}
     config = config or CONFIG
     runs = {season: walk_forward(data, season, config) for season in (*VALIDATION, HOLDOUT, current)}
     report = {
@@ -468,7 +555,7 @@ def forecast(data: Matches, season: str, first: int, last: int, now: float, conf
     )
     if model is None or len(index) == 0:
         return []
-    home_rate, away_rate = expected_goals(model, data, index)
+    home_rate, away_rate = expected_goals(model, data, index, config.get("odds_weight", 0.0))
     p = probabilities(home_rate, away_rate)
     rows = []
     for i, position in enumerate(index):
@@ -604,6 +691,7 @@ def main() -> None:
                       help=f"record the next {SAVE_HORIZON} gameweeks' forecasts for the open deadline")
     grade = sub.add_parser("score", help="score saved forecasts for a played gameweek")
     grade.add_argument("--gameweek", type=int, required=True)
+    sub.add_parser("odds", help="choose the bookmaker-odds weight on the validation seasons")
     args = parser.parse_args()
 
     with get_connection() as conn:
@@ -626,6 +714,16 @@ def main() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(f"Report saved to {path}")
+        return
+
+    if args.command == "odds":
+        result = select_odds_weight(data)
+        print(f"Odds weight on {', '.join(result['seasons'])}: {result['with_usable_odds']} of "
+              f"{result['matches']} matches had odds collected before their deadline.")
+        for row in result["results"]:
+            mark = "  <- lowest" if row["odds_weight"] == result["selected"] else ""
+            print(f"  odds_weight {row['odds_weight']:.2f}: goals log loss {row['goals_log_loss']}{mark}")
+        print(f"CONFIG odds_weight is {CONFIG['odds_weight']}.")
         return
 
     if args.command == "score":

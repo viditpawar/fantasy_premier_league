@@ -431,21 +431,28 @@ The first FPL Nexus component forecasts every fixture: each side's expected goal
 
 Each club has an attack and a defence rating, fitted as a Poisson regression to every match known before the deadline. Recent matches count more (a 120-day half-life), the target blends 75% expected goals with 25% goals, and newly promoted clubs share a common adjustment until their own results take over.
 
+**Bookmaker odds** (`match-poisson-odds-v1`): football-data.co.uk's free files give each match's average pre-closing odds. With the margin removed, they imply each side's expected goals, and these are blended in with weight 0.75 on the log scale.
+- The weight was chosen on 2022-23 to 2024-25.
+- Odds count only if collected before the gameweek deadline: Friday afternoon for weekend matches, Tuesday afternoon for midweek ones. Otherwise the model's own rates stand.
+- The live ingest and the training workflow refresh them.
+
 ```powershell
 python -m fpl_nexus.models.match predict --ratings     # next gameweek's fixtures and club ratings
 python -m fpl_nexus.models.match predict --save        # also record them for the open deadline
 python -m fpl_nexus.models.match score --gameweek 15   # score saved forecasts once played
 python -m fpl_nexus.models.match evaluate              # rerun selection and tests (a few minutes)
+python -m fpl_nexus.models.match odds                  # compare odds weights on the tuning seasons
+python -m fpl_nexus.ingest.odds                        # import odds for every season since 2022-23
 ```
 
 The settings were chosen on 2022-23 to 2024-25 only. Every gameweek is forecast from a fit made at its deadline, against the plain league average:
 
 | Season | Goals log loss | Result log loss | Clean-sheet Brier |
 | --- | ---: | ---: | ---: |
-| 2025-26, held out | 1.449 vs 1.474 | 1.040 vs 1.084 | 0.183 vs 0.190 |
-| 2026-27, GW1–14 | 1.476 vs 1.505 | 1.040 vs 1.083 | 0.197 vs 0.202 |
+| 2025-26, held out | 1.435 vs 1.474 | 1.020 vs 1.084 | 0.179 vs 0.190 |
+| 2026-27, GW1–14 | 1.477 vs 1.502 | 1.038 vs 1.085 | 0.195 vs 0.201 |
 
-Lower is better. On 2025-26 every 95% interval (resampling whole gameweeks) excludes zero; this season's clean-sheet interval does not yet. The training workflow records each deadline's forecasts in `match_forecasts`, so the model also gets a true forward test.
+Lower is better. Without odds, 2025-26 scored 1.449, 1.040 and 0.183. On 2025-26 every 95% interval (resampling whole gameweeks) excludes zero. This season, the goals and clean-sheet intervals still include it. The training workflow records each deadline's forecasts in `match_forecasts`, so the model also gets a true forward test.
 
 ## Expected points by component (FPL Nexus, in shadow)
 
@@ -585,6 +592,7 @@ Forecasts are cached per season in the model directory, so a rerun takes about a
 - Nexus, the blend and the ensemble (below) all have lower average error than the learned model in both seasons, and more replay points in total.
 - All three fail the top-five test, which carries the most weight: over both seasons, Nexus scores 4.33 per pick, the blend 4.50 and the ensemble 4.40, against 4.51 for the learned model.
 - The gap comes from 2025-26. This season the ensemble beats the learned model on every measure, but 13 gameweeks are too few to decide.
+- **With bookmaker odds in the match model**, the ensemble's pooled top five rose from 4.40 to 4.512, against the learned model's 4.514. It still fails the rule, by 0.002. Replay points are 2,765 against 2,688, and Nexus rose from 4.33 to 4.46. The rule is not relaxed for a near miss, so the live ledger decides next.
 
 Full tables are in [docs/nexus-roadmap.md](docs/nexus-roadmap.md).
 
@@ -672,7 +680,7 @@ Schema integration tests require `FPL_TEST_DATABASE_URL` to point at a dedicated
 ```text
 src/fpl_nexus/
   api/                  FPL client
-  ingest/               Current-season ingestion and historical backfills
+  ingest/               Current-season ingestion, historical backfills, bookmaker odds
   db/                   Connections, schema and read-only views
   evaluate/             Prediction ledger, gameweek scoring, season backtest
   models/               FPL Nexus models: match model (phase 1); scoring rules, player

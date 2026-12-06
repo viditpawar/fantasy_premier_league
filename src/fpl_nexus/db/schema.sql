@@ -305,6 +305,49 @@ CREATE TABLE IF NOT EXISTS match_forecasts (
     PRIMARY KEY (season, deadline_gw, model, fixture_id)
 );
 
+-- Bookmaker odds per fixture (FPL Nexus), from football-data.co.uk's free
+-- files: average pre-closing odds with the margin removed, and the Poisson
+-- rates they imply. `collected_at` is an estimate (Friday or Tuesday
+-- afternoon); the match model uses odds only if it is no later than the
+-- fixture's gameweek deadline.
+CREATE TABLE IF NOT EXISTS fixture_odds (
+    season TEXT NOT NULL,
+    fixture_id INT NOT NULL,
+    source TEXT NOT NULL,
+    match_date DATE NOT NULL,
+    collected_at TIMESTAMPTZ NOT NULL,
+    p_home NUMERIC NOT NULL,
+    p_draw NUMERIC NOT NULL,
+    p_away NUMERIC NOT NULL,
+    p_over_2_5 NUMERIC NOT NULL,
+    home_goals NUMERIC NOT NULL,
+    away_goals NUMERIC NOT NULL,
+    fetched_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, fixture_id, source)
+);
+
+-- Timestamped player snapshots (FPL Nexus): a row whenever a player's status,
+-- news, chance of playing, penalty or set-piece order, or price changes, so
+-- any model can ask what was known before a deadline. Ownership is stored
+-- with each row but does not by itself create one.
+CREATE TABLE IF NOT EXISTS player_snapshots (
+    season TEXT NOT NULL,
+    taken_at TIMESTAMPTZ NOT NULL,
+    player_code INT NOT NULL,
+    player_id INT NOT NULL,
+    status TEXT,
+    news TEXT,
+    news_added TIMESTAMPTZ,
+    chance_of_playing_this_round INT,
+    chance_of_playing_next_round INT,
+    penalties_order INT,
+    corners_and_indirect_freekicks_order INT,
+    direct_freekicks_order INT,
+    now_cost INT,
+    selected_by_percent NUMERIC,
+    PRIMARY KEY (season, player_code, taken_at)
+);
+
 -- The open gameweek's simulated outlook for every player (FPL Nexus phase 3,
 -- shadow), for the website: points range, blank (2 or fewer) and haul (10 or
 -- more) chances. Replaced on every publish; only the latest gameweek is kept.
@@ -341,7 +384,7 @@ BEGIN
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
-            'match_forecasts', 'nexus_outlook'])
+            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -349,7 +392,7 @@ BEGIN
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
-            match_forecasts, nexus_outlook TO anon;
+            match_forecasts, nexus_outlook, fixture_odds, player_snapshots TO anon;
     END IF;
 END $$;
 
