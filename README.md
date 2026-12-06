@@ -59,6 +59,7 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/nexus/decision` | The latest gameweek brief: the recommendation, the XI and every check around it, with model disagreements and an optional critique |
 | `/nexus/matches` | The match model's expected goals, result chances and clean-sheet chances for the next six gameweeks, with bookmaker odds beside them once published |
 | `/nexus/minutes` | Start, bench and no-appearance chances and expected minutes from the start model, with rotation risks and FPL's playing chance; each club's XI changes and substitution habits |
+| `/nexus/profiles` | Similar players (groups and the five nearest by per-90 numbers) and unusual finishing for players and clubs; similar players also on each player page |
 | `/nexus/news` | Stored headlines and combined availability signals per player, with quotes, sources and confidence |
 | `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
 | `/dashboard` | Detailed season analytics and CSV export |
@@ -765,7 +766,8 @@ src/fpl_nexus/
                         news ablation, explanations, monitoring
   models/               FPL Nexus models: match model (phase 1); scoring rules, player
                         history, component estimators and expected points (phase 2);
-                        the ensemble (phase 5); start chances; club rotation profiles
+                        the ensemble (phase 5); start chances; club rotation profiles;
+                        similar players and unusual finishing
   simulate/             FPL Nexus Monte Carlo gameweeks, bonus model and squad view (phase 3)
   optimize/             FPL Nexus multi-week transfer and chip plans, legality check and
                         simulated re-scoring (phase 4)

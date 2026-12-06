@@ -24,6 +24,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Data | Prediction ledger (every source's pre-deadline forecast, scored after the gameweek) | Tested; live from GW15 | `evaluate/ledger.py` |
 | Data | Transfer flow: FPL's running transfer totals for the ~150 biggest movers at every ingest (for a future price-change model) | Implemented; collecting since 6 Dec 2026 | `ingest/snapshots.py`, `player_transfer_flow` |
 | Minutes | Club rotation profiles: XI changes, players used, early substitutions, substitutes per match | Tested; descriptive, on `/nexus/minutes` | `models/rotation.py`, `club_rotation` |
+| Analysis | Similar players (k-means groups, five nearest neighbours) and unusual finishing (players and clubs, Poisson tails) | Similarity historically checked (beats price neighbours in 2023-26); reports only, on `/nexus/profiles` | `models/profiles.py`, `player_profiles`, `club_finishing` |
 | Champion model | `learned-hgb-v3`: gradient boosting over 40 features, held-out gate, daily retraining | Historically validated, **promoted** | `advisor/learned.py`, `train.yml` |
 | Match model | `match-poisson-odds-v1`: Poisson attack and defence, time decay, promoted clubs, odds blend 0.75 | Historically validated (2025-26 held out) | `models/match.py` |
 | Player model | `nexus-components-v1`: minutes classes, goal and assist shares, clean sheets, saves, defensive contribution, bonus, cards; FPL scoring by season | Historically validated as forecasts; in shadow | `models/components.py`, `models/nexus.py`, `models/scoring.py` |
@@ -34,7 +35,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Evaluation | Deadline-by-deadline backtest with season replays and a pre-registered promotion rule | Tested | `evaluate/backtest.py` |
 | LLM | Codex (ChatGPT) team-news scout: schema-checked, sourced, can only lower availability | Tested, used manually | `advisor/news.py` |
 | Advice | Rules checks, evidence check, ban risk, dossier, elite benchmark, differential strategy | Tested, promoted | `advisor/` |
-| Web | 20 pages including the Nexus decision, projections, match odds, minutes, news and accuracy pages | Tested (68 web tests) | `web/` |
+| Web | 24 pages including the Nexus decision, projections, match odds, minutes, profiles, news and accuracy pages | Tested (68 web tests) | `web/` |
 | Decision pipeline | Gameweek brief: freshness, champion, challengers, market, news, minutes and verification; optional critique stored as opinion | Tested | `agents/brief.py`, `gameweek_briefs` |
 | News | RSS and FPL status collection, Ollama extraction with code checks, credibility, pgvector retrieval, `ask` with citations | Tested; in shadow, not a model input | `news/` |
 | Monitoring | Ledger scoring, decision ledger with regret, freshness, data-quality, drift, disagreement and bias checks; CI annotations | Tested; runs daily in CI | `evaluate/monitor.py` |
@@ -47,7 +48,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Starting XI prediction | Start, bench and no-appearance chances, 60+ given a start (calibrated, published in shadow); Nexus's points keep the 0/1-59/60+ classifier, which the start model did not beat | Team news as an input (needs stored history) |
 | Team news in models | FPL availability flags; the Codex scout lowers availability by rule | Stored history of news; calibrated adjustments; ablation (A1 started the history) |
 | Penalty and set-piece duties | FPL publishes the current order; snapshots began on 6 Dec 2026 | Deadline-safe history before 6 Dec; any model use (needs history to validate) |
-| Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief | Clustering and anomaly detection |
+| Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief; similar players and unusual finishing (`models/profiles.py`) | Whether finishing gaps close is untested (too few flags at the half-season) |
 | Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
 | Mini-league and rank | League standings, top-50 benchmark; top-10k effective ownership after each deadline and rank odds as reports (`advisor/field.py`) | A pre-deadline EO estimate that passes validation (last week's picks failed, D3); rival simulation |

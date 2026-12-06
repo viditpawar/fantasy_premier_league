@@ -68,6 +68,8 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Phase 4 optimizer season replay (D1) | – | Planning +33 (−136 to +203), chips +69 | Preferred by the fixed reading; not significant; shadow |
 | 6 Dec | Champion: skip suspension weeks in the history (A4) | Same tuning procedure | 2025-26 MAE 0.976 → 0.965, lift 0.508 → 0.499; this season MAE 1.162 → 1.157; first match after a ban MAE 2.43 → 2.05 | Adopted (gate passed) |
 | 6 Dec | Top-10k EO for GW14 estimated from the same 500 managers' GW13 picks (D3) | – | Mean absolute error 23.8 against a bound of 5 (75 Free Hits; captaincy moved) | Failed: report only, not used in advice |
+| 6 Dec | Similar players: stat neighbours against price neighbours, second-half points per 90 | – | Closer in all three seasons (1.07-1.35 against 1.13-1.39) | Passed: shown as similar (report) |
+| 6 Dec | Unusual finishing: do flagged gaps close in the second half? | – | 0, 1 and 0 flagged players at GW19 | Untested: flags shown without a forward label |
 
 ## Experiment tracking
 

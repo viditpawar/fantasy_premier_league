@@ -91,6 +91,13 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.rotation publish
+      # Similar players and unusual finishing (reports). Without a saved check
+      # report, publish re-runs the fixed historical check first.
+      - name: Publish player profiles (reports, for the website)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.profiles publish
       # Why each forecast is what it is: the champion's SHAP contributions and
       # Nexus's scoring parts per player, plus global importance.
       - name: Publish forecast explanations (for the website)

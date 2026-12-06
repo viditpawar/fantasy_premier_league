@@ -17,7 +17,7 @@ import { AreaTrend } from "@/components/charts/AreaTrend";
 import { IconArrowLeft } from "@/components/icons";
 import { WatchlistButton } from "@/components/WatchlistButton";
 import { ForecastExplanation } from "@/components/ForecastExplanation";
-import { getPlayerExplanations } from "@/lib/nexus-queries";
+import { getPlayerExplanations, getPlayerProfile } from "@/lib/nexus-queries";
 import { money, positionColor, CREST_URL } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -59,7 +59,10 @@ export default async function PlayerDetailPage(props: PageProps<"/players/[code]
 
   const detail = await getPlayerDetail(sb, season, playerCode, squadCodes);
   if (!detail) notFound();
-  const explanations = await getPlayerExplanations(sb, season, playerCode).catch(() => []);
+  const [explanations, profile] = await Promise.all([
+    getPlayerExplanations(sb, season, playerCode).catch(() => []),
+    getPlayerProfile(sb, season, playerCode).catch(() => null),
+  ]);
 
   const { meta, gameLog, upcomingFixtures } = detail;
 
@@ -145,6 +148,35 @@ export default async function PlayerDetailPage(props: PageProps<"/players/[code]
       )}
 
       <ForecastExplanation items={explanations} />
+
+      {profile && profile.similar.length > 0 && (
+        <section className="mb-6">
+          <SectionHeader title="Similar players" />
+          <div className="card px-4 py-3">
+            <p className="mb-2 text-xs text-fg-muted">
+              {profile.groupLabel ?? "Profile"}. The five {meta.position} players closest by per-90 expected goals and
+              assists, threat, creativity, defensive work and bonus points (points left out).{" "}
+              <Link href={`/nexus/profiles?pos=${meta.position}&player=${meta.playerCode}#similar`} className="underline">Compare</Link>
+            </p>
+            <ul className="divide-y divide-border text-sm">
+              {profile.similar.map((p) => (
+                <li key={p.playerCode} className="flex items-center justify-between gap-3 py-1.5">
+                  <Link href={`/players/${p.playerCode}`} className="min-w-0 truncate font-medium hover:underline">{p.player}</Link>
+                  <span className="shrink-0 tabular-nums text-fg-muted">{p.team} · {money(p.nowCost)} · {p.totalPoints} pts</span>
+                </li>
+              ))}
+            </ul>
+            {(profile.goalsFlag || profile.assistsFlag) && (
+              <p className="mt-2 text-xs text-fg-muted">
+                Unusual finishing: {[
+                  profile.goalsFlag && `${profile.goals} goals from ${(profile.expectedGoals ?? 0).toFixed(1)} expected`,
+                  profile.assistsFlag && `${profile.assists} assists from ${(profile.expectedAssists ?? 0).toFixed(1)} expected`,
+                ].filter(Boolean).join("; ")}.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
 
       {cumulativeSeries.length > 1 && (
         <section className="mb-6">

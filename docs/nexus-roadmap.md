@@ -623,6 +623,44 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - The as-of forecasts reproduce the walk-forward Nexus forecasts (correlation 0.9994 on a sample deadline).
   - **Chip timing is a weakness.** Chips are chosen only once the 4-week horizon reaches the end of their window, so all four land in the last four weeks of each half (GW16-19 and GW35-38), including a Wildcard in GW38. A longer horizon or a season-level chip plan is the next thing to test.
 
+## Similar players and unusual finishing (blueprint 06; plan fixed 6 December 2026, before any run)
+
+The blueprint's analysis list includes cluster analysis ("group statistically similar players") and anomaly detection ("identify unusually good or bad performances"). Both are reports, not model inputs. `python -m fpl_nexus.models.profiles`.
+
+- **Similar players:**
+  - players with at least 450 minutes, described per 90 minutes by numbers that fit their position:
+    - goalkeepers: saves, expected goals conceded, BPS;
+    - defenders: expected goals and assists, defensive contributions, expected goals conceded, BPS;
+    - midfielders and forwards: expected goals and assists, threat, creativity, defensive contributions, BPS.
+  - The numbers are standardised within position, and points are left out. Groups come from k-means, with k from 3 to 6 chosen by the silhouette score. Each player's five nearest neighbours are listed.
+  - **Check:** describe players from GW1-19 of 2023-24, 2024-25 and 2025-26, and compare second-half (GW20-38) points per 90.
+    - Stat neighbours: the gap between a player and his 5 nearest neighbours.
+    - Price neighbours: the gap between a player and the 5 same-position players closest in price at GW19.
+    - Only players with 450+ minutes in both halves count.
+    - Similar players are called similar in output only if the stat-neighbour gap is smaller in each of the three seasons. Otherwise the page says the grouping describes style, not future points.
+- **Unusual finishing:**
+  - each player's goals against expected goals, and assists against expected assists, this season;
+  - flagged when the gap is at least 2 and the Poisson tail probability of a gap that size is below 1%;
+  - clubs: goals scored and conceded against expected (the sum of the players' expected goals per match, as in the match model).
+  - **Check:** at GW19 of the same three seasons, flag players the same way and compare (goals − xG) per 90 in GW20-38 with GW1-19, pooled per season.
+    - "Above expected" flags may say *expect cooling* only if the second-half value is less than half the first-half value in each season.
+    - The same test applies to "below expected" and *expect recovery*.
+    - Otherwise the flags are shown without a forward-looking label.
+- **Amendment before publishing (after the first look at this season's flags):** FPL credits assists that expected assists do not count (rebounds, deflections, won penalties). Over 2023-24 to 2025-26 it gave 1.39 assists per expected assist, while goals matched xG (0.94-1.00). So expected FPL assists are xA × that ratio, computed from those seasons. Unscaled, almost everyone with several assists was flagged. Goals and the historical check are unchanged.
+- **Result (6 December 2026):**
+  - **Similar players: passed.** In every season, players were closer in second-half points per 90 to their stat neighbours than to their price neighbours, over 250-256 players a season:
+
+    | Season | Stat neighbours | Price neighbours |
+    | --- | --- | --- |
+    | 2023-24 | 1.345 | 1.391 |
+    | 2024-25 | 1.066 | 1.126 |
+    | 2025-26 | 1.144 | 1.187 |
+
+    The page calls them similar, with the edge described as small.
+  - **Unusual finishing: no forward-looking label.** At the half-season the bar caught 0, 1 and 0 goal finishers, too few to show anything. Flags are shown as facts only.
+  - This season: 466 players profiled; 5 flagged, all for assists; no goal or club flags. Silhouette 0.23-0.33 (loose groups).
+  - Published daily to `player_profiles`, `club_finishing` and `analysis_checks`; shown on `/nexus/profiles` and player pages.
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").
@@ -647,7 +685,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
 | 05 Multi-agent system with a supervisor and verification | ✅ | `python -m fpl_nexus.agents brief`: freshness, champion, challengers, market, news, minutes and verification steps; an optional model critique stored as opinion (`docs/decision-engine.md`) |
 | 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
-| 06 SHAP explanations, clustering, anomaly detection | ◐ | TreeSHAP for the champion and the shadow ensemble, and Nexus scoring parts, per player on player pages and `/nexus/accuracy` (`evaluate/explain.py`); clustering and anomaly detection not built |
+| 06 SHAP explanations, clustering, anomaly detection | ✅ | TreeSHAP for the champion and the shadow ensemble, and Nexus scoring parts, per player on player pages and `/nexus/accuracy` (`evaluate/explain.py`); similar players (k-means and nearest neighbours, checked against price neighbours) and unusual finishing (Poisson tails) on `/nexus/profiles` (`models/profiles.py`) |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
 | 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |

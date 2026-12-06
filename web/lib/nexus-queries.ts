@@ -348,6 +348,91 @@ export async function getClubRotation(sb: SupabaseClient, season: string): Promi
   }).sort((a, b) => (b.changesPerMatch ?? 0) - (a.changesPerMatch ?? 0));
 }
 
+// --- Player profiles: similar players and unusual finishing ----------------------------------------------------
+
+export interface PlayerProfile {
+  player: PlayerSeasonRow;
+  groupId: number | null;
+  groupLabel: string | null;
+  similar: PlayerSeasonRow[];
+  goals: number;
+  expectedGoals: number | null;
+  goalsTail: number | null;
+  goalsFlag: "above" | "below" | null;
+  assists: number;
+  expectedAssists: number | null;
+  assistsTail: number | null;
+  assistsFlag: "above" | "below" | null;
+}
+
+export interface ClubFinishing {
+  team: string;
+  teamCode: number;
+  matches: number;
+  goalsFor: number;
+  xgFor: number;
+  forTail: number | null;
+  forFlag: "above" | "below" | null;
+  goalsAgainst: number;
+  xgAgainst: number;
+  againstTail: number | null;
+  againstFlag: "above" | "below" | null;
+}
+
+export interface AnalysisCheck { passed: boolean; detail: Record<string, unknown> | null; computedAt: string }
+
+const flagOf = (value: unknown) => (value === "above" || value === "below" ? value : null);
+
+function toProfile(row: Record<string, unknown>, byCode: Map<number, PlayerSeasonRow>): PlayerProfile | null {
+  const player = byCode.get(row.player_code as number);
+  if (!player) return null;
+  const similar = ((row.similar_codes as number[] | null) ?? []).flatMap((code) => byCode.get(code) ?? []);
+  return {
+    player, groupId: (row.group_id as number | null) ?? null, groupLabel: (row.group_label as string | null) ?? null, similar,
+    goals: Number(row.goals ?? 0), expectedGoals: num(row.expected_goals), goalsTail: num(row.goals_tail), goalsFlag: flagOf(row.goals_flag),
+    assists: Number(row.assists ?? 0), expectedAssists: num(row.expected_assists), assistsTail: num(row.assists_tail), assistsFlag: flagOf(row.assists_flag),
+  };
+}
+
+const PROFILE_COLUMNS = "player_code, group_id, group_label, similar_codes, goals, expected_goals, goals_tail, goals_flag, assists, expected_assists, assists_tail, assists_flag, computed_at";
+
+/** Every profiled player, every club's finishing and the verdicts of the fixed historical checks. */
+export async function getProfiles(sb: SupabaseClient, season: string, squadCodes: Set<number>): Promise<{
+  profiles: PlayerProfile[]; clubs: ClubFinishing[]; checks: Record<string, AnalysisCheck>; computedAt: string | null;
+}> {
+  const [rows, players, { data: clubs }, { data: teams }, { data: checks }] = await Promise.all([
+    allRows<Record<string, unknown>>((from, to) => sb.from("player_profiles").select(PROFILE_COLUMNS).eq("season", season).order("player_code").range(from, to)),
+    getPlayers(sb, season, squadCodes),
+    sb.from("club_finishing").select("team_id, matches, goals_for, xg_for, for_tail, for_flag, goals_against, xg_against, against_tail, against_flag").eq("season", season),
+    sb.from("teams").select("id, short_name, code").eq("season", season),
+    sb.from("analysis_checks").select("name, passed, detail, computed_at"),
+  ]);
+  const byCode = new Map(players.map((player) => [player.playerCode, player]));
+  const byTeam = new Map((teams ?? []).map((team) => [team.id as number, team]));
+  return {
+    profiles: rows.flatMap((row) => toProfile(row, byCode) ?? []),
+    clubs: (clubs ?? []).flatMap((row) => {
+      const team = byTeam.get(row.team_id as number);
+      return team ? [{
+        team: team.short_name as string, teamCode: team.code as number, matches: row.matches as number,
+        goalsFor: Number(row.goals_for ?? 0), xgFor: num(row.xg_for) ?? 0, forTail: num(row.for_tail), forFlag: flagOf(row.for_flag),
+        goalsAgainst: Number(row.goals_against ?? 0), xgAgainst: num(row.xg_against) ?? 0, againstTail: num(row.against_tail), againstFlag: flagOf(row.against_flag),
+      }] : [];
+    }),
+    checks: Object.fromEntries((checks ?? []).map((row) => [row.name as string, { passed: Boolean(row.passed), detail: (row.detail as Record<string, unknown> | null) ?? null, computedAt: row.computed_at as string }])),
+    computedAt: (rows[0]?.computed_at as string | undefined) ?? null,
+  };
+}
+
+/** One player's profile (similar players resolved), or null when he has none. */
+export async function getPlayerProfile(sb: SupabaseClient, season: string, playerCode: number): Promise<PlayerProfile | null> {
+  const [{ data: row }, players] = await Promise.all([
+    sb.from("player_profiles").select(PROFILE_COLUMNS).eq("season", season).eq("player_code", playerCode).maybeSingle(),
+    getPlayers(sb, season),
+  ]);
+  return row ? toProfile(row as Record<string, unknown>, new Map(players.map((player) => [player.playerCode, player]))) : null;
+}
+
 // --- News ----------------------------------------------------------------------------------------------------
 
 export interface NewsHeadline {

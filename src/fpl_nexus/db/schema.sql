@@ -376,6 +376,52 @@ CREATE TABLE IF NOT EXISTS player_transfer_flow (
     PRIMARY KEY (season, player_code, taken_at)
 );
 
+-- Similar players and unusual finishing (blueprint 06 analyses; reports, not
+-- model inputs). `similar_codes` lists player codes, nearest first.
+CREATE TABLE IF NOT EXISTS player_profiles (
+    season TEXT NOT NULL,
+    player_code INT NOT NULL,
+    position TEXT NOT NULL,
+    minutes INT NOT NULL,
+    group_id INT,
+    group_label TEXT,
+    similar_codes INT[],
+    goals INT,
+    expected_goals NUMERIC,
+    goals_tail NUMERIC,
+    goals_flag TEXT,
+    assists INT,
+    expected_assists NUMERIC,
+    assists_tail NUMERIC,
+    assists_flag TEXT,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, player_code)
+);
+
+CREATE TABLE IF NOT EXISTS club_finishing (
+    season TEXT NOT NULL,
+    team_id INT NOT NULL,
+    matches INT NOT NULL,
+    goals_for INT,
+    xg_for NUMERIC,
+    for_tail NUMERIC,
+    for_flag TEXT,
+    goals_against INT,
+    xg_against NUMERIC,
+    against_tail NUMERIC,
+    against_flag TEXT,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, team_id)
+);
+
+-- Verdicts of fixed historical checks, so pages word their claims by them.
+CREATE TABLE IF NOT EXISTS analysis_checks (
+    name TEXT PRIMARY KEY,
+    passed BOOLEAN NOT NULL,
+    detail JSONB,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- The open gameweek's simulated outlook for every player (FPL Nexus phase 3,
 -- shadow), for the website: points range, blank (2 or fewer) and haul (10 or
 -- more) chances. Replaced on every publish; only the latest gameweek is kept.
@@ -490,7 +536,7 @@ BEGIN
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
             'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
-            'player_transfer_flow', 'club_rotation'])
+            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -499,7 +545,7 @@ BEGIN
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
             match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
-            player_transfer_flow, club_rotation TO anon;
+            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks TO anon;
     END IF;
 END $$;
 
