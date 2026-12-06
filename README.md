@@ -674,7 +674,7 @@ python -m fpl_nexus.optimize --json plans.json     # also save every plan
 - **Inputs.** The state file gives the squad, selling prices, bank and chips. A state saved for the previous deadline rolls forward by one free transfer. `--free-transfers` and `--bank` override it.
 - **Differential strategy.** Under `strategy: differential`, ownership tilts which players are bought, as it does in the advisor. It never changes the XI or the armband.
 
-This runs in shadow: the advisor still uses `learned-hgb-v3`. Only the first week's moves are a decision; the later weeks are redone every gameweek. A six-week run takes about three minutes: 30 seconds to forecast and simulate, the rest for seven solves.
+This runs in shadow: the advisor still uses `learned-hgb-v3`. Only the first week's moves are a decision; the later weeks are redone every gameweek. Its default (four weeks, no hits) comes from season replays (`python -m fpl_nexus.evaluate.plan_replay`). A six-week horizon chosen on 2023-24 and 2024-25 scored 47 points less on 2025-26 and this season. Allowing one hit a week helped at some horizons and hurt at others, so hits stay off. A six-week run takes about three minutes: 30 seconds to forecast and simulate, the rest for seven solves.
 
 ## Backtest and switch (FPL Nexus phase 5)
 

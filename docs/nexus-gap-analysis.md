@@ -427,7 +427,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V11 | P1 | Transfer flow sample of 150 movers | Fixed 6 Dec: every player recorded |
 | R1 | P1 | Reproduce champion, Nexus and ensemble comparisons against the A4 champion | Done 6 Dec: no switch (every challenger fails the top five; ensemble by 0.047); GRU still rejected; logged |
 | R2 | P1 | Premium-player error, split by component (appearance, team goals, share, bonus) | Diagnosed 6 Dec: champion unbiased unconditionally (low by 0.3-0.6 for nailed starters who play); Nexus bonus too high for £10m+ in all five seasons; nothing changed. Follow-up not pursued: premium bonus per 90 swings 0.83-1.10 between seasons, as much as the gap, so a fix sized on the tuning seasons would fit noise (roadmap) |
-| R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Rule fixed 6 Dec (roadmap), before any run; running |
+| R3 | P1 | Optimizer replay with hits, horizons 1-6 and transfer opportunity cost | Done 6 Dec under its fixed rule: chose a 6-week horizon without hits on 2023-25; its one-time test scored 2,822 against D1's 2,869 (−47; 95% −213 to +102), so D1's setting stays. The value of a hit flips sign between horizons (+85, −1, −104, +40): noise. Solver settings (discount, margins, bench weight, chip timing) are still unvalidated |
 | R4 | P1 | Calibrated news adjustment to minutes (news ablation) | Collecting data |
 | R5 | P1 | Price timing in transfer advice | Not before validation |
 | R6 | P2 | Effective ownership model (D3 failed) and rival simulation | Open |

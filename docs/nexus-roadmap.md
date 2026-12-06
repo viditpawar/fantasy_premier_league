@@ -663,6 +663,26 @@ D1 replayed the phase 4 optimizer with a 4-week horizon and no hits. R3 tests th
   - points per transfer made, as the free-transfer opportunity cost.
 - **Not validated here, and listed as such:** the solver's fixed settings. These are the later-week discount (0.9), the transfer margin (0.5), the value of a banked free transfer (1.0), the bench weight and the chip timing. Each needs its own fixed-rule test, chosen on the tuning seasons.
 - **Live advice is unchanged:** the phase 4 optimizer stays in shadow. The champion's advisor makes the live decision.
+- **Result (6 December 2026): D1's setting stays** (horizon 4, no hits).
+  - Tuning seasons (2023-24 and 2024-25; points are actual and net of hits; transfers are players bought outside Wildcard and Free Hit weeks, over 76 gameweeks):
+
+    | Variant | 2023-24 | 2024-25 | Total | Transfers | Hits | Chips played |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | h1, no hits | 2,319 | 2,205 | 4,524 | 73 | 0 | 4 |
+    | h1, one hit | 2,370 | 2,239 | 4,609 | 83 | 9 | 4 |
+    | h3, no hits | 2,407 | 2,458 | 4,865 | 70 | 0 | 12 |
+    | h3, one hit | 2,403 | 2,461 | 4,864 | 73 | 4 | 12 |
+    | h4, no hits | 2,375 | 2,478 | 4,853 | 66 | 0 | 16 |
+    | h4, one hit | 2,321 | 2,428 | 4,749 | 78 | 12 | 16 |
+    | h6, no hits | 2,404 | 2,527 | 4,931 | 66 | 0 | 16 |
+    | h6, one hit | 2,483 | 2,488 | 4,971 | 79 | 13 | 16 |
+
+  - **Choice:** h6 with one hit scored most (4,971). h6 without hits (4,931) is within 1% of it, so the tie-break chose **h6, no hits**.
+  - **Test, run once:** 2,822 (2,155 in 2025-26, 667 this season) against D1's 2,869 (2,160 and 709). The difference is −47, with a 95% interval of −213 to +102 when gameweeks are resampled. Both settings bought 44 players outside chip weeks and took no hits. Neither played a chip this season by GW13; automatic chips wait for the end of their window.
+  - **Value of allowing one hit, by horizon (tuning seasons):** +85 at h1, −1 at h3, −104 at h4 and +40 at h6.
+  - **Points per transfer made (the free-transfer opportunity cost).** Defined as the change in points when one hit a week is allowed, divided by the extra transfers it led to, at the same horizon. Net of hit costs: +8.5 at h1, −0.3 at h3, −8.7 at h4 and +3.1 at h6. Before hit costs: +12.1, +5.0, −4.7 and +7.1. The sign flips between neighbouring horizons, so these runs cannot price a transfer: the season-replay noise (about ±150 points) is larger than any of these effects.
+  - **Context, not part of the rule:** the phase 5 one-week optimizer, which uses no chips, scored 2,321 and 2,518 on the same opening squads (4,839). The phase 4 optimizer at horizon 1 scored 315 less, so planning a single week with this solver is the weakest setting; horizons 3-6 all beat the one-week control.
+  - **What changes:** nothing. The phase 4 default stays at 4 weeks with no hits, in shadow, and the live advice keeps its no-hits rule. Reports: `plan-replay-{season}-h{horizon}-hits{hits}-chips.json` in the model directory; `python -m fpl_nexus.evaluate.plan_replay r3` reprints the reading.
 
 ## Similar players and unusual finishing (blueprint 06; plan fixed 6 December 2026, before any run)
 
