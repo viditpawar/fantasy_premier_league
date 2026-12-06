@@ -786,6 +786,22 @@ CREATE TABLE IF NOT EXISTS decision_scores (
     PRIMARY KEY (season, gameweek)
 );
 
+-- Decision accounting (audit V5). `recommended_points` and `actual_points` are
+-- gross; hit costs and nets are separate. A gameweek with no valid pre-deadline
+-- brief is stored with status 'unavailable' and no scores (hence the relaxed
+-- NOT NULLs; additive and non-destructive).
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'scored';
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS recommended_hit_cost INT;
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS recommended_net_points INT;
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS actual_hit_cost INT;
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS actual_net_points INT;
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS captain_regret INT;
+ALTER TABLE decision_scores ADD COLUMN IF NOT EXISTS transfer_regret INT;
+ALTER TABLE decision_scores ALTER COLUMN brief_generated_at DROP NOT NULL;
+ALTER TABLE decision_scores ALTER COLUMN recommended_points DROP NOT NULL;
+ALTER TABLE decision_scores ALTER COLUMN hindsight_points DROP NOT NULL;
+ALTER TABLE decision_scores ALTER COLUMN regret DROP NOT NULL;
+
 CREATE TABLE IF NOT EXISTS monitor_runs (
     season TEXT NOT NULL,
     checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),

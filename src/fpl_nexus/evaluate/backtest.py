@@ -316,35 +316,15 @@ def pick_lineup(squad: list[int], position: dict[int, str], forecast: dict[int, 
 
 def week_points(lineup: dict, position: dict[int, str], points: dict[int, int],
                 minutes: dict[int, int]) -> tuple[int, int | None, list[int]]:
-    """Actual points with automatic substitutions and the armband.
+    """Actual points with automatic substitutions and the armband (rules in `evaluate/team_points.py`).
 
-    Bench players come on in order for starters who did not play, when the
-    formation stays legal; only the reserve keeper replaces the keeper. The
-    vice takes the armband when the captain does not play.
+    The reserve keeper is listed apart in `lineup["keeper"]`; only he replaces the keeper.
     """
-    def played(code):
-        return code is not None and minutes.get(code, 0) > 0
+    from fpl_nexus.evaluate.team_points import lineup_points
 
-    starters = list(lineup["starters"])
-    keeper_slot = next(i for i, c in enumerate(starters) if position[c] == "GKP")
-    if not played(starters[keeper_slot]) and played(lineup["keeper"]):
-        starters[keeper_slot] = lineup["keeper"]
-    for substitute in lineup["bench"]:
-        if not played(substitute):
-            continue
-        for i, starter in enumerate(starters):
-            if position[starter] == "GKP" or played(starter):
-                continue
-            trial = starters[:i] + [substitute] + starters[i + 1:]
-            if legal_formation(trial, position):
-                starters = trial
-                break
-    total = sum(points.get(c, 0) for c in starters)
-    armband = (lineup["captain"] if played(lineup["captain"])
-               else lineup["vice"] if played(lineup["vice"]) else None)
-    if armband is not None:
-        total += points.get(armband, 0)
-    return total, armband, starters
+    bench = ([lineup["keeper"]] if lineup.get("keeper") is not None else []) + list(lineup["bench"])
+    out = lineup_points(lineup["starters"], bench, lineup["captain"], lineup["vice"], position, points, minutes)
+    return out["points"], out["armband"], out["xi"]
 
 
 def _player(row, forecast: float, gameweek: int, selling: int | None = None) -> dict:

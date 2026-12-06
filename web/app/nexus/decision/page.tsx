@@ -168,19 +168,24 @@ export default async function DecisionPage() {
     </section>}
 
     <section className="nx-section">
-      <div className="nx-section-head"><div><span className="section-label">DECISION LEDGER</span><h2>How past briefs turned out</h2><p>Each gameweek&apos;s last brief before the deadline, scored once the gameweek is final: the recommended XI&apos;s points with automatic substitutions and the armband, the best XI and captain the same 15 could have fielded, and your actual score.</p></div></div>
+      <div className="nx-section-head"><div><span className="section-label">DECISION LEDGER</span><h2>How past briefs turned out</h2><p>Each gameweek&apos;s last valid brief before the deadline (blocked briefs are skipped), scored once the gameweek is final. Recommended: the XI&apos;s points with automatic substitutions, the armband and any Bench Boost or Triple Captain, net of transfer costs. Best possible and the regrets are hindsight; &quot;vs options&quot; compares only the choices the brief had before the deadline. Your score is net of hits.</p></div></div>
       {!record.length ? <div className="card nx-empty"><strong>The first score arrives after GW{brief.gameweek}</strong>Briefs are scored automatically by the daily monitoring run once their gameweek is final.</div> :
       <div className="card overflow-x-auto"><table className="nx-table">
         <caption className="sr-only">Decision ledger</caption>
-        <thead><tr><th>Gameweek</th><th>Moves</th><th>Captain</th><th className="num">Recommended</th><th className="num">Best possible</th><th className="num">Regret</th><th className="num">Your score</th></tr></thead>
-        <tbody>{record.map((row) => <tr key={row.gameweek}>
+        <thead><tr><th>Gameweek</th><th>Moves</th><th>Captain</th><th className="num">Recommended (net)</th><th className="num">Best possible</th><th className="num">Lineup regret</th><th className="num">vs options</th><th className="num">Your score (net)</th></tr></thead>
+        <tbody>{record.map((row) => row.status !== "scored" ? <tr key={row.gameweek}>
+          <td>GW{row.gameweek}</td>
+          <td colSpan={6} style={{ whiteSpace: "normal" }}><span className="nx-chip" data-tone="warn">Not scored</span> {row.details.reason ?? "No valid brief before the deadline."}</td>
+          <td className="num">{row.actualNet ?? row.actualPoints ?? "-"}</td>
+        </tr> : <tr key={row.gameweek}>
           <td>GW{row.gameweek}</td>
           <td style={{ whiteSpace: "normal" }}>{row.details.moves?.length ? row.details.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ") : "Roll"}</td>
           <td>{row.details.captain ?? "-"} ({row.details.captain_points ?? 0}){row.details.best_captain && row.details.best_captain !== row.details.captain ? <small className="block text-fg-muted">best: {row.details.best_captain} ({row.details.best_captain_points})</small> : null}</td>
-          <td className="num"><span className="nx-points">{row.recommendedPoints}</span></td>
-          <td className="num">{row.hindsightPoints}</td>
-          <td className="num">{row.regret}</td>
-          <td className="num">{row.actualPoints ?? "-"}</td>
+          <td className="num"><span className="nx-points">{row.recommendedNet ?? row.recommendedPoints}</span>{row.recommendedHitCost ? <small className="block text-fg-muted">{row.recommendedPoints} − {row.recommendedHitCost} hit</small> : null}</td>
+          <td className="num">{row.hindsightPoints ?? "-"}</td>
+          <td className="num">{row.regret ?? "-"}</td>
+          <td className="num">{row.transferRegret == null ? "-" : row.transferRegret}</td>
+          <td className="num">{row.actualNet ?? row.actualPoints ?? "-"}</td>
         </tr>)}</tbody>
       </table></div>}
     </section>

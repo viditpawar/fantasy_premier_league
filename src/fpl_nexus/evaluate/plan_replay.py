@@ -195,18 +195,19 @@ def actual(ctx: Context, season: str, gameweek: int) -> tuple[dict[int, int], di
 def score_week(squad: list[int], starters: list[int], bench: list[int], captain: int, vice: int,
                chip: str | None, position: dict[int, str], points: dict[int, int],
                minutes: dict[int, int]) -> tuple[int, int | None]:
-    """Actual points for one week: autosubs, the armband, and the Bench Boost or Triple Captain."""
-    from fpl_nexus.evaluate.backtest import week_points
+    """Actual points for one week: autosubs, the armband, and the Bench Boost or Triple Captain.
 
-    keeper = next((c for c in bench if position[c] == "GKP"), None)
-    lineup = {"starters": starters, "bench": [c for c in bench if position[c] != "GKP"], "keeper": keeper,
-              "captain": captain, "vice": vice}
-    total, armband, _ = week_points(lineup, position, points, minutes)
-    if chip == "bboost":
-        total = sum(points.get(c, 0) for c in squad) + (points.get(armband, 0) if armband is not None else 0)
-    if chip == "3xc" and armband is not None:
-        total += points.get(armband, 0)
-    return total, armband
+    The rules are in `evaluate/team_points.py`. Under Bench Boost all 15 score.
+    """
+    from fpl_nexus.evaluate.team_points import lineup_points
+
+    keeper = [c for c in bench if position[c] == "GKP"]
+    ordered = keeper + [c for c in bench if position[c] != "GKP"]
+    out = lineup_points(starters, ordered, captain, vice, position, points, minutes,
+                        multiplier=3 if chip == "3xc" else 2, bench_boost=chip == "bboost")
+    if chip == "bboost" and sorted(out["xi"]) != sorted(squad):
+        raise ValueError("Bench Boost: the lineup is not the whole squad.")
+    return out["points"], out["armband"]
 
 
 def replay_season(ctx: Context, season: str, opening: dict, chips: bool, max_hits: int = 0,

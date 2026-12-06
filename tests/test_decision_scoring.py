@@ -1,0 +1,164 @@
+"""Decision scoring (audit V5): chips, hits, validity and the options a brief rejected."""
+
+import os
+from datetime import UTC, datetime, timedelta
+from importlib import resources
+
+import psycopg
+import pytest
+from psycopg.conninfo import conninfo_to_dict
+
+from fpl_nexus.evaluate import monitor, team_points
+
+# Squad: 1-2 GKP, 3-7 DEF, 8-12 MID, 13-15 FWD. Starters 4-4-2; bench keeper 2, then 12 (MID), 7 (DEF), 15 (FWD).
+POSITION = {i: "GKP" for i in (1, 2)} | {i: "DEF" for i in range(3, 8)} | {i: "MID" for i in range(8, 13)} \
+    | {i: "FWD" for i in (13, 14, 15)}
+STARTERS = [1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14]
+BENCH = [2, 12, 7, 15]
+ALL = {i: 90 for i in POSITION}
+
+
+def player(i):
+    return {"player_id": i, "player": f"P{i}", "position": POSITION[i]}
+
+
+def brief(chips=None, transfers=0, free=1, status="check", captain=13, vice=14, roll=None, alternatives=()):
+    return {"status": status, "steps": {"champion": {
+        "starters": [player(i) for i in STARTERS], "bench": [player(i) for i in BENCH],
+        "captain": player(captain), "vice_captain": player(vice), "moves": [], "chips": chips or {},
+        "transfers": transfers, "free_transfers": free, "roll": roll, "alternatives": list(alternatives)}}}
+
+
+def test_bench_boost_counts_all_fifteen_without_substitutions():
+    points = {i: 2 for i in POSITION} | {12: 9}
+    out = monitor.score_brief(brief({"bench_boost": "x"}), points, ALL)
+    assert out["recommended_points"] == 15 * 2 + 7 + 2           # all 15 (MID 12 scored 9), captain 13's 2 doubled
+    assert out["chip_hindsight"]["bench_boost"]["bench_points"] == 2 + 9 + 2 + 2
+    plain = monitor.score_brief(brief(), points, ALL)
+    assert plain["recommended_points"] == 11 * 2 + 2
+    assert plain["chip_hindsight"]["bench_boost"]["bench_points"] == 2 + 9 + 2 + 2
+
+
+def test_triple_captain_and_vice_fallback():
+    points = {i: 2 for i in POSITION} | {13: 0, 14: 8}
+    minutes = ALL | {13: 0}                                      # captain does not play: vice 14 takes the armband
+    out = monitor.score_brief(brief({"triple_captain": "x"}), points, minutes)
+    assert out["armband"] == "P14"
+    # 13 is replaced by the first reserve who keeps the XI legal (MID 12): nine 2s, the vice's 8, 12's 2,
+    # and the vice's armband tripled (+16)
+    assert out["recommended_points"] == 9 * 2 + 8 + 2 + 16
+    assert out["chip_hindsight"]["triple_captain"]["extra_points"] == 8
+
+
+def test_negative_captain_points_are_multiplied_too():
+    points = {i: 2 for i in POSITION} | {13: -1}
+    out = monitor.score_brief(brief(), points, ALL)
+    assert out["recommended_points"] == 10 * 2 - 1 - 1
+
+
+def test_several_absences_and_a_keeper_change():
+    minutes = ALL | {1: 0, 3: 0, 13: 0, 14: 0}                  # keeper, a defender and both forwards out
+    xi = team_points.autosub(STARTERS, BENCH, POSITION, minutes)
+    assert xi[0] == 2                                            # only the reserve keeper replaces the keeper
+    assert 15 in xi and sum(POSITION[i] == "FWD" for i in xi) == 1
+    assert team_points.valid_xi([POSITION[i] for i in xi])
+    one_minute = ALL | {13: 1}                                   # one minute counts as playing
+    assert team_points.autosub(STARTERS, BENCH, POSITION, one_minute) == STARTERS
+
+
+def test_blank_player_without_a_row_is_substituted():
+    minutes = {i: m for i, m in ALL.items() if i != 13}          # no fixture: no row at all
+    assert 13 not in team_points.autosub(STARTERS, BENCH, POSITION, minutes)
+
+
+def test_hits_are_deducted_and_net_is_separate():
+    points = {i: 2 for i in POSITION}
+    out = monitor.score_brief(brief(transfers=3, free=1), points, ALL)
+    assert out["recommended_hit_cost"] == 8
+    assert out["recommended_net_points"] == out["recommended_points"] - 8
+    unknown = monitor.score_brief(brief(transfers=2, free=None), points, ALL)
+    assert unknown["recommended_hit_cost"] is None and unknown["recommended_net_points"] is None
+    assert team_points.hit_cost(5, 1, chip="wildcard") == 0 and team_points.hit_cost(0, None) == 0
+
+
+def test_blocked_briefs_and_squad_chips_are_not_scored():
+    points = {i: 2 for i in POSITION}
+    assert monitor.score_brief(brief(status="blocked"), points, ALL)["status"] == "unavailable"
+    free_hit = monitor.score_brief(brief({"free_hit": "x"}), points, ALL)
+    assert free_hit["status"] == "unavailable" and "free hit" in free_hit["reason"]
+
+
+def test_roll_and_rejected_options_are_scored_on_actual_points():
+    points = {i: 2 for i in POSITION} | {12: 10}
+    roll = {"kind": "roll", "transfers": 0, "horizon_gain": 0.0, "next_gameweek_gain": 0.0, "moves": [],
+            "starters": [1, 3, 4, 5, 6, 8, 9, 10, 12, 13, 14], "bench": [2, 11, 7, 15], "captain": 12, "vice": 13,
+            "positions": {str(i): POSITION[i] for i in POSITION}}
+    alternative = {**roll, "kind": "transfer", "transfers": 2, "horizon_gain": 3.1,
+                   "moves": [{"player_out": "A", "player_in": "B"}], "captain": 13, "vice": 14}
+    out = monitor.score_brief(brief(transfers=1, free=1, roll=roll, alternatives=[alternative]), points, ALL)
+    options = {o["kind"]: o for o in out["options_before_deadline"]}
+    assert options["roll"]["gross"] == 10 * 2 + 10 + 10 and options["roll"]["hit_cost"] == 0
+    assert options["transfer"]["hit_cost"] == 4                    # 2 transfers with 1 free
+    assert out["recommended_net_points"] == 11 * 2 + 2
+    assert out["transfer_regret"] == options["roll"]["net"] - out["recommended_net_points"]
+
+
+def test_captain_regret_is_within_the_fielded_xi():
+    points = {i: 2 for i in POSITION} | {12: 12, 9: 7}           # 12 is on the bench; 9 is the best in the XI
+    out = monitor.score_brief(brief(), points, ALL)
+    assert out["captain_regret"] == 7 - 2 and out["best_captain_in_xi"] == "P9"
+    assert out["best_captain"] == "P12"                          # hindsight over all 15
+
+
+# --- database ---------------------------------------------------------------------------------------------
+
+URL = os.environ.get("FPL_TEST_DATABASE_URL")
+needs_db = pytest.mark.skipif(not URL, reason="Isolated Postgres test URL not provided")
+DEADLINE = datetime(2099, 1, 9, 18, 30, tzinfo=UTC)
+
+
+@pytest.fixture
+def conn(monkeypatch):
+    if not conninfo_to_dict(URL).get("dbname", "").endswith("_test"):
+        pytest.fail("Database tests require a dedicated database whose name ends in _test.")
+    monkeypatch.setattr("fpl_nexus.advisor.context.get_team_id", lambda conn: 1)
+    schema = resources.files("fpl_nexus.db").joinpath("schema.sql").read_text()
+    with psycopg.connect(URL, connect_timeout=15) as connection:
+        connection.execute(
+            "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF; END $$;")
+        connection.execute(schema)
+        connection.execute("insert into gameweeks (season, id, name, deadline_time, finished) values "
+                           "('2099-00', 20, 'GW20', %s, true), ('2099-00', 21, 'GW21', %s, true)",
+                           (DEADLINE, DEADLINE + timedelta(days=7)))
+        for gw in (20, 21):
+            connection.cursor().executemany(
+                "insert into player_gameweek_stats (season, player_code, player_id, gameweek, minutes, total_points) "
+                "values ('2099-00', %s, %s, %s, 90, %s)", [(i, i, gw, 2) for i in POSITION])
+        yield connection
+        connection.rollback()
+
+
+def save(conn, gameweek, when, value):
+    import json
+
+    conn.execute("insert into gameweek_briefs (season, gameweek, generated_at, status, headline, brief) "
+                 "values ('2099-00', %s, %s, %s, 'h', %s)", (gameweek, when, value["status"], json.dumps(value)))
+
+
+@needs_db
+def test_the_last_valid_pre_deadline_brief_is_scored_and_blocked_ones_are_skipped(conn):
+    save(conn, 20, DEADLINE - timedelta(days=1), brief(captain=13))                 # valid, earlier
+    save(conn, 20, DEADLINE - timedelta(hours=1), brief(status="blocked", captain=14))  # later but blocked
+    save(conn, 20, DEADLINE + timedelta(hours=1), brief(captain=14))                # after the deadline: ignored
+    save(conn, 21, DEADLINE + timedelta(days=6), brief(status="blocked"))           # only a blocked brief
+    conn.commit = lambda: None                                   # score_decisions commits; keep the test isolated
+    conn.execute("insert into managers (team_id) values (1) on conflict do nothing")
+    conn.execute("insert into manager_gameweek_history (team_id, season, gameweek, points, total_points, "
+                 "event_transfers_cost) values (1, '2099-00', 20, 60, 600, 4)")
+    scored = {r["gameweek"]: r for r in monitor.score_decisions(conn, "2099-00")}
+    assert scored[20]["status"] == "scored" and scored[20]["captain"] == "P13"
+    assert scored[20]["skipped_briefs"][0]["reason"] == "the brief was blocked by its own checks"
+    assert scored[20]["actual_net_points"] == 56 and scored[20]["actual_points"] == 60
+    assert scored[21]["status"] == "unavailable"
+    rows = dict(conn.execute("select gameweek, status from decision_scores where season = '2099-00'").fetchall())
+    assert rows == {20: "scored", 21: "unavailable"}

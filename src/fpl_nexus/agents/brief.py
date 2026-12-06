@@ -90,13 +90,27 @@ def choose(decision: dict) -> dict:
     roll = {"kind": "roll", "transfers": 0, "horizon_gain": 0.0, "next_gameweek_gain": 0.0, "moves": [],
             "lineup": decision["lineup"], "captain_candidates": decision["captain_candidates"]}
     if not options:
-        return {**roll, "alternatives": []}
+        return {**roll, "alternatives": [], "roll": None}
     best = max(o["horizon_gain"] for o in options)
     close = [o for o in options if o["horizon_gain"] >= best - TRANSFER_TIE_MARGIN]
     pick = min(close, key=lambda o: (o["transfers"], options.index(o)))
     others = sorted((o for o in options if o is not pick), key=lambda o: -o["horizon_gain"])[:3]
-    return {**pick, "alternatives": [{k: o[k] for k in ("kind", "transfers", "horizon_gain", "next_gameweek_gain",
-                                                         "moves")} for o in others]}
+    # Lineups and captain candidates are kept so the decision ledger can score
+    # what rolling and each rejected option would have earned (audit V5).
+    return {**pick, "roll": roll,
+            "alternatives": [{k: o[k] for k in ("kind", "transfers", "horizon_gain", "next_gameweek_gain", "moves",
+                                                "lineup", "captain_candidates")} for o in others]}
+
+
+def stored_option(option: dict, players: dict[int, dict], known: dict[int, dict]) -> dict:
+    """An option as the brief stores it: its gains and moves, plus its XI, bench, captain, vice and positions."""
+    lineup = option["lineup"]
+    captains = [c for c in option["captain_candidates"] if c in lineup["starters"]]
+    ids = list(lineup["starters"]) + list(lineup["bench"])
+    return {**{k: option[k] for k in ("kind", "transfers", "horizon_gain", "next_gameweek_gain", "moves")},
+            "starters": list(lineup["starters"]), "bench": list(lineup["bench"]),
+            "captain": captains[0] if captains else None, "vice": captains[1] if len(captains) > 1 else None,
+            "positions": {str(i): (known.get(i) or players.get(i) or {}).get("position") for i in ids}}
 
 
 def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]:
@@ -122,6 +136,10 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
     pick = choose(decision)
     squad = new_squad(context, pick, players)
     by_id = {p["player_id"]: p for p in squad}
+    known = {p["player_id"]: p for p in context["squad"]}
+    for pool in context.get("transfer_candidates", {}).values():
+        for p in pool:
+            known.setdefault(p["player_id"], p)
     target = context["for_gameweek"]
     lineup = pick["lineup"]
 
@@ -164,7 +182,8 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
         chip_notes={name: advice.get("reason") for name, advice in (context.get("chip_advice") or {}).items()
                     if isinstance(advice, dict) and not advice.get("recommended")},
         fixture_warnings=lineup.get("warnings", []),
-        alternatives=pick["alternatives"],
+        alternatives=[stored_option(o, players, known) for o in pick["alternatives"]],
+        roll=None if pick.get("roll") is None else stored_option(pick["roll"], players, known),
         squad=squad, lineup=lineup,
     )
 

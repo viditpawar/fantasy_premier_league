@@ -282,6 +282,12 @@ A second brief ("Deep Validation, Critical Bug Fixes and Predictive Performance 
   - blocked briefs are recorded as unavailable;
   - new briefs store the roll option's and each alternative's lineup and captain, so they can be scored. Briefs saved before this cannot be.
 - **Regression tests:** Bench Boost, Triple Captain, vice fallback, double absences, a goalkeeper substitution, a hit deduction, a blocked brief, and a roll alternative scored.
+- **Verification (6 Dec):**
+  - `evaluate/team_points.py` holds the rules. The decision ledger and both replays use it. The replays' bench-order substitution gave the same XI as the starter-order rule in 200,000 random gameweeks, so replay results are unchanged.
+  - `tests/test_decision_scoring.py`: 10 tests, one on an isolated Postgres, all pass, with the earlier monitor tests unchanged.
+  - FPL's stored gameweek points were confirmed gross: total = previous total + points − transfer cost in every gameweek with a hit.
+  - The migration (additive columns, relaxed NOT NULLs) passed on the isolated database.
+  - Briefs saved before this change hold no alternative lineups, so their options cannot be scored; the GW15 brief must be re-saved to carry them.
 
 ### V6. A green workflow does not mean the pipeline worked (P0, confirmed)
 
@@ -364,7 +370,7 @@ P0: correctness, data loss, temporal leakage, critical reliability. P1: predicti
 | V2 | P0 | Odds overwritten; inferred timing treated as observed | Fixed 6 Dec: `odds_snapshots` (append-only), time basis, quality checks, strict selection; timing sensitivity reported |
 | V3 | P0 | Prospective eligibility and unequal samples | Fixed 6 Dec: per-week eligibility (pre-deadline, versioned, 95% coverage), identical samples, missing counted |
 | V4 | P0 | Stale backtest caches (pre-A4 champion) | Open |
-| V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Open |
+| V5 | P0 | Decision scoring: Bench Boost, Free Hit, hits, validity, alternatives | Fixed 6 Dec: shared FPL rules, gross/hit/net, regrets, blocked and squad-chip briefs unavailable, options scored |
 | V6 | P0 | Pipeline manifest, mandatory stages, deadline command | Open |
 | V7 | P0 | Personal strategy publicly readable | Proposal; needs approval |
 | V8 | P1 | News evidence independence and contradictions | Open |

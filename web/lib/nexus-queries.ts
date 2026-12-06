@@ -659,21 +659,36 @@ export async function getMonitor(sb: SupabaseClient, season: string): Promise<{ 
   return data ? { checkedAt: data.checked_at, status: data.status, checks: (data.checks ?? []) as HealthCheck[] } : null;
 }
 
+export interface DecisionOption { kind?: string; moves?: string[]; gross?: number; hit_cost?: number | null; net?: number | null }
+
 export interface DecisionScore {
   gameweek: number;
-  recommendedPoints: number;
-  hindsightPoints: number;
-  regret: number;
+  /** "scored", or "unavailable" when no valid brief existed before the deadline. */
+  status: string;
+  /** Gross points of the recommended XI (before any transfer cost). */
+  recommendedPoints: number | null;
+  recommendedNet: number | null;
+  recommendedHitCost: number | null;
+  hindsightPoints: number | null;
+  regret: number | null;
+  captainRegret: number | null;
+  transferRegret: number | null;
+  /** FPL's gameweek points (gross) and the net after the transfer cost. */
   actualPoints: number | null;
-  details: { captain?: string; captain_points?: number; best_captain?: string; best_captain_points?: number; moves?: Array<{ player_out: string; player_in: string }>; autosubs?: string[] };
+  actualNet: number | null;
+  details: { captain?: string; captain_points?: number; best_captain?: string; best_captain_points?: number; moves?: Array<{ player_out: string; player_in: string }>; autosubs?: string[]; reason?: string; options_before_deadline?: DecisionOption[] };
 }
 
-/** The decision ledger: each gameweek's saved brief against what happened. */
+/** The decision ledger: each gameweek's last valid pre-deadline brief against what happened. */
 export async function getDecisionScores(sb: SupabaseClient, season: string): Promise<DecisionScore[]> {
-  const { data } = await sb.from("decision_scores").select("gameweek, recommended_points, hindsight_points, regret, actual_points, details")
+  const { data } = await sb.from("decision_scores")
+    .select("gameweek, status, recommended_points, recommended_net_points, recommended_hit_cost, hindsight_points, regret, captain_regret, transfer_regret, actual_points, actual_net_points, details")
     .eq("season", season).order("gameweek", { ascending: false }).limit(38);
   return (data ?? []).map((row) => ({
-    gameweek: row.gameweek, recommendedPoints: row.recommended_points, hindsightPoints: row.hindsight_points,
-    regret: row.regret, actualPoints: row.actual_points, details: row.details ?? {},
+    gameweek: row.gameweek, status: row.status ?? "scored", recommendedPoints: row.recommended_points,
+    recommendedNet: row.recommended_net_points, recommendedHitCost: row.recommended_hit_cost,
+    hindsightPoints: row.hindsight_points, regret: row.regret, captainRegret: row.captain_regret,
+    transferRegret: row.transfer_regret, actualPoints: row.actual_points, actualNet: row.actual_net_points,
+    details: row.details ?? {},
   }));
 }

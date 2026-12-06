@@ -27,10 +27,16 @@ import math
 import os
 import sys
 from datetime import UTC, datetime
-from itertools import product
+
+from fpl_nexus.evaluate.team_points import (  # noqa: F401
+    autosub,
+    best_xi,
+    hit_cost,
+    lineup_points,
+    valid_xi,
+)
 
 POSITIONS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
-LIMITS = {"GKP": (1, 1), "DEF": (3, 5), "MID": (2, 5), "FWD": (1, 3)}
 # Health thresholds: (warn above, fail above) unless noted.
 INGEST_HOURS = (12, 36)
 PREDICTION_HOURS = (30, 72)
@@ -41,126 +47,156 @@ BIAS_LIMITS = (0.3, 0.6)           # mean forecast minus actual, last three scor
 
 
 # --- scoring a decision -----------------------------------------------------------------------------------
+# The FPL rules live in evaluate/team_points.py (imported at the top; `autosub` and
+# `valid_xi` stay importable from here).
+
+SQUAD_CHIPS = ("wildcard", "free_hit")
 
 
-def valid_xi(positions: list[str]) -> bool:
-    counts = {p: positions.count(p) for p in LIMITS}
-    return len(positions) == 11 and all(low <= counts[p] <= high for p, (low, high) in LIMITS.items())
-
-
-def autosub(starters: list[int], bench: list[int], position: dict[int, str], minutes: dict[int, int]) -> list[int]:
-    """The XI after FPL's automatic substitutions.
-
-    In bench order, a reserve who played replaces a starter who did not, if the
-    formation stays legal; the reserve goalkeeper only replaces the goalkeeper.
-    """
-    xi = list(starters)
-    used: set[int] = set()
-    for out in [p for p in starters if minutes.get(p, 0) == 0]:
-        for sub in bench:
-            if sub in used or minutes.get(sub, 0) == 0:
-                continue
-            if (position[out] == "GKP") != (position[sub] == "GKP"):
-                continue
-            trial = [sub if p == out else p for p in xi]
-            if valid_xi([position[p] for p in trial]):
-                xi, used = trial, used | {sub}
-                break
-    return xi
-
-
-def lineup_points(starters: list[int], bench: list[int], captain: int | None, vice: int | None,
-                  position: dict[int, str], points: dict[int, int], minutes: dict[int, int],
-                  multiplier: int = 2) -> dict:
-    xi = autosub(starters, bench, position, minutes)
-    armband = captain if captain in xi and minutes.get(captain, 0) > 0 else (
-        vice if vice in xi and minutes.get(vice, 0) > 0 else None)
-    total = sum(points.get(p, 0) for p in xi)
-    if armband is not None:
-        total += (multiplier - 1) * points.get(armband, 0)
-    return {"points": total, "xi": xi, "armband": armband}
-
-
-def best_xi(squad: list[int], position: dict[int, str], points: dict[int, int], multiplier: int = 2) -> dict:
-    """The highest-scoring legal XI and captain from 15 players, in hindsight."""
-    by_position = {p: sorted((i for i in squad if position[i] == p), key=lambda i: -points.get(i, 0)) for p in LIMITS}
-    best = {"points": -math.inf, "xi": []}
-    for d, m, f in product(range(3, 6), range(2, 6), range(1, 4)):
-        if 1 + d + m + f != 11 or len(by_position["DEF"]) < d or len(by_position["MID"]) < m or len(by_position["FWD"]) < f:
-            continue
-        xi = by_position["GKP"][:1] + by_position["DEF"][:d] + by_position["MID"][:m] + by_position["FWD"][:f]
-        total = sum(points.get(i, 0) for i in xi) + (multiplier - 1) * max(points.get(i, 0) for i in xi)
-        if total > best["points"]:
-            best = {"points": total, "xi": xi, "formation": f"{d}-{m}-{f}"}
-    return best
+def _option_points(option: dict, position: dict[int, str], points: dict[int, int], minutes: dict[int, int],
+                   multiplier: int, bench_boost: bool, free_transfers: int | None) -> dict:
+    """Realised points of one option the brief had before the deadline (roll or an alternative)."""
+    known = {**position, **{int(k): v for k, v in (option.get("positions") or {}).items()}}
+    out = lineup_points(option["starters"], option["bench"], option.get("captain"), option.get("vice"),
+                        known, points, minutes, multiplier, bench_boost)
+    hit = hit_cost(option.get("transfers", 0), free_transfers)
+    return {"kind": option.get("kind"), "transfers": option.get("transfers", 0),
+            "moves": [f"{m['player_out']} -> {m['player_in']}" for m in option.get("moves", [])],
+            "predicted_horizon_gain": option.get("horizon_gain"),
+            "predicted_next_gameweek_gain": option.get("next_gameweek_gain"),
+            "gross": out["points"], "hit_cost": hit, "net": None if hit is None else out["points"] - hit}
 
 
 def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) -> dict | None:
-    """The recommendation's points against hindsight. Player ids are the brief's."""
+    """The recommendation's points, its hit cost and net, the options it rejected, and hindsight.
+
+    Returns None when the brief holds no lineup, and a dict with status
+    "unavailable" when it is not a legitimate recommendation (blocked by its own
+    checks, or a Wildcard or Free Hit whose squad the brief does not hold).
+    Hindsight figures (best XI, best captain) are labelled as such; the options
+    compared for transfer regret are only those the brief had before the deadline.
+    """
     champ = brief.get("steps", {}).get("champion", {})
     starters = [p["player_id"] for p in champ.get("starters", [])]
     bench = [p["player_id"] for p in champ.get("bench", [])]
     if len(starters) != 11 or len(bench) != 4:
         return None
+    if brief.get("status") == "blocked":
+        return {"status": "unavailable", "reason": "the brief was blocked by its own checks"}
+    chips = set(champ.get("chips") or {})
+    squad_chip = sorted(chips & set(SQUAD_CHIPS))
+    if squad_chip:
+        return {"status": "unavailable",
+                "reason": f"the brief recommends {squad_chip[0].replace('_', ' ')} but does not hold that chip's squad"}
+    multiplier = 3 if "triple_captain" in chips else 2
+    bench_boost = "bench_boost" in chips
     position = {p["player_id"]: p["position"] for p in champ["starters"] + champ["bench"]}
-    multiplier = 3 if "triple_captain" in (champ.get("chips") or {}) else 2
+    names = {p["player_id"]: p["player"] for p in champ["starters"] + champ["bench"]}
     captain = (champ.get("captain") or {}).get("player_id")
     vice = (champ.get("vice_captain") or {}).get("player_id")
-    recommended = lineup_points(starters, bench, captain, vice, position, points, minutes, multiplier)
-    hindsight = best_xi(starters + bench, position, points, multiplier)
-    names = {p["player_id"]: p["player"] for p in champ["starters"] + champ["bench"]}
-    best_captain = max(starters + bench, key=lambda i: points.get(i, 0))
+    free = champ.get("free_transfers")
+    recommended = lineup_points(starters, bench, captain, vice, position, points, minutes, multiplier, bench_boost)
+    hit = hit_cost(champ.get("transfers", 0), free)
+    net = None if hit is None else recommended["points"] - hit
+    hindsight = best_xi(starters + bench, position, points, multiplier, bench_boost)
+    best_in_xi = max(recommended["xi"], key=lambda i: points.get(i, 0))     # captaincy regret: the XI fielded
+    best_captain = max(starters + bench, key=lambda i: points.get(i, 0))  # hindsight: anyone in the 15
+    armband_points = points.get(recommended["armband"], 0) if recommended["armband"] is not None else 0
+    options = [_option_points(o, position, points, minutes, multiplier, bench_boost, free)
+               for o in [champ.get("roll")] + list(champ.get("alternatives") or [])
+               if o and o.get("starters") and o.get("bench")]
+    scored = [o for o in options if o["net"] is not None]
+    best_option = max(scored, key=lambda o: o["net"], default=None)
     return {
-        "recommended_points": recommended["points"],
+        "status": "scored",
+        "recommended_points": recommended["points"],          # gross: before any transfer cost
+        "recommended_hit_cost": hit,
+        "recommended_net_points": net,
         "hindsight_points": hindsight["points"],
-        "regret": hindsight["points"] - recommended["points"],
+        "regret": hindsight["points"] - recommended["points"],  # lineup regret, same 15, hindsight
+        "captain_regret": (multiplier - 1) * (points.get(best_in_xi, 0) - armband_points),
+        "transfer_regret": (None if net is None or best_option is None else max(0, best_option["net"] - net)),
         "captain": names.get(captain), "captain_points": points.get(captain, 0),
+        "armband": names.get(recommended["armband"]),
         "best_captain": names.get(best_captain), "best_captain_points": points.get(best_captain, 0),
+        "best_captain_in_xi": names.get(best_in_xi),
+        "chips": sorted(chips),
+        "chip_hindsight": {
+            "triple_captain": {"recommended": "triple_captain" in chips, "extra_points": armband_points},
+            "bench_boost": {"recommended": bench_boost,
+                            "bench_points": sum(points.get(i, 0) for i in bench) if bench_boost else recommended["bench_points"]},
+        },
         "moves": champ.get("moves", []),
+        "options_before_deadline": options,
+        "options_note": ("Roll and alternatives as the brief had them before the deadline."
+                         if options else "This brief did not store its alternatives' lineups (saved before 6 Dec 2026)."),
         "autosubs": [names[i] for i in recommended["xi"] if i not in starters],
         "hindsight_formation": hindsight.get("formation"),
     }
 
 
 def score_decisions(conn, season: str) -> list[dict]:
-    """Score the last brief saved before each finished gameweek's deadline."""
+    """Score, for each finished gameweek, the last valid brief saved before its deadline.
+
+    Briefs blocked by their own checks are skipped in favour of an earlier valid
+    one; with none, the gameweek is stored as unavailable, not scored. The
+    manager's points are stored gross, with the transfer cost and the net.
+    """
     from fpl_nexus.advisor.context import get_team_id
     from fpl_nexus.advisor.gameweeks import COMPLETED
 
     rows = conn.execute(
-        f"""select distinct on (b.gameweek) b.gameweek, b.generated_at, b.brief
+        f"""select b.gameweek, b.generated_at, b.brief
             from gameweek_briefs b join gameweeks g on g.season = b.season and g.id = b.gameweek
-            where b.season = %s and b.generated_at <= g.deadline_time and {COMPLETED}
+            where b.season = %s and b.generated_at < g.deadline_time and {COMPLETED}
             order by b.gameweek, b.generated_at desc""", (season,)).fetchall()
+    by_week: dict[int, list] = {}
+    for gameweek, generated_at, brief in rows:
+        by_week.setdefault(gameweek, []).append((generated_at, brief))
     try:
         team_id = get_team_id(conn)
     except Exception:  # noqa: BLE001 - without a team the decision still scores
         team_id = None
     scored = []
-    for gameweek, generated_at, brief in rows:
+    for gameweek, briefs in sorted(by_week.items()):
         stats = conn.execute(
             """select player_id, sum(total_points), sum(minutes) from player_gameweek_stats
                where season = %s and gameweek = %s group by player_id""", (season, gameweek)).fetchall()
         points = {r[0]: int(r[1]) for r in stats}
         minutes = {r[0]: int(r[2]) for r in stats}
-        result = score_brief(brief, points, minutes)
+        result, generated_at, skipped = None, None, []
+        for when, brief in briefs:                      # latest first
+            attempt = score_brief(brief, points, minutes)
+            if attempt is not None and attempt["status"] == "scored":
+                result, generated_at = attempt, when
+                break
+            skipped.append({"generated_at": str(when),
+                            "reason": attempt["reason"] if attempt else "no lineup in the brief"})
         if result is None:
-            continue
+            result, generated_at = {"status": "unavailable", "reason": "no valid brief before the deadline"}, None
+        result["skipped_briefs"] = skipped
         actual = conn.execute(
             """select points, event_transfers_cost from manager_gameweek_history
                where team_id = %s and season = %s and gameweek = %s""", (team_id, season, gameweek)).fetchone() if team_id else None
-        result["actual_points"] = None if actual is None else actual[0]
+        result["actual_points"] = None if actual is None else actual[0]          # FPL's gameweek points are gross
         result["actual_hit_cost"] = None if actual is None else actual[1]
+        result["actual_net_points"] = None if actual is None else actual[0] - (actual[1] or 0)
         conn.execute(
             """insert into decision_scores (season, gameweek, brief_generated_at, recommended_points, hindsight_points,
-                   regret, actual_points, details)
-               values (%s, %s, %s, %s, %s, %s, %s, %s)
+                   regret, actual_points, details, status, recommended_hit_cost, recommended_net_points,
+                   actual_hit_cost, actual_net_points, captain_regret, transfer_regret)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                on conflict (season, gameweek) do update set brief_generated_at = excluded.brief_generated_at,
                    recommended_points = excluded.recommended_points, hindsight_points = excluded.hindsight_points,
                    regret = excluded.regret, actual_points = excluded.actual_points, details = excluded.details,
-                   scored_at = now()""",
-            (season, gameweek, generated_at, result["recommended_points"], result["hindsight_points"],
-             result["regret"], result["actual_points"], json.dumps(result, default=str)))
+                   status = excluded.status, recommended_hit_cost = excluded.recommended_hit_cost,
+                   recommended_net_points = excluded.recommended_net_points, actual_hit_cost = excluded.actual_hit_cost,
+                   actual_net_points = excluded.actual_net_points, captain_regret = excluded.captain_regret,
+                   transfer_regret = excluded.transfer_regret, scored_at = now()""",
+            (season, gameweek, generated_at, result.get("recommended_points"), result.get("hindsight_points"),
+             result.get("regret"), result["actual_points"], json.dumps(result, default=str), result["status"],
+             result.get("recommended_hit_cost"), result.get("recommended_net_points"), result["actual_hit_cost"],
+             result["actual_net_points"], result.get("captain_regret"), result.get("transfer_regret")))
         scored.append({"gameweek": gameweek, **result})
     conn.commit()
     return scored

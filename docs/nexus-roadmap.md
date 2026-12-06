@@ -513,11 +513,12 @@ First run (GW15, 6 December 2026):
 Status: **implemented and tested; runs daily in the training workflow.** `python -m fpl_nexus.evaluate.monitor run` (`evaluate/monitor.py`); tables `ledger_scores`, `decision_scores`, `monitor_runs`.
 
 - **Ledger scores:** every source's forecast for each finished gameweek is scored and stored, so the forward test builds up without anyone running a command.
-- **Decision ledger:** the last brief saved before each deadline is scored:
-  - the recommended XI's points, with FPL's automatic substitutions and the captain (or vice-captain) doubled;
-  - the hindsight best XI and captain from the same 15 players;
-  - regret, the gap between the two;
-  - the manager's actual score, when a team is configured.
+- **Decision ledger:** the last *valid* brief saved before each deadline is scored. Blocked briefs are skipped; with no valid brief the gameweek is stored as unavailable. The FPL rules are in `evaluate/team_points.py` (audit V5, 6 Dec 2026). Each scored gameweek records:
+  - the recommended XI's gross points, with automatic substitutions, the armband (vice fallback), Triple Captain and Bench Boost;
+  - the hit cost and the net. A Wildcard or Free Hit brief is unavailable, because the brief does not hold the chip's squad;
+  - the hindsight best XI and captain from the same 15, with the lineup regret and the captaincy regret within the fielded XI;
+  - rolling and each rejected alternative, as the brief had them before the deadline, scored on actual points, and the transfer regret against the best of them. Briefs saved before 6 Dec 2026 lack these lineups;
+  - the manager's actual score, gross and net of hits, when a team is configured.
 - **Health checks,** each `ok`, `warn` or `fail` against fixed thresholds:
   - freshness: ingest (12 h / 36 h), champion predictions (30 h / 72 h), news (12 h / 48 h);
   - data quality: ledger sources present, finished fixtures without a score, finished gameweeks without player stats;
@@ -789,7 +790,7 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |
 | 09 Manager DNA | ◐ | Club rotation profiles on `/nexus/minutes`: XI changes from the previous league match, players used, starters off before 70 minutes, substitutes per match (`models/rotation.py`, `club_rotation`, refreshed daily in CI). Descriptive only, not a model input. Formations and tactical positions are not in the FPL API |
 | 09 Price change predictor | ✅/◐ | Weekly model passed its fixed rule (log loss 0.187 and 0.181 against 0.280 and 0.275 for a transfer threshold; `models/prices.py`, `/nexus/prices`). The nightly version needs the hourly transfer flow collected since 6 Dec 2026 (`player_transfer_flow`) |
-| 09 Counterfactuals, AI debate | ✅ | Counterfactuals: the decision ledger scores the rejected options and the hindsight best XI (regret), and the brief's `--sensitivity` what-ifs rerun the decision without each starter. Debate: `--debate` has a model argue against the recommendation, then answer point by point from the same data; both are stored as opinion and cannot change the decision (`/nexus/decision`) |
+| 09 Counterfactuals, AI debate | ✅ | Counterfactuals: the decision ledger scores rolling, the rejected options (briefs saved from 6 Dec 2026; before that only their moves were stored, audit V5) and the hindsight best XI (regret), and the brief's `--sensitivity` what-ifs rerun the decision without each starter. Debate: `--debate` has a model argue against the recommendation, then answer point by point from the same data; both are stored as opinion and cannot change the decision (`/nexus/decision`) |
 | 09 Self-improving predictor | ✅ | Daily retraining in GitHub Actions and the ledger scoring every finished gameweek |
 | 10 MLOps (free stack): CI/CD, containers, scheduled retraining, database, hosting | ✅ | GitHub Actions, Docker, Supabase, Vercel |
 | 10 Experiment tracking, data-quality suite, monitoring | ✅ | `evaluate/monitor.py` daily in CI: ledger and decision scoring, freshness, data quality, drift (PSI), disagreement and bias, with CI annotations; JSON reports and the experiment table in `docs/model-evaluation.md`; no MLflow; the append-only `experiment_log` (every fixed-rule run records itself; `/nexus/accuracy`) |
