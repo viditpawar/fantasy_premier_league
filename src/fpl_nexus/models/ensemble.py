@@ -125,14 +125,15 @@ def with_components(conn, learned_data: dict, rebuild: bool = False, log=print) 
 
     Returns the Nexus forecast frame per season.
     """
-    from fpl_nexus.evaluate.backtest import cached, nexus_forecasts
+    from fpl_nexus.evaluate.backtest import cached, fingerprint, nexus_forecasts
 
     frames = {}
     for season in sorted(learned_data):
         if season < FIRST_SEASON or not learned_data[season]["examples"]:
             continue
         weeks = {e["gameweek"] for e in learned_data[season]["examples"]}
-        part = cached("nexus", season, weeks, lambda s=season: (nexus_forecasts(conn, s), None), rebuild, log)
+        part = cached("nexus", season, weeks, lambda s=season: (nexus_forecasts(conn, s), None), rebuild, log,
+                      fingerprint=fingerprint("nexus", season, conn=conn))
         attach(learned_data[season]["examples"], part["frame"])
         frames[season] = part["frame"]
     return frames
@@ -156,7 +157,8 @@ def select(conn, log=print) -> dict:
     for season in TUNING_SEASONS:
         weeks = {e["gameweek"] for e in learned_data[season]["examples"]}
         learned_part = backtest.cached("learned", season, weeks,
-                                       lambda s=season: backtest.learned_forecasts(learned_data, s), log=log)
+                                       lambda s=season: backtest.learned_forecasts(learned_data, s), log=log,
+                                       fingerprint=backtest.fingerprint("learned", season, learned_data=learned_data))
         table = backtest.season_table(learned_data[season], frames[season], learned_part["frame"])
         for config in CONFIGS:
             log(f"{season}: {config['name']} walk-forward...")

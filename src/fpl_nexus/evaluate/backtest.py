@@ -39,6 +39,7 @@ only rebuilds a season with newly finished gameweeks.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -518,17 +519,105 @@ def promotion(seasons: dict, pooled_part: dict) -> dict:
 # --- running -----------------------------------------------------------------
 
 
-def cached(kind: str, season: str, weeks: set[int], build, rebuild: bool = False, log=print) -> dict:
-    """{"frame", "config"} for one source and season, rebuilt when missing or short of `weeks`."""
+# --- cache validity (audit V4) ---------------------------------------------------------------------------
+# A cached walk-forward frame is reused only if it was built from the same code,
+# the same data and the same settings. Bump a version when the forecast
+# function itself changes in a way the files below do not show.
+FORECAST_VERSIONS = {"learned": 1, "nexus": 1, "ensemble": 1}
+CODE_FILES = {
+    "learned": ("advisor/learned.py", "advisor/features.py"),
+    "nexus": ("models/components.py", "models/players.py", "models/match.py", "models/nexus.py", "models/scoring.py"),
+    "ensemble": ("models/ensemble.py", "advisor/learned.py", "advisor/features.py", "models/components.py",
+                 "models/players.py", "models/match.py", "models/nexus.py", "models/scoring.py"),
+}
+_digests: dict[tuple, tuple[object, str]] = {}   # key -> (the object hashed, digest); ids can be reused
+
+
+def code_hash(base: str) -> str:
+    """The source files a kind of forecast depends on (line endings normalised)."""
+    root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    for name in CODE_FILES[base]:
+        digest.update(name.encode())
+        digest.update((root / name).read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()[:16]
+
+
+def learned_digest(learned_data: dict, season: str) -> str:
+    """The learned examples of `season` and every earlier season (Nexus columns `nx_*` excluded)."""
+    key = ("learned", id(learned_data), season)
+    if key not in _digests or _digests[key][0] is not learned_data:
+        digest = hashlib.sha256()
+        for name in sorted(s for s in learned_data if s <= season):
+            examples = sorted(learned_data[name]["examples"], key=lambda e: (e["gameweek"], e["player_code"]))
+            for example in examples:
+                digest.update(repr(sorted((k, v) for k, v in example.items() if not k.startswith("nx_"))).encode())
+        _digests[key] = (learned_data, digest.hexdigest()[:16])
+    return _digests[key][1]
+
+
+def results_digest(conn, season: str) -> str:
+    """Finished gameweeks' stats, fixtures, odds and deadlines for `season` and every earlier season.
+
+    Only finished gameweeks count, so live points during a gameweek and odds for
+    coming fixtures do not invalidate walk-forward frames of past gameweeks.
+    """
+    key = ("results", id(conn), season)
+    if key not in _digests or _digests[key][0] is not conn:
+        queries = (
+            """select s.season, count(*), sum(s.total_points), sum(s.minutes), sum(coalesce(s.expected_goals, 0)),
+                      sum(coalesce(s.starts, 0)), sum(coalesce(s.bonus, 0))
+               from player_gameweek_stats s join gameweeks g on g.season = s.season and g.id = s.gameweek
+               where s.season <= %s and g.finished group by s.season order by s.season""",
+            """select f.season, count(*), sum(f.team_h_score), sum(f.team_a_score), max(f.kickoff_time)
+               from fixtures f join gameweeks g on g.season = f.season and g.id = f.gameweek
+               where f.season <= %s and g.finished group by f.season order by f.season""",
+            """select o.season, count(*), sum(o.home_goals), sum(o.away_goals), max(o.collected_at)
+               from fixture_odds o join fixtures f on f.season = o.season and f.id = o.fixture_id
+               join gameweeks g on g.season = f.season and g.id = f.gameweek
+               where o.season <= %s and g.finished group by o.season order by o.season""",
+            """select season, count(*), max(deadline_time) from gameweeks where season <= %s and finished
+               group by season order by season""",
+        )
+        digest = hashlib.sha256()
+        for query in queries:
+            digest.update(repr(conn.execute(query, (season,)).fetchall()).encode())
+        _digests[key] = (conn, digest.hexdigest()[:16])
+    return _digests[key][1]
+
+
+def fingerprint(kind: str, season: str, *, conn=None, learned_data: dict | None = None,
+                config: dict | None = None) -> str:
+    """What a cached frame of this kind and season must have been built from to be reused."""
+    base = kind.split("-")[0]
+    parts = [kind, str(FORECAST_VERSIONS[base]), code_hash(base)]
+    if base in ("learned", "ensemble"):
+        parts.append(learned_digest(learned_data, season))
+    if base in ("nexus", "ensemble"):
+        parts.append(results_digest(conn, season))
+    if config is not None:
+        parts.append(json.dumps(config, sort_keys=True, default=str))
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:24]
+
+
+def cached(kind: str, season: str, weeks: set[int], build, rebuild: bool = False, log=print, *,
+           fingerprint: str) -> dict:
+    """{"frame", "config"} for one source and season.
+
+    Rebuilt when missing, short of `weeks`, or built from different code, data
+    or settings (its stored fingerprint differs).
+    """
     path = Path(MODEL_DIR) / CACHE.format(season=season, kind=kind)
     if path.exists() and not rebuild:
         value = pd.read_pickle(path)
-        if set(value["frame"]["gameweek"].unique()) >= weeks:
+        if value.get("fingerprint") == fingerprint and set(value["frame"]["gameweek"].unique()) >= weeks:
             return value
+        if value.get("fingerprint") != fingerprint:
+            log(f"{season}: cached {kind} forecasts were built from other code, data or settings; rebuilding")
     started = time.time()
     log(f"{season}: building {kind} forecasts...")
     frame, config = build()
-    value = {"frame": frame, "config": config}
+    value = {"frame": frame, "config": config, "fingerprint": fingerprint}
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.to_pickle(value, path)
     log(f"{season}: {kind} built in {time.time() - started:.0f} s")
@@ -549,14 +638,16 @@ def load_tables(conn, learned_data: dict, seasons: list[str], rebuild: bool = Fa
     tables, configs = {}, {}
     for season in seasons:
         weeks = {e["gameweek"] for e in learned_data[season]["examples"]}
-        nexus_part = cached("nexus", season, weeks, lambda s=season: (nexus_forecasts(conn, s), None), rebuild, log)
+        nexus_part = cached("nexus", season, weeks, lambda s=season: (nexus_forecasts(conn, s), None), rebuild, log,
+                            fingerprint=fingerprint("nexus", season, conn=conn))
         learned_part = cached("learned", season, weeks, lambda s=season: learned_forecasts(learned_data, s),
-                              rebuild, log)
+                              rebuild, log, fingerprint=fingerprint("learned", season, learned_data=learned_data))
         extra = ()
         if config and season in frames:
             ensemble_part = cached(f"ensemble-{config['name']}", season, weeks,
                                    lambda s=season: (ensemble.walk_forward(learned_data, s, config), config["name"]),
-                                   rebuild, log)
+                                   rebuild, log, fingerprint=fingerprint(f"ensemble-{config['name']}", season, conn=conn,
+                                                                         learned_data=learned_data, config=config))
             extra = (ensemble_part["frame"],)
         tables[season] = season_table(learned_data[season], nexus_part["frame"], learned_part["frame"], extra)
         configs[season] = learned_part["config"]
