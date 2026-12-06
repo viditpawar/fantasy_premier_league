@@ -14,6 +14,7 @@ import { SectionHeader } from "@/components/ui/SectionHeader";
 import { Hero } from "@/components/ui/Hero";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { IconArrowLeft, IconTrophy } from "@/components/icons";
+import { getRivalSwings } from "@/lib/nexus-queries";
 
 export const dynamic = "force-dynamic";
 
@@ -46,9 +47,13 @@ export default async function LeagueDetailPage(props: PageProps<"/leagues/[id]">
   const league = leagues.find((l) => l.leagueId === leagueId);
   if (!league) notFound();
 
-  const rivals = await getLeagueRivals(sb, leagueId, season, teamId, league.leagueName).catch(
-    () => null,
-  );
+  const [rivals, swings] = await Promise.all([
+    getLeagueRivals(sb, leagueId, season, teamId, league.leagueName).catch(() => null),
+    getRivalSwings(sb, season, leagueId, teamId).catch(() => null),
+  ]);
+  const byNet = swings ? [...swings.rows].filter((r) => Math.abs(r.net) >= 0.1).sort((a, b) => b.net - a.net) : [];
+  const swingRows = [...byNet.filter((r) => r.net > 0).slice(0, 6), ...byNet.filter((r) => r.net < 0).slice(-6)];
+  const captains = swings ? [...swings.rows].filter((r) => r.captained > 0).sort((a, b) => b.captained - a.captained).slice(0, 4) : [];
 
   return (
     <main className="animate-fade-in mx-auto w-full max-w-3xl px-4 py-6">
@@ -142,6 +147,43 @@ export default async function LeagueDetailPage(props: PageProps<"/leagues/[id]">
                 )}
               </div>
             </div>
+          )}
+
+          {swings && swingRows.length > 0 && (
+            <section className="mb-6">
+              <SectionHeader title={`Rival swings, GW${swings.gameweek}`} hint={`${swings.rivals} rivals`} />
+              <div className="card px-4 py-3">
+                <p className="mb-2 text-xs text-fg-muted">
+                  Your picks against your rivals&apos; for GW{swings.gameweek}, taken from their public teams after the deadline.
+                  Swing is your multiplier minus their average (effective ownership): at +1 you gain a point on the
+                  league for every point he scores; at −1 you lose one. The six largest each way.
+                  {captains.length > 0 && <> Their captains: {captains.map((c) => `${c.player.player} ${Math.round(c.captained)}%`).join(", ")}.</>}
+                </p>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-sm">
+                    <caption className="sr-only">Players whose points move you most against this league</caption>
+                    <thead>
+                      <tr className="border-b border-border text-[10px] uppercase tracking-wide text-fg-subtle">
+                        <th className="px-2 py-2 text-left">Player</th>
+                        <th className="px-2 py-2 text-right">Rivals&apos; EO</th>
+                        <th className="px-2 py-2 text-right">You</th>
+                        <th className="px-2 py-2 text-right">Swing</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {swingRows.map((r) => (
+                        <tr key={r.player.playerCode} className="border-b border-border/60">
+                          <td className="px-2 py-1.5 text-left"><Link href={`/players/${r.player.playerCode}`} className="font-medium hover:underline">{r.player.player}</Link> <span className="text-xs text-fg-subtle">{r.player.team}</span></td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{Math.round(r.eo)}%</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums">{r.benched ? "Bench" : r.mine === 0 ? "-" : r.mine === 1 ? "XI" : r.mine === 2 ? "C" : "TC"}</td>
+                          <td className={`px-2 py-1.5 text-right font-semibold tabular-nums ${r.net > 0 ? "text-good" : "text-critical"}`}>{r.net > 0 ? "+" : "−"}{Math.abs(r.net).toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           )}
 
           <SectionHeader title="Standings" hint="Tap a column to sort" />

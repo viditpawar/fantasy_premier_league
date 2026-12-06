@@ -36,7 +36,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | LLM | Codex (ChatGPT) team-news scout: schema-checked, sourced, can only lower availability | Tested, used manually | `advisor/news.py` |
 | Advice | Rules checks, evidence check, ban risk, dossier, elite benchmark, differential strategy | Tested, promoted | `advisor/` |
 | Web | 24 pages including the Nexus decision, projections, match odds, minutes, profiles, news and accuracy pages | Tested (68 web tests) | `web/` |
-| Decision pipeline | Gameweek brief: freshness, champion, challengers, market, news, minutes and verification; optional critique stored as opinion | Tested | `agents/brief.py`, `gameweek_briefs` |
+| Decision pipeline | Gameweek brief: freshness, champion, challengers, market, news, minutes and verification; optional critique stored as opinion; optional sensitivity what-ifs (injury and rotation per starter) | Tested | `agents/brief.py`, `agents/sensitivity.py`, `gameweek_briefs` |
 | News | RSS and FPL status collection, Ollama extraction with code checks, credibility, pgvector retrieval, `ask` with citations | Tested; in shadow, not a model input | `news/` |
 | Monitoring | Ledger scoring, decision ledger with regret, freshness, data-quality, drift, disagreement and bias checks; CI annotations | Tested; runs daily in CI | `evaluate/monitor.py` |
 | Ops | GitHub Actions ingest, train and checks; Docker; Supabase; Vercel; Grafana | In production | `.github/workflows/`, `Dockerfile` |
@@ -51,7 +51,7 @@ Every capability carries one status from this ladder. Nothing moves up the ladde
 | Explainability | SHAP for the champion and the shadow ensemble, Nexus parts per player; global importance; disagreement in the brief; similar players and unusual finishing (`models/profiles.py`) | Whether finishing gaps close is untested (too few flags at the half-season) |
 | Decision ledger | `gameweek_briefs` holds each deadline's forecasts, plan and rejected options; `decision_scores` scores it after the gameweek (points with automatic substitutions, hindsight best XI, regret, the manager's actual points) | The user's actual transfers are read from FPL's public picks only when a team ID is configured; first scores after GW15 |
 | Experiment tracking | JSON reports per run, results recorded in the roadmap | A single append-only experiment log |
-| Mini-league and rank | League standings, top-50 benchmark; top-10k effective ownership after each deadline and rank odds as reports (`advisor/field.py`) | A pre-deadline EO estimate that passes validation (last week's picks failed, D3); rival simulation |
+| Mini-league and rank | League standings, top-50 benchmark; top-10k effective ownership after each deadline and rank odds as reports; mini-league rival swings after each deadline, exact (`advisor/field.py`, `/leagues/[id]`) | A pre-deadline EO estimate that passes validation (last week's picks failed, D3); simulated rank odds against a mini-league |
 
 ## 3. Missing
 

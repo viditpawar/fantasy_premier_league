@@ -64,7 +64,7 @@ The interface includes light and dark appearances, responsive desktop/mobile nav
 | `/nexus/accuracy` | The prediction ledger's scoreboard: every source's forecast against the points scored |
 | `/dashboard` | Detailed season analytics and CSV export |
 | `/leagues` | Your classic and head-to-head leagues |
-| `/leagues/[id]` | Classic league standings and rival gaps |
+| `/leagues/[id]` | Classic league standings, rival gaps, and rival swings: your picks against your rivals' after each deadline |
 | `/settings` | Appearance, connection status, data freshness and shortcuts |
 
 **Keyboard:** `Ctrl + K` / `⌘ + K` searches pages and players. `Esc` closes search and player panels. Inputs, filters and lineup controls work without dragging.
@@ -314,6 +314,8 @@ The report includes what the top 50 managers of the overall league own and capta
 
 A wider field, the effective ownership (EO) of 500 managers sampled from the overall top 10,000, comes from `python -m fpl_nexus.advisor.field sample --gameweek N`, and `field odds` sets the latest brief's XI against it. Only totals are cached, never manager ids. Estimating the coming deadline's EO from the last one's picks failed its validation (D3 in `docs/nexus-roadmap.md`: off by 23.8 points against a bound of 5), so neither is used in advice.
 
+For your own mini-leagues there is nothing to estimate once a deadline has passed: `python -m fpl_nexus.advisor.field league` reads your rivals' public picks for that gameweek. It covers every rival in leagues of up to 50 stored members, and the 10 places either side of you in bigger ones. Only per-player totals are stored, and the ingest workflow refreshes them. `/leagues/[id]` shows the players whose points move you most against the league.
+
 ### Team news (optional)
 
 The points model ignores press conferences and line-ups, and FPL's flags lag behind them. A reviewed news file closes that gap. `advisor.news` asks a locally installed Codex CLI (ChatGPT with web search), which can take 10–20 minutes. You can also write the file by hand.
@@ -385,7 +387,7 @@ One run gathers the champion's recommendation (transfers, XI, captain, chips) an
 - start chances;
 - a legality check.
 
-Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+Only the champion decides. The other steps raise flags, and a failed legality check blocks the brief. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
 
 ### Differential strategy (optional)
 

@@ -414,6 +414,21 @@ CREATE TABLE IF NOT EXISTS club_finishing (
     PRIMARY KEY (season, team_id)
 );
 
+-- Mini-league rivals' effective ownership for a gameweek whose deadline has
+-- passed (exact: picks are public then). Totals only, no rival ids.
+CREATE TABLE IF NOT EXISTS league_rival_eo (
+    season TEXT NOT NULL,
+    league_id INT NOT NULL,
+    gameweek INT NOT NULL,
+    player_code INT NOT NULL,
+    eo NUMERIC NOT NULL,
+    owned NUMERIC NOT NULL,
+    captained NUMERIC NOT NULL,
+    rivals INT NOT NULL,
+    computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, league_id, gameweek, player_code)
+);
+
 -- Verdicts of fixed historical checks, so pages word their claims by them.
 CREATE TABLE IF NOT EXISTS analysis_checks (
     name TEXT PRIMARY KEY,
@@ -536,7 +551,7 @@ BEGIN
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
             'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
-            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks'])
+            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -545,7 +560,7 @@ BEGIN
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
             match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
-            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks TO anon;
+            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo TO anon;
     END IF;
 END $$;
 

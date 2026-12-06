@@ -83,7 +83,7 @@ The captain shortlist considers all 15 owned players and marks candidates on the
 | `/fixtures` | Calendar-based fixture ticker and club detail |
 | `/planner` | Five-week transfer bundles, actual selling values, rollover and hit costs |
 | `/transfers` | Saved validated advisor output, per-alternative lineups and freshness notices |
-| `/leagues` and `/leagues/[id]` | League summaries, standings and rival gaps |
+| `/leagues` and `/leagues/[id]` | League summaries, standings, rival gaps and rival swings (`league_rival_eo`: rivals' effective ownership after each deadline against your picks) |
 | `/settings` | Appearance, connection information, freshness, workspace backup/restore and shortcuts |
 
 `Ctrl/⌘ + K` opens page/player search. Escape closes search or player panels. The mobile menu reaches every route; frequent destinations also appear in the bottom navigation. Focus states, reduced motion and print styles are included.

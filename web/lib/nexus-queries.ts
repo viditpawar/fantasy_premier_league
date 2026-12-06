@@ -433,6 +433,55 @@ export async function getPlayerProfile(sb: SupabaseClient, season: string, playe
   return row ? toProfile(row as Record<string, unknown>, new Map(players.map((player) => [player.playerCode, player]))) : null;
 }
 
+// --- Mini-league rivals ------------------------------------------------------------------------------------------
+
+export interface RivalSwing {
+  player: PlayerSeasonRow;
+  eo: number;
+  owned: number;
+  captained: number;
+  mine: number;
+  /** In your 15 but on the bench (multiplier 0). */
+  benched: boolean;
+  /** Your multiplier minus the rivals' average, in points per point he scores. */
+  net: number;
+}
+
+/** Rivals' effective ownership in one league for the latest stored gameweek, against your own picks. */
+export async function getRivalSwings(sb: SupabaseClient, season: string, leagueId: number, teamId: number): Promise<{
+  gameweek: number; rivals: number; rows: RivalSwing[]; computedAt: string;
+} | null> {
+  const { data: latest } = await sb.from("league_rival_eo").select("gameweek, rivals, computed_at")
+    .eq("season", season).eq("league_id", leagueId).order("gameweek", { ascending: false }).limit(1).maybeSingle();
+  if (!latest) return null;
+  const [{ data: rows }, { data: picks }, players] = await Promise.all([
+    sb.from("league_rival_eo").select("player_code, eo, owned, captained").eq("season", season).eq("league_id", leagueId).eq("gameweek", latest.gameweek),
+    // manager_picks keys players by FPL id (its player_code column is not filled).
+    sb.from("manager_picks").select("player_id, multiplier").eq("team_id", teamId).eq("season", season).eq("gameweek", latest.gameweek),
+    getPlayers(sb, season),
+  ]);
+  const byCode = new Map(players.map((player) => [player.playerCode, player]));
+  const codeById = new Map(players.map((player) => [player.playerId, player.playerCode]));
+  const mine = new Map((picks ?? []).flatMap((pick) => {
+    const code = codeById.get(pick.player_id as number);
+    return code == null ? [] : [[code, Number(pick.multiplier ?? 0)] as [number, number]];
+  }));
+  const codes = new Set([...(rows ?? []).map((row) => row.player_code as number), ...mine.keys()]);
+  const eoByCode = new Map((rows ?? []).map((row) => [row.player_code as number, row]));
+  return {
+    gameweek: latest.gameweek, rivals: latest.rivals, computedAt: latest.computed_at,
+    rows: [...codes].flatMap((code) => {
+      const player = byCode.get(code);
+      if (!player) return [];
+      const row = eoByCode.get(code);
+      const eo = num(row?.eo) ?? 0;
+      const own = mine.get(code) ?? 0;
+      return [{ player, eo, owned: num(row?.owned) ?? 0, captained: num(row?.captained) ?? 0, mine: own,
+        benched: mine.has(code) && own === 0, net: own - eo / 100 }];
+    }),
+  };
+}
+
 // --- News ----------------------------------------------------------------------------------------------------
 
 export interface NewsHeadline {

@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Gameweek decision" };
 
 const ORDER = ["freshness", "champion", "challengers", "market", "news", "minutes", "verify"];
+const WHAT_IF_ORDER = ["misses_week", "out_long", "rotation"] as const;
+const WHAT_IF_LABELS: Record<(typeof WHAT_IF_ORDER)[number], string> = { misses_week: "Misses the week", out_long: "Out long-term", rotation: "Rotation risk" };
+interface WhatIfRow { player: string; scenario: string; loss?: number; changes?: string[] }
 const STATUS_TEXT: Record<string, string> = { ready: "Ready", check: "Check first", blocked: "Blocked" };
 
 interface ChampionStep extends BriefStep {
@@ -47,6 +50,9 @@ export default async function DecisionPage() {
   const champ = (brief.steps.champion ?? { status: "error", summary: "No decision" }) as ChampionStep;
   const flagged = ORDER.filter((name) => ["warn", "fail", "error"].includes(brief.steps[name]?.status ?? ""));
   const challengers = (brief.steps.challengers?.players as ChallengerRow[] | undefined) ?? [];
+  const whatIfs = ((brief.steps.sensitivity?.scenarios as WhatIfRow[] | undefined) ?? []).filter((row) => typeof row.loss === "number");
+  const whatIfPlayers = [...new Set(whatIfs.map((row) => row.player))]
+    .sort((a, b) => Math.max(...whatIfs.filter((r) => r.player === b).map((r) => r.loss ?? 0)) - Math.max(...whatIfs.filter((r) => r.player === a).map((r) => r.loss ?? 0)));
   const sources = ((brief.steps.challengers?.sources as string[] | undefined) ?? []);
   const deadline = new Date(brief.deadline);
   const lines = ["GKP", "DEF", "MID", "FWD"].map((position) => (champ.starters ?? []).filter((p) => p.position === position));
@@ -118,6 +124,22 @@ export default async function DecisionPage() {
         <thead><tr><th>Moves</th><th className="num">Transfers</th><th className="num">Gain, {champ.horizon ?? 4} GWs</th></tr></thead>
         <tbody>{champ.alternatives!.map((alt, index) => <tr key={index}><td>{alt.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ")}</td><td className="num">{alt.transfers}</td><td className="num">+{points(alt.horizon_gain, 2)}</td></tr>)}</tbody>
       </table></div>
+    </section>}
+
+    {whatIfs.length > 0 && <section className="nx-section" id="what-if">
+      <div className="nx-section-head"><div><span className="section-label">SENSITIVITY</span><h2>What if a starter drops out?</h2><p>Each starter put through three what-ifs, each re-running the full decision: misses GW{brief.gameweek} only, out long-term, or rotation risk (60% of normal output). The number is the predicted GW{brief.gameweek} points lost after the best response; the line under it is that response.</p></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">Predicted points lost and the best response when each starter drops out</caption>
+        <thead><tr><th>Starter</th>{WHAT_IF_ORDER.map((key) => <th key={key}>{WHAT_IF_LABELS[key]}</th>)}</tr></thead>
+        <tbody>{whatIfPlayers.map((name) => <tr key={name}>
+          <td><strong>{name}</strong></td>
+          {WHAT_IF_ORDER.map((key) => {
+            const row = whatIfs.find((r) => r.player === name && r.scenario === key);
+            return <td key={key} style={{ minWidth: "10.5rem", whiteSpace: "normal", verticalAlign: "top" }}>{row && row.loss != null ? <><span className="nx-points">{row.loss > 0 ? "−" : row.loss < 0 ? "+" : ""}{points(Math.abs(row.loss), 1)}</span><small className="block text-xs text-fg-muted">{row.changes?.length ? row.changes.join("; ") : "no change"}</small></> : "-"}</td>;
+          })}
+        </tr>)}</tbody>
+      </table></div>
+      <p className="workspace-footnote mt-3">{String(brief.steps.sensitivity?.summary ?? "")} The responses follow the current model&apos;s own rules; a bench player stepping in often makes a transfer not worth it.</p>
     </section>}
 
     {brief.critique && <section className="nx-section">

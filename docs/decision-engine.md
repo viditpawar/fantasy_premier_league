@@ -6,6 +6,7 @@ How a gameweek recommendation is made, checked and stored. Status: **implemented
 python -m fpl_nexus.agents brief --state current-state.json             # print the brief
 python -m fpl_nexus.agents brief --state current-state.json --save      # store it (website: /nexus/decision)
 python -m fpl_nexus.agents brief --state current-state.json --critique  # add a model's critique (opinion only)
+python -m fpl_nexus.agents brief --state current-state.json --sensitivity  # what-ifs for every starter (~3 min)
 ```
 
 Nothing in the engine logs in to FPL or makes a transfer. The brief is advice to act on by hand.
@@ -68,6 +69,19 @@ The same rules as the advisor, applied without a chat model:
 - name risks the checks missed.
 
 The critique is stored beside the brief, labelled opinion. It never changes the recommendation. A brief without a critique is complete.
+
+## Sensitivity (optional)
+
+The blueprint asks how injuries or rotation affect decisions. `--sensitivity` (`agents/sensitivity.py`) puts each starter in the recommended XI through three what-ifs:
+- misses the coming gameweek;
+- out across the planning horizon;
+- rotation risk, at 60% of normal output across the horizon.
+
+Each what-if is applied the way checked team news would be. The item is marked with a reserved `.invalid` link and never enters the news store. The champion's full decision then runs again. The step stores, for each what-if:
+- the changed recommendation (moves, captain, new starters);
+- the predicted points for the coming gameweek lost after that best response.
+
+It reports what the champion would do; it does not change the saved recommendation. On the website it is the "What if a starter drops out?" table at `/nexus/decision`.
 
 ## Storage
 

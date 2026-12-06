@@ -15,9 +15,16 @@ started, 2 captained, 3 on a Triple Captain, in percent.
 The rule and validation are in docs/nexus-roadmap.md (D3). A report, not a
 model input.
 
+**Mini-league rivals:** after a deadline, rivals' picks are public, so their
+EO for that gameweek is exact, not estimated. For each classic league whose
+stored standings include the manager, the rivals are every other stored member
+(leagues of up to LEAGUE_FULL) or those within LEAGUE_WINDOW places. Only
+totals per player are stored (`league_rival_eo`).
+
     python -m fpl_nexus.advisor.field validate --gameweek 14   # estimate GW14 from GW13, same managers
     python -m fpl_nexus.advisor.field sample --gameweek 14     # the field's EO for one gameweek (cached)
     python -m fpl_nexus.advisor.field odds                     # the latest brief's XI against the field
+    python -m fpl_nexus.advisor.field league                   # mini-league rivals' EO for the last deadline
 """
 
 from __future__ import annotations
@@ -40,6 +47,8 @@ PAGE = 50
 PAUSE = 0.12
 VALIDATION_MIN_EO = 10.0
 VALIDATION_MAE = 5.0
+LEAGUE_FULL = 50
+LEAGUE_WINDOW = 10
 
 
 def _get(call, *args, tries: int = 5):
@@ -164,6 +173,56 @@ def score(before: dict, now: dict) -> dict:
                 "largest_misses": [{"player": p, "estimate": round(b, 1), "actual": round(a, 1)} for p, b, a in misses[:8]]}}
 
 
+def league_rivals(conn, season: str, team_id: int) -> dict[int, list[int]]:
+    """Per classic league whose stored standings include the manager, the rivals' entry ids."""
+    out = {}
+    leagues = conn.execute("""select league_id from manager_leagues
+                              where team_id = %s and season = %s and league_type = 'classic'""",
+                           (team_id, season)).fetchall()
+    for (league_id,) in leagues:
+        rows = conn.execute("select entry_team_id, rank from league_standings where season = %s and league_id = %s",
+                            (season, league_id)).fetchall()
+        mine = next((rank for entry, rank in rows if entry == team_id), None)
+        if mine is None:
+            continue
+        rivals = [entry for entry, rank in rows
+                  if entry != team_id and (len(rows) <= LEAGUE_FULL or abs(rank - mine) <= LEAGUE_WINDOW)]
+        if rivals:
+            out[int(league_id)] = rivals
+    return out
+
+
+def captain_share(picks: list[dict]) -> dict[int, float]:
+    """Percent of managers captaining each player (multiplier 2 or 3)."""
+    managers = len(picks)
+    counts = Counter(e for m in picks for e, multiplier in m["multipliers"].items() if multiplier >= 2)
+    return {int(e): round(100 * n / managers, 1) for e, n in counts.items()} if managers else {}
+
+
+def league_eo(conn, client, season: str, gameweek: int) -> dict[int, int]:
+    """Store each qualifying league's rival EO for `gameweek`; returns rivals counted per league."""
+    from .context import get_team_id
+
+    codes = dict(conn.execute("select id, code from players where season = %s", (season,)).fetchall())
+    done = {}
+    for league_id, rivals in league_rivals(conn, season, get_team_id(conn)).items():
+        picks = picks_for(client, rivals, gameweek)
+        if not picks:
+            continue
+        result, captains = effective_ownership(picks), captain_share(picks)
+        conn.execute("delete from league_rival_eo where season = %s and league_id = %s and gameweek = %s",
+                     (season, league_id, gameweek))
+        for element, eo in result["eo"].items():
+            if element in codes:
+                conn.execute(
+                    """insert into league_rival_eo (season, league_id, gameweek, player_code, eo, owned, captained, rivals)
+                       values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (season, league_id, gameweek, codes[element], eo, result["owned"][element],
+                     captains.get(element, 0.0), result["managers"]))
+        done[league_id] = result["managers"]
+    return done
+
+
 def rank_odds(points: np.ndarray, ids: list[int], lineup: dict[int, int], eo: dict[int, float]) -> dict:
     """A lineup's simulated points against the field's EO-weighted points.
 
@@ -220,6 +279,8 @@ def main() -> None:
         command = sub.add_parser(name)
         command.add_argument("--gameweek", type=int, required=True)
         command.add_argument("--size", type=int, default=SIZE)
+    league = sub.add_parser("league")
+    league.add_argument("--gameweek", type=int, help="default: the last deadline")
     odds = sub.add_parser("odds")
     odds.add_argument("--from-gameweek", type=int, help="field picks to use (default: the last deadline)")
     args = parser.parse_args()
@@ -239,6 +300,14 @@ def main() -> None:
     from fpl_nexus.db.connection import get_connection
 
     with get_connection() as conn:
+        if args.command == "league":
+            season = current_season()
+            gameweek = args.gameweek or conn.execute(
+                "select max(id) from gameweeks where season = %s and deadline_time < now()", (season,)).fetchone()[0]
+            done = league_eo(conn, client, season, gameweek)
+            conn.commit()
+            print(f"  [league EO] GW{gameweek}: {sum(done.values())} rivals in {len(done)} league(s)")
+            return
         last = args.from_gameweek or conn.execute(
             "select max(id) from gameweeks where season = %s and deadline_time < now()", (current_season(),)).fetchone()[0]
         sampled = field(client, last)

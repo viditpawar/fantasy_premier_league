@@ -3,6 +3,7 @@
     python -m fpl_nexus.agents brief --state current-state.json            # print the brief
     python -m fpl_nexus.agents brief --state current-state.json --save     # also store it for the website
     python -m fpl_nexus.agents brief --state current-state.json --critique # add a model's critique (opinion only)
+    python -m fpl_nexus.agents brief --state current-state.json --sensitivity  # what-ifs for every starter (~3 min)
 
 The brief is advice. Nothing here logs in to FPL or makes a transfer.
 """
@@ -74,6 +75,8 @@ def main() -> None:
     brief_cmd.add_argument("--save", action="store_true", help="store the brief for the website")
     brief_cmd.add_argument("--critique", action="store_true", help="add a model's critique (opinion only)")
     brief_cmd.add_argument("--json", action="store_true", help="print the brief as JSON")
+    brief_cmd.add_argument("--sensitivity", action="store_true",
+                           help="run every starter through the injury and rotation what-ifs")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -83,7 +86,7 @@ def main() -> None:
 
     state = json.loads(Path(args.state).read_text(encoding="utf-8-sig")) if args.state else None
     with get_connection() as conn:
-        brief = build_brief(conn, state)
+        brief = build_brief(conn, state, sensitivity=args.sensitivity)
         if args.critique and brief.get("gameweek"):
             brief["critique"] = critique(brief)
         if args.save and brief.get("gameweek"):

@@ -566,6 +566,7 @@ What matters for rank is not a player's points but the points of the managers ar
   - captaincy moved: the most-captained player's EO fell from 168 to 119, and a forward's rose from 25 to 122.
 
   So last week's picks do not estimate the coming EO well enough, and neither the EO estimate nor the rank odds built on it are used in advice. The commands stay as reports. A better estimator (transfer flow, captaincy odds, chip timing) would need its own rule, fixed before it is checked.
+- **Mini-league rivals (no estimate):** after a deadline, rivals' picks are public, so `field league` stores their exact EO for that gameweek (`league_rival_eo`, totals only). `/leagues/[id]` shows each player's swing: your multiplier minus theirs.
 
 ## Haul and bonus calibration (D5; plan fixed 6 December 2026, before any run)
 
@@ -684,11 +685,11 @@ Every section of the blueprint, mapped to what exists. ✅ built and validated, 
 | 03 Keep point estimate, distribution, minutes, availability and model version | ✅ | Prediction ledger, `nexus_outlook` |
 | 04 LLMs for news extraction, RAG with pgvector, source logging | ✅ (shadow) | Ollama extraction with code checks, pgvector embeddings, hybrid retrieval, `ask` with checked citations (`news/`) |
 | 05 Multi-agent system with a supervisor and verification | ✅ | `python -m fpl_nexus.agents brief`: freshness, champion, challengers, market, news, minutes and verification steps; an optional model critique stored as opinion (`docs/decision-engine.md`) |
-| 06 Monte Carlo, risk and scenario analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans |
+| 06 Monte Carlo, risk, scenario and sensitivity analysis | ✅ | `simulate/` (10,000 correlated gameweeks), safe/balanced/aggressive plans; the brief's `--sensitivity` what-ifs (each starter missing a week, out long-term or rotated, through the champion's full decision; `agents/sensitivity.py`) |
 | 06 SHAP explanations, clustering, anomaly detection | ✅ | TreeSHAP for the champion and the shadow ensemble, and Nexus scoring parts, per player on player pages and `/nexus/accuracy` (`evaluate/explain.py`); similar players (k-means and nearest neighbours, checked against price neighbours) and unusual finishing (Poisson tails) on `/nexus/profiles` (`models/profiles.py`) |
 | 07 MILP squad optimization: budget, positions, club limit, captain, free transfers, hits, chips, 1-6 weeks | ✅ | `optimize/` with an independent legality replay |
 | 08 Dashboards: my team, player explorer, transfer planner, captaincy, fixtures, differentials, chips, model performance, live gameweek | ✅ | Next.js site (`/squad`, `/players`, `/planner`, `/lab`, `/fixtures`, `/transfers`, `/nexus/accuracy`, `/live`) |
-| 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief); `/leagues` shows standings; the assistant is the `news ask` command, not a web page |
+| 08 Dashboards: injury and rotation page, mini-league analytics, AI assistant | ◐ | `/nexus/minutes` (start chances and club rotation), `/nexus/news` (injuries and news), `/nexus/decision` (the brief and what-ifs); `/leagues/[id]` shows standings, rival gaps and rival swings (rivals' picks after each deadline); the assistant is the `news ask` command, not a web page: answering on the site would need a hosted model, and free hosting cannot run one |
 | 09 Rotation intelligence (start / sub / no appearance) | ✅ | Nexus minutes model; calibrated on held-out seasons |
 | 09 Rank gain, differentials | ◐ | Differential strategy and ownership tilt; top-10k effective ownership and rank odds (`advisor/field.py`, D3), whose pre-deadline estimate failed validation and is not used |
 | 09 News credibility | ✅ (shadow) | Independent sources weighted by reliability; FPL decides; contradictions flagged (`news/extract.py`) |

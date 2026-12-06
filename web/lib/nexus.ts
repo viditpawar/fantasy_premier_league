@@ -156,6 +156,7 @@ export const STEP_LABELS: Record<string, string> = {
   news: "Team news",
   minutes: "Start chances",
   verify: "Verification",
+  sensitivity: "What if",
 };
 
 /** How settled a player's place is, from the start model's chance of starting. */

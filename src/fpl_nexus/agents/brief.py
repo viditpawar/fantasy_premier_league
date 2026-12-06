@@ -28,6 +28,7 @@ from fpl_nexus.advisor.model import TRANSFER_TIE_MARGIN, week_score
 from fpl_nexus.advisor.rules import available, validate_lineup, validate_squad
 
 STEPS = ("freshness", "champion", "challengers", "market", "news", "minutes", "verify")
+SENSITIVITY_SCENARIOS = ("misses_week", "out_long", "rotation")
 CHALLENGERS = ("nexus", "ensemble", "fpl-ep")
 # A challenger disagrees when its forecast differs from the champion's by this many points.
 DISAGREEMENT_POINTS = 1.5
@@ -433,8 +434,13 @@ def _players(conn, season: str) -> dict[int, dict]:
                    "now_cost": r[8]} for r in rows}
 
 
-def build_brief(conn, state: dict | None = None, now: datetime | None = None, log=print) -> dict:
-    """Run every step; return the brief. Never raises for a failing step."""
+def build_brief(conn, state: dict | None = None, now: datetime | None = None, log=print,
+                sensitivity: bool = False) -> dict:
+    """Run every step; return the brief. Never raises for a failing step.
+
+    With `sensitivity`, every starter also goes through the what-ifs in
+    `agents/sensitivity.py` (about three minutes).
+    """
     from fpl_nexus.advisor.context import build_context
 
     now = now or datetime.now(UTC)
@@ -476,6 +482,10 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     run("news", news, conn, season, chosen, incoming)
     run("minutes", minutes, conn, season, target, chosen)
     run("verify", verify, context, chosen, now)
+    if sensitivity:
+        from .sensitivity import what_if
+
+        run("sensitivity", what_if, conn, state, chosen, players, now, tuple(SENSITIVITY_SCENARIOS), log)
     # Internal working parts are not part of the stored brief.
     chosen.pop("squad", None)
     chosen.pop("lineup", None)
