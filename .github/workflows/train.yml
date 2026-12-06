@@ -73,6 +73,11 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.models.ensemble predict --save
+      - name: Publish start chances (shadow, for the website)
+        continue-on-error: true
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m fpl_nexus.models.starts publish
       - name: Publish Nexus simulated outlook (shadow, for the website)
         continue-on-error: true
         env:

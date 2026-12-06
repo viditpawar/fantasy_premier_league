@@ -369,6 +369,24 @@ CREATE TABLE IF NOT EXISTS nexus_outlook (
     PRIMARY KEY (season, gameweek, player_code)
 );
 
+-- Start chances for the open gameweek (FPL Nexus start model, shadow): start,
+-- substitute appearance and no appearance, before team news. Replaced on
+-- every publish.
+CREATE TABLE IF NOT EXISTS nexus_minutes (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    player_code INT NOT NULL,
+    model TEXT NOT NULL,
+    p_start NUMERIC NOT NULL,
+    p_sub NUMERIC NOT NULL,
+    p_none NUMERIC NOT NULL,
+    p60_start NUMERIC NOT NULL,
+    minutes_start NUMERIC NOT NULL,
+    expected_minutes NUMERIC NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (season, gameweek, player_code)
+);
+
 -- Public read-only access for the frontend (Supabase anon key). The ingest
 -- job connects as the table owner, which bypasses RLS, so this only
 -- restricts anonymous/frontend access, never the pipeline itself. Only
@@ -384,7 +402,7 @@ BEGIN
             'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
             'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
-            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots'])
+            'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -392,7 +410,7 @@ BEGIN
         END LOOP;
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
-            match_forecasts, nexus_outlook, fixture_odds, player_snapshots TO anon;
+            match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes TO anon;
     END IF;
 END $$;
 

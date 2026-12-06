@@ -429,6 +429,35 @@ The blueprint lists market-implied probabilities as a data source. Bookmaker pri
 
   This season (GW1-13), the ensemble's top five is 4.93 against learned's 4.44; in 2025-26 it is 4.39 against 4.54. The odds are the first new information to move the top of the ranking. The 2025-26 gap remains, so the ledger's live weeks decide next.
 
+## Start model (plan fixed 6 December 2026, before any run)
+
+The phase 2 minutes classifier predicts 0, 1-59 and 60+ minutes, and treats 60+ as "a starter". The start model predicts what actually happens:
+- the chance of starting, of coming off the bench, and of not appearing;
+- the chance of 60+ minutes given a start, and given a substitute appearance;
+- expected minutes given each.
+
+The minutes classes follow from these.
+
+- **Labels:** FPL's `starts` (2022-23 GW16 onwards). Before that, 60+ minutes stands in, as in the existing features.
+- **Inputs and settings:** the classifier's own inputs and gradient-boosting settings, copied. Nothing is tuned.
+- **Test:** refit every four gameweeks at the block's first deadline, for both models, on 2024-25 (tuning season), 2025-26 (held out) and this season.
+- **Rule:**
+  - The start model's start chances are published as a shadow output if their calibration error is below 0.02 in every season.
+  - It replaces the classifier inside Nexus's points only if its 0/1-59/60+ log loss is lower by at least 0.002 in both 2024-25 and 2025-26. Otherwise Nexus's points stay unchanged, so the phase 5 results stand.
+- **Result (6 December 2026,** `python -m fpl_nexus.models.starts evaluate`**, 2 minutes):** the start chances are published; the classifier stays inside Nexus's points.
+
+  | Season | 0/1-59/60+ log loss (classifier / start model) | Start Brier (model / reading 60+ as a start) | Start calibration error | Minutes given a start, MAE |
+  | --- | --- | --- | --- | --- |
+  | 2024-25 | 0.4983 / 0.4983 | 0.0850 / 0.0859 | 0.006 | 7.9 |
+  | 2025-26 | 0.4481 / 0.4480 | 0.0768 / 0.0777 | 0.005 | 7.7 |
+  | 2026-27 | 0.5482 / 0.5484 | 0.0912 / 0.0919 | 0.010 | 7.8 |
+
+  - The minutes classes are no better (gain 0.0000-0.0001), because the classifier already reads recent starts.
+  - What is new: separate start and bench chances, 60+ given a start (calibration error 0.015-0.018), and minutes given each.
+  - `python -m fpl_nexus.models.starts publish` writes the open gameweek's chances to `nexus_minutes` for the website (daily in the training workflow).
+  - Team news is not an input yet; FPL's chance of playing is shown beside the chances.
+
+
 ## Blueprint coverage (December 2026)
 
 Every section of the blueprint, mapped to what exists. ✅ built and validated, ◐ partly built, ✗ not built yet. Paid services are replaced by free equivalents (see "Free stack").

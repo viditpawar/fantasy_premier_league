@@ -51,6 +51,7 @@ A different rule may be adopted only if it is written here first, with its reaso
 | 6 Dec | Nexus ensemble (3 settings) | 2023-25 | Chose ensemble-smoother; test top five 4.40 against 4.51 | No switch |
 | 6 Dec | Bookmaker odds in the match model (weights 0-1) | 2022-25 | Weight 0.75; 2025-26 goals log loss 1.449 → 1.435 | Kept (shadow) |
 | 6 Dec | Backtest with odds | – | Ensemble top five 4.512 against 4.514; replay 2,765 against 2,688 | No switch (fails by 0.002) |
+| 6 Dec | Start model (start, bench, none; 60+ given a start) | Copied settings | Minutes log loss equal to the classifier; start calibration error 0.005-0.010 | Start chances published (shadow); classifier kept in Nexus |
 
 ## Experiment tracking
 
