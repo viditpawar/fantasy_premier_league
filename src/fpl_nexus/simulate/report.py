@@ -216,8 +216,9 @@ def live(conn, sims: int = LIVE_SIMS, seed: int = 0, availability: bool = True) 
     table["availability"] = pd.Series(chance, index=params.index).groupby(level=0).min().reindex(labels)
     opponents = _opponents(inputs.entries)
     table["fixture"] = [opponents.get(label, "") for label in labels]
+    played, _ = per_row(result["minutes"].astype(np.int32), params.index.to_numpy())
     return {"season": state["season"], "target": state["target"], "trained_through": state["trained_through"],
-            "table": table, "points": totals, "labels": labels, "params": params}
+            "table": table, "points": totals, "labels": labels, "params": params, "minutes": played}
 
 
 def _opponents(entries: pd.DataFrame) -> dict:

@@ -316,9 +316,11 @@ It also flags anything that needs attention before advice is given.
 
 The report includes what the top 50 managers of the overall league own and captain in the latest gameweek whose deadline has passed, along with their chips, transfers and hits. This snapshot is cached under `data/elite/`. Players owned by at least half of the elite but at most 25% of all managers are listed as **elite-backed differentials** and added to the report automatically. This is a reporting signal, not a model input.
 
-A wider field, the effective ownership (EO) of 500 managers sampled from the overall top 10,000, comes from `python -m fpl_nexus.advisor.field sample --gameweek N`, and `field odds` sets the latest brief's XI against it. Only totals are cached, never manager ids. Estimating the coming deadline's EO from the last one's picks failed its validation (D3 in `docs/nexus-roadmap.md`: off by 23.8 points against a bound of 5), so neither is used in advice.
+A wider field, the effective ownership (EO) of 500 managers sampled from the overall top 10,000, comes from `python -m fpl_nexus.advisor.field sample --gameweek N`, and `field odds` sets the latest brief's XI against it. Only totals are cached, never manager ids. Estimating the coming deadline's EO from the last one's picks failed its validation (D3 in `docs/nexus-roadmap.md`: off by 23.8 points against a bound of 5), so neither is used in advice. To give a future EO model data, `field record` stores each deadline's sample once, at least an hour after the deadline, in the append-only `field_samples` and `field_eo` tables (per-player EO, ownership and captaincy share, and chips; no manager ids). The training pipeline runs it as an optional stage.
 
 For your own mini-leagues there is nothing to estimate once a deadline has passed: `python -m fpl_nexus.advisor.field league` reads your rivals' public picks for that gameweek. It covers every rival in leagues of up to 50 stored members, and the 10 places either side of you in bigger ones. Only per-player totals are stored, and the ingest workflow refreshes them. `/leagues/[id]` shows the players whose points move you most against the league.
+
+A simulation of the chance of beating each rival (`python -m fpl_nexus.advisor.minileague`, local only) failed its fixed rule on GW2-14 in both modes (audit R6 in `docs/nexus-roadmap.md`), so it shows nothing.
 
 ### Team news (optional)
 

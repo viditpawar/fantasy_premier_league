@@ -661,6 +661,19 @@ The brief asks for mini-league predictions that simulate whole rival squads on c
 - **Measures, GW2-14 of this season:** the Brier score of P(beat), and calibration in five bins of width 0.2 (bins with at least 30 pairs).
 - **A mode passes only if** its Brier score is lower than the baseline's on the same pairs, and every qualifying bin's observed rate is within 0.10 of its mean predicted chance.
 - **Use if passed:** `python -m fpl_nexus.advisor.minileague` shows the chance of beating each rival for a planned team, on this computer only. It is personal strategy, so it is written to no database table and no web page (audit V7). A failed mode is not shown.
+- **Result (7 December 2026): both modes failed.** GW2-14, 34 rivals, 2,000 draws; rivals repeated last week's captain 82.4% of the time. A tie counts half; "observed" is the share of pairs the manager won.
+
+  | Mode | Pairs | Brier | Baseline Brier | 0.2-0.4 | 0.4-0.6 | 0.6-0.8 | 0.8-1.0 |
+  | --- | ---: | ---: | ---: | --- | --- | --- | --- |
+  | After the deadline | 440 | 0.2044 | 0.2050 | 70: 0.323 → 0.293 | **180: 0.497 → 0.603** | 127: 0.693 → 0.693 | 55: 0.869 → 0.845 |
+  | Before the deadline | 427 | 0.2171 | 0.2157 | 45: 0.336 → 0.378 | **197: 0.497 → 0.609** | 129: 0.684 → 0.678 | 48: 0.863 → 0.792 |
+
+  Each bin shows pairs, then mean predicted chance → observed rate. The 0.0-0.2 bin had 8 pairs in each mode, too few to count.
+  - **After the deadline:** the simulation beat the baseline by 0.0006, but pairs it called even went the manager's way 60% of the time (more than 0.10 off). Failed on calibration.
+  - **Before the deadline:** worse than the independent normal baseline, and off in the same bin. Failed on both counts.
+  - **Reading:** simulating shared players and matches adds almost nothing over two independent normals here. The miss in the middle bin is one-sided (the manager won more near-even pairs than predicted), but pairs are not independent: every pair in a gameweek shares the manager's score, so the 180 pairs come from 13 gameweeks. It may be a few good weeks rather than a bias, and 13 weeks cannot separate the two. Nothing was tuned or rerun after the result.
+  - **What changes:** nothing is shown. `minileague outlook` refuses while the stored validation has failed. Its results stay in `data/private` (not in git). Rerunning the same rule once at least 13 more gameweeks have been played would be a new, separate test.
+- **Effective-ownership data (from 7 December 2026).** The field's EO estimate (D3) failed, and an EO model needs observations. `python -m fpl_nexus.advisor.field record` now stores each deadline's top-10k sample once, at least an hour after the deadline: `field_samples` and `field_eo` (500 managers; per player EO, ownership and captaincy share; chips; no manager ids; append-only, migration tested on an isolated Postgres before production). It is an optional stage of the training pipeline. GW14 was the first gameweek recorded. Nothing reads these tables for advice yet; a model built on them would need its own fixed rule.
 
 ## Position-aware line-up sampling (audit R7; plan fixed 6 December 2026, before the candidate's run)
 

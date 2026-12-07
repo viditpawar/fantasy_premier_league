@@ -86,6 +86,8 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Simulator line-ups: position-ordered blocks (audit R7) | none (fixed design; tested on unseen 2022-23 and 2023-24) | Distance 0.530 → 0.323 and 0.440 → 0.243; impossible draws unchanged; coverage 80.52% → 80.49% and 79.92% → 79.76%, blank and haul errors slightly smaller | Adopted in the simulator (forecasts unchanged) |
 | 6 Dec | Optimizer horizon and hits (audit R3) | 2023-25 | Chose horizon 6, no hits (4,931, within 1% of the best: 4,971 with one hit); test 2,822 against D1's 2,869 (−47, 95% −213 to +102) | D1's setting stays (horizon 4, no hits); shadow |
 | 6 Dec | Premium-player diagnosis (audit R2) | none (diagnosis) | £10m+ rows, 2025-26 / this season: learned bias −0.03 / +0.04, nexus +0.59 / +0.50; nailed starters who played 60: learned −0.62 / −0.28; Nexus bonus too high in all five seasons (0.05 to 0.36 a match) | Diagnosis only, nothing changed; the premium bonus prior goes to a fixed-rule test on 2022-25 |
+| 7 Dec | Mini-league simulation after the deadline (audit R6) | none (fixed design) | GW2-14, 440 pairs: Brier 0.2044 vs independent normal 0.2050; bin 0.4-0.6 predicted 0.497, observed 0.603 (180 pairs); other qualifying bins within 0.03 | Failed (calibration): not shown |
+| 7 Dec | Mini-league simulation before the deadline (audit R6) | none (fixed design) | GW2-14, 427 pairs: Brier 0.2171 vs independent normal 0.2157; bin 0.4-0.6 predicted 0.497, observed 0.609 (197 pairs) | Failed: not shown |
 
 ## Experiment tracking
 

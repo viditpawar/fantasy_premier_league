@@ -25,6 +25,13 @@ totals per player are stored (`league_rival_eo`).
     python -m fpl_nexus.advisor.field sample --gameweek 14     # the field's EO for one gameweek (cached)
     python -m fpl_nexus.advisor.field odds                     # the latest brief's XI against the field
     python -m fpl_nexus.advisor.field league                   # mini-league rivals' EO for the last deadline
+    python -m fpl_nexus.advisor.field record                   # keep the field's EO for the last deadline (once)
+
+**Recorded field (audit R6):** `record` stores each deadline's field totals in
+`field_samples` and `field_eo` (append-only, no manager ids), once per
+deadline and at least RECORD_DELAY_HOURS after it (FPL's picks endpoint is
+unavailable for a while after a deadline). They are training data for an
+effective-ownership model; nothing reads them for advice yet.
 """
 
 from __future__ import annotations
@@ -48,6 +55,7 @@ PAUSE = 0.12
 VALIDATION_MIN_EO = 10.0
 VALIDATION_MAE = 5.0
 LEAGUE_FULL = 50
+RECORD_DELAY_HOURS = 1
 LEAGUE_WINDOW = 10
 
 
@@ -139,6 +147,37 @@ def _store(gameweek: int, size: int, result: dict) -> None:
     path.write_text(json.dumps({"gameweek": gameweek, "rank_limit": RANK_LIMIT, **result,
                                 "eo": {str(k): v for k, v in result["eo"].items()},
                                 "owned": {str(k): v for k, v in result["owned"].items()}}, indent=1), encoding="utf-8")
+
+
+def record(conn, client, season: str, gameweek: int, now, size: int = SIZE, seed: int = 0, log=print) -> dict:
+    """Sample the field's picks for `gameweek` and store the totals, unless already recorded or too early."""
+    from datetime import timedelta
+
+    from fpl_nexus.advisor.gameweeks import LATEST_COMPLETED
+
+    if conn.execute("select 1 from field_samples where season = %s and gameweek = %s", (season, gameweek)).fetchone():
+        return {"gameweek": gameweek, "recorded": False, "reason": "already recorded"}
+    deadline = conn.execute("select deadline_time from gameweeks where season = %s and id = %s",
+                            (season, gameweek)).fetchone()
+    if deadline is None or now < deadline[0] + timedelta(hours=RECORD_DELAY_HOURS):
+        return {"gameweek": gameweek, "recorded": False, "reason": "too soon after the deadline"}
+    picks = picks_for(client, sample_entries(client, RANK_LIMIT, size, seed), gameweek)
+    if not picks:
+        return {"gameweek": gameweek, "recorded": False, "reason": "no picks returned"}
+    totals, captained = effective_ownership(picks), captain_share(picks)
+    codes = dict(conn.execute("select id, code from players where season = %s", (season,)).fetchall())
+    after = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
+    conn.execute("""insert into field_samples (season, gameweek, sampled_at, rank_limit, sample_size, managers,
+                        standings_after, chips) values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                 (season, gameweek, now, RANK_LIMIT, size, totals["managers"], after, json.dumps(totals["chips"])))
+    conn.cursor().executemany(
+        """insert into field_eo (season, gameweek, sampled_at, player_id, player_code, eo, owned, captained)
+           values (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        [(season, gameweek, now, element, codes.get(element), eo, totals["owned"].get(element, 0.0),
+          captained.get(element, 0.0)) for element, eo in totals["eo"].items()])
+    _store(gameweek, size, totals)
+    log(f"  [field] GW{gameweek}: {totals['managers']} managers, {len(totals['eo'])} players recorded")
+    return {"gameweek": gameweek, "recorded": True, "managers": totals["managers"], "players": len(totals["eo"])}
 
 
 def validate(client, gameweek: int, size: int = SIZE, seed: int = 0) -> dict:
@@ -279,6 +318,8 @@ def main() -> None:
         command = sub.add_parser(name)
         command.add_argument("--gameweek", type=int, required=True)
         command.add_argument("--size", type=int, default=SIZE)
+    record_parser = sub.add_parser("record")
+    record_parser.add_argument("--gameweek", type=int, help="default: the last deadline that has passed")
     league = sub.add_parser("league")
     league.add_argument("--gameweek", type=int, help="default: the last deadline")
     odds = sub.add_parser("odds")
@@ -293,10 +334,10 @@ def main() -> None:
         result = validate(client, args.gameweek, args.size)
         print(json.dumps(result, indent=2))
         from fpl_nexus.db.connection import get_connection
-        from fpl_nexus.evaluate.experiments import record
+        from fpl_nexus.evaluate.experiments import record as log_experiment
 
         with get_connection() as conn:
-            record(conn, f"Top-10k EO for GW{args.gameweek} from the previous deadline's picks (D3)",
+            log_experiment(conn, f"Top-10k EO for GW{args.gameweek} from the previous deadline's picks (D3)",
                    f"MAE {result['mae']} over {result['players']} players (bound {VALIDATION_MAE})",
                    "Passed" if result["passed"] else "Failed", detail=result)
             conn.commit()
@@ -309,6 +350,16 @@ def main() -> None:
     from fpl_nexus.db.connection import get_connection
 
     with get_connection() as conn:
+        if args.command == "record":
+            from datetime import UTC, datetime
+
+            season, now = current_season(), datetime.now(UTC)
+            gameweek = args.gameweek or conn.execute(
+                "select max(id) from gameweeks where season = %s and deadline_time < now()", (season,)).fetchone()[0]
+            result = record(conn, client, season, gameweek, now)
+            conn.commit()
+            print(json.dumps(result))
+            return
         if args.command == "league":
             season = current_season()
             gameweek = args.gameweek or conn.execute(

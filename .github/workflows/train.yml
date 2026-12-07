@@ -48,7 +48,7 @@ jobs:
       # publish is mandatory: if it fails, the job fails and the stages that
       # need it are skipped. The others (odds, news, shadow forecasts for the
       # ledger, start chances, rotation, prices, profiles, explanations,
-      # outlook, monitoring) are optional: a failure shows as a warning
+      # outlook, the field's EO, monitoring) are optional: a failure shows as a warning
       # annotation and the run is recorded as degraded, never silently green.
       # `python -m fpl_nexus.pipeline show` lists the latest runs.
       - name: Train, evaluate, publish and record (pipeline)

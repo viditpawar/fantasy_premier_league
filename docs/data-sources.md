@@ -9,6 +9,7 @@ Every source is free. Each entry says what it gives, whether it is deadline-safe
 - **Endpoints:** `bootstrap-static` (players, clubs, gameweeks, prices, ownership, status, news, chance of playing, penalty and set-piece order), `fixtures`, `element-summary`, `event/{gw}/live`, `entry/{id}`, `leagues-classic`.
 - **Deadline safety:** values are current only. Per-gameweek history (points, minutes, starts, xG, xA, xGC, defensive contribution) is final once the gameweek ends. Status, news and set-piece order are overwritten, so they are kept in `player_snapshots` from 6 December 2026: a row whenever any of them changes.
 - **Used for:** everything. Ingested by `fpl_nexus.ingest.live` (scheduled, plus by hand before advice).
+- **Manager picks (`entry/{id}/event/{gw}/picks`):** read after a deadline only, so they are what was locked. The top-10k field sample (500 managers) is kept as per-player totals in `field_samples` and `field_eo` (append-only, from GW14 of 2026-27; no manager ids), mini-league rivals as totals in `league_rival_eo`, and the local mini-league test's raw picks only under the git-ignored `data/private/`.
 - **Limits:** unofficial use of a public API; no published rate limit. The client sends a generic user agent and spaces requests. The manager picks endpoint returns 503 for about 30 minutes after a deadline.
 
 ### Historical archive (vaastav/Fantasy-Premier-League on GitHub)

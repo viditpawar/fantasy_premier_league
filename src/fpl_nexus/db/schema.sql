@@ -939,11 +939,39 @@ CREATE TABLE IF NOT EXISTS club_coaches (
     PRIMARY KEY (season, club_code, observed_at)
 );
 
+-- The top-10k field's picks after each deadline (audit R6, advisor/field.py
+-- `record`): totals per player from a random sample of managers, never manager
+-- ids. Kept as training data for an effective-ownership model. A sample is
+-- taken once per deadline; `standings_after` is the last completed gameweek
+-- when the standings were read, so the cohort's timing is known.
+CREATE TABLE IF NOT EXISTS field_samples (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    sampled_at TIMESTAMPTZ NOT NULL,
+    rank_limit INT NOT NULL,
+    sample_size INT NOT NULL,
+    managers INT NOT NULL,
+    standings_after INT,
+    chips JSONB NOT NULL DEFAULT '{}',
+    PRIMARY KEY (season, gameweek, sampled_at)
+);
+CREATE TABLE IF NOT EXISTS field_eo (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    sampled_at TIMESTAMPTZ NOT NULL,
+    player_id INT NOT NULL,
+    player_code INT,
+    eo NUMERIC NOT NULL,
+    owned NUMERIC NOT NULL,
+    captained NUMERIC NOT NULL,
+    PRIMARY KEY (season, gameweek, sampled_at, player_id)
+);
+
 DO $$
 DECLARE
     t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches'] LOOP
+    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches', 'field_samples', 'field_eo'] LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %I', t);
         EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I '
                        'FOR EACH ROW EXECUTE FUNCTION forbid_change()', t);
@@ -952,7 +980,7 @@ BEGIN
                        'FOR EACH STATEMENT EXECUTE FUNCTION forbid_change()', t);
     END LOOP;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches'] LOOP
+        FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches', 'field_samples', 'field_eo'] LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);

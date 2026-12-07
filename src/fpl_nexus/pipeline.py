@@ -75,6 +75,8 @@ def train_stages(if_stale: bool) -> list[Stage]:
         Stage("profiles", ("fpl_nexus.models.profiles", "publish"), timeout_minutes=15),
         Stage("explain", ("fpl_nexus.evaluate.explain", "publish"), depends=("champion",)),
         Stage("simulate", ("fpl_nexus.simulate", "publish")),
+        Stage("field_eo", ("fpl_nexus.advisor.field", "record"), retries=1, timeout_minutes=15,
+              note="top-10k EO for the last deadline, once (totals only)"),
         Stage("monitor", ("fpl_nexus.evaluate.monitor", "run"), note="ledger and decision scores, health"),
     ]
 
