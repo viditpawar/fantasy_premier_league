@@ -713,6 +713,15 @@ The brief asks for mini-league predictions that simulate whole rival squads on c
   - **Position-ordered blocks: adopted** as the simulator's line-up sampling (`simulate/engine.py`, `LINEUP_GROUPS = "ordered"`). The distance fell in both unseen seasons, impossible draws were unchanged, and calibration held: coverage moved by 0.03 and 0.16 points, and both rate errors shrank slightly.
   - **Limitations:** midfielder counts fit worse in both unseen seasons (distance 0.117 → 0.183 and 0.092 → 0.136), and in 2022-23 too few draws have no forward past 60 minutes (7.8% against 17.5%); the improvement is in defenders and forwards. The keepers' chances still do not sum to one per club (no keeper past 60 minutes in 2.2% of draws against under 1%), which is untouched.
   - **What changes:** each player's chances, and so every expected-points forecast and the live advice, are unchanged. Simulated ranges, haul and blank chances, the website's simulated outlook and the phase 4 optimizer's re-scoring (shadow) use the new sampler from the next run. Replays recorded earlier (D1, R3) used the previous one.
+- **Keepers (rule fixed 7 December 2026, before the candidate's run).**
+  - **Diagnosis, nothing changed.** Per club-match (single fixtures, 2022-23 to 2024-25), the keepers' 60-minute chances sum to 0.99-1.00 on average, as observed (0.99), but they scatter: 5% to 95% from 0.93 to 1.12. Keepers are sampled apart, so a sum below one leaves no keeper past 60 in that share of draws (2.1-2.8% of club-matches against 0.9-1.1% observed). A sum above one fields two keepers past 60 (1.7-2.4% of draws), which never happens.
+  - **Candidate:** in the simulator's parameters, each club-match's keepers' 60-minute chances are scaled in proportion so that they sum to 0.99, the share of 2022-23 club-matches with a keeper past 60 (0.9911), when they sum to more than 0.5; a lower sum means missing data and is left alone. Each keeper's 1-59 chance is capped so his three chances still sum to one. Outfield players are untouched.
+  - **Seasons:** 2023-24, 2024-25, 2025-26 and this season (walk-forward); 2022-23 set the target and is not a test season.
+  - **Adopted only if all hold:**
+    - the keepers' Brier score for playing 60 minutes (every keeper row in a single gameweek) is lower in each of the four seasons;
+    - the simulator's points calibration on 2025-26 and this season passes the same check as the line-ups: 80% interval coverage moves by no more than 1 point, and the blank and haul rate errors do not grow by more than 0.5 points.
+  - Reported beside the rule: draws with no keeper and with two keepers past 60, which follow from the sums (with this sampling, the chance of no keeper is 1 minus the sum, and of two keepers the sum minus 1).
+  - **Scope:** the simulator only. Nexus's expected points keep the minutes model's chances, so a keeper's simulated mean can differ from his Nexus forecast by the scaling; the size is reported. Applying it to Nexus would need its own test.
 
 ## Realistic optimizer replay (audit R3; plan fixed 6 December 2026, before any run)
 
