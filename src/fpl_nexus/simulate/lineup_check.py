@@ -12,6 +12,8 @@ docs/nexus-roadmap.md ("Position-aware line-up sampling").
     python -m fpl_nexus.simulate.lineup_check 2023-24                    # the current sampler
     python -m fpl_nexus.simulate.lineup_check 2023-24 --groups outfield  # the earlier one
     python -m fpl_nexus.simulate.lineup_check --calibration --groups outfield   # points calibration
+    python -m fpl_nexus.simulate.lineup_check 2024-25 --keepers-check    # keepers: raw against scaled chances
+    python -m fpl_nexus.simulate.lineup_check --calibration --keepers scaled
 """
 
 from __future__ import annotations
@@ -82,11 +84,66 @@ def counts(conn, season: str | None, groups: str, sims: int = SIMS, seed: int = 
             **summarize(np.concatenate(simulated, axis=1), np.array(observed).T)}
 
 
+def keeper_summary(raw: list[np.ndarray], scaled: list[np.ndarray], played: list[np.ndarray]) -> dict:
+    """Keepers per club-match: Brier for 60+ minutes, and no-keeper and two-keeper draws implied by the sums.
+
+    With systematic sampling, a club-match whose keepers' chances sum to s has
+    no keeper past 60 in max(0, 1 - s) of draws and two in max(0, s - 1).
+    """
+    out = {"club_matches": len(raw), "observed_no_keeper": round(float(np.mean([o.sum() == 0 for o in played])), 4)}
+    outcome = np.concatenate(played).astype(float)
+    for name, chances in (("raw", raw), ("scaled", scaled)):
+        flat, sums = np.concatenate(chances), np.array([c.sum() for c in chances])
+        out[name] = {"brier": round(float(np.mean((flat - outcome) ** 2)), 5),
+                     "no_keeper": round(float(np.clip(1 - sums, 0, 1).mean()), 4),
+                     "two_keepers": round(float(np.clip(sums - 1, 0, 1).mean()), 4)}
+    out["mean_change"] = round(float(np.mean(np.abs(np.concatenate(scaled) - np.concatenate(raw)))), 4)
+    return out
+
+
+def keepers(conn, season: str | None, seed: int = 0) -> dict:
+    """The keeper candidate's measures for one season (walk-forward, single gameweeks only)."""
+    from fpl_nexus.models import nexus
+    from fpl_nexus.models.components import Settings
+    from fpl_nexus.simulate import bps as bps_model
+
+    settings = Settings()
+    data = nexus.prepare(conn, settings)
+    seasons = sorted(data.rows["season"].unique())
+    current, holdout = seasons[-1], seasons[-2]
+    season = season or holdout
+    data.fixtures = nexus.fixture_entries(data.rows, nexus.team_rates(data.matches, sorted({season, holdout, current})))
+    target = data.frame[(data.frame["season"] == season) & data.frame.index.isin(data.fixtures.index)]
+    minutes = nexus.minutes_for(data, target, season == current)
+    raw, scaled, played = [], [], []
+    keep = engine.KEEPERS
+    engine.KEEPERS = "raw"
+    try:
+        for inputs in nexus.target_weeks(data, target, minutes, settings):
+            params = engine.parameters(inputs, bps_model.fit(data.rows, inputs.cutoff))
+            labels = params.index.to_numpy()
+            history = data.frame.loc[pd.unique(labels)]
+            single = history.index[history["fixture_count"].to_numpy() == 1]
+            p = params[np.isin(labels, single) & (params["position"].to_numpy() == engine.GKP)]
+            q = engine.scale_keepers(p)
+            minutes_played = history.loc[p.index, "minutes"].to_numpy()
+            for idx in p.groupby(["fixture", "club"]).indices.values():
+                raw.append(p["p_full"].to_numpy()[idx])
+                scaled.append(q["p_full"].to_numpy()[idx])
+                played.append(minutes_played[idx] >= 60)
+    finally:
+        engine.KEEPERS = keep
+    return {"season": season, "target": engine.KEEPER_TOTAL, **keeper_summary(raw, scaled, played)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Simulated against observed line-up counts (audit R7).")
     parser.add_argument("season", nargs="?", help="default: the last finished season")
     parser.add_argument("--groups", choices=("ordered", "outfield", "position"), default=engine.LINEUP_GROUPS)
     parser.add_argument("--calibration", action="store_true", help="run the points calibration with this sampler")
+    parser.add_argument("--keepers", choices=("raw", "scaled"), default=engine.KEEPERS,
+                        help="keepers' 60+ chances for the calibration run")
+    parser.add_argument("--keepers-check", action="store_true", help="keepers' Brier and draws, raw against scaled")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -97,7 +154,11 @@ def main() -> None:
             from fpl_nexus.simulate import report
 
             engine.LINEUP_GROUPS = args.groups
+            engine.KEEPERS = args.keepers
             print(json.dumps(report.evaluate(conn), indent=1, default=str))
+            return
+        if args.keepers_check:
+            print(json.dumps(keepers(conn, args.season), indent=1))
             return
         print(json.dumps(counts(conn, args.season, args.groups), indent=1))
 

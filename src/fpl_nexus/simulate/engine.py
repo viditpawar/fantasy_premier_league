@@ -11,7 +11,8 @@ cards are drawn from the phase 2 rates. Bonus goes 3-2-1 to the top three
 simulated BPS scores in the match (see `bps.py`), ties included.
 
 With no goal share above the pitch's capacity, the simulated means equal
-the phase 2 expected points for every part except bonus.
+the phase 2 expected points for every part except bonus, and except keepers:
+their 60-minute chances are scaled per club-match to sum to 0.99 (KEEPERS).
 """
 
 from __future__ import annotations
@@ -61,7 +62,32 @@ def parameters(inputs, bps: dict) -> pd.DataFrame:
     p["bps_noise"] = np.array([bps.get(int(v), {}).get("noise", 5.0) for v in position])
     for term in bps_model.TERMS:
         p[f"bps_{term}"] = np.array([bps.get(int(v), {}).get("coef", {}).get(term, 0.0) for v in position])
-    return p
+    return scale_keepers(p) if KEEPERS == "scaled" else p
+
+
+# Keepers' 60+ chances per club-match: "scaled" to sum to KEEPER_TOTAL (adopted 7 Dec 2026 under audit R7's keeper
+# rule: lower keeper Brier in 2023-24 to this season, calibration held) or "raw" (the minutes model's, which put
+# two keepers past 60 in about 2% of draws). KEEPER_TOTAL is the share of 2022-23 club-matches with a keeper past
+# 60 minutes (0.9911); sums at or below KEEPER_FLOOR mean missing data and are left alone. Rule and results in
+# docs/nexus-roadmap.md.
+KEEPERS = "scaled"
+KEEPER_TOTAL = 0.99
+KEEPER_FLOOR = 0.5
+
+
+def scale_keepers(p: pd.DataFrame, total: float = KEEPER_TOTAL) -> pd.DataFrame:
+    """Each club-match's keepers' 60+ chances scaled in proportion to sum to `total`; 1-59 chances capped."""
+    rows = np.flatnonzero(p["position"].to_numpy() == GKP)
+    if len(rows) == 0:
+        return p
+    sums = p.iloc[rows].groupby(["fixture", "club"])["p_full"].transform("sum").to_numpy()
+    rows, sums = rows[sums > KEEPER_FLOOR], sums[sums > KEEPER_FLOOR]
+    out = p.copy()
+    full = np.clip(out["p_full"].to_numpy()[rows] * total / sums, 0.0, 1.0)
+    short = np.minimum(out["p_short"].to_numpy()[rows], 1.0 - full)
+    for column, values in (("p_full", full), ("p_short", short), ("p_none", 1.0 - full - short)):
+        out.iloc[rows, out.columns.get_loc(column)] = values
+    return out
 
 
 def systematic(chances: np.ndarray, sims: int, rng: np.random.Generator,

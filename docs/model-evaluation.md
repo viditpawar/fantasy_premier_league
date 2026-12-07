@@ -88,6 +88,7 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | 6 Dec | Premium-player diagnosis (audit R2) | none (diagnosis) | £10m+ rows, 2025-26 / this season: learned bias −0.03 / +0.04, nexus +0.59 / +0.50; nailed starters who played 60: learned −0.62 / −0.28; Nexus bonus too high in all five seasons (0.05 to 0.36 a match) | Diagnosis only, nothing changed; the premium bonus prior goes to a fixed-rule test on 2022-25 |
 | 7 Dec | Mini-league simulation after the deadline (audit R6) | none (fixed design) | GW2-14, 440 pairs: Brier 0.2044 vs independent normal 0.2050; bin 0.4-0.6 predicted 0.497, observed 0.603 (180 pairs); other qualifying bins within 0.03 | Failed (calibration): not shown |
 | 7 Dec | Mini-league simulation before the deadline (audit R6) | none (fixed design) | GW2-14, 427 pairs: Brier 0.2171 vs independent normal 0.2157; bin 0.4-0.6 predicted 0.497, observed 0.609 (197 pairs) | Failed: not shown |
+| 7 Dec | Simulator keepers: 60-minute chances scaled to sum to 0.99 per club-match (audit R7) | none (fixed design; target from 2022-23) | Keeper Brier 0.04242 → 0.04183, 0.04937 → 0.04883, 0.03264 → 0.03217, 0.02205 → 0.02073 (2023-24 to this season); two-keeper draws about 2% → 0; coverage 80.49% → 80.43% and 79.76% → 79.85%, rate errors within 0.01 | Adopted in the simulator (forecasts unchanged) |
 
 ## Experiment tracking
 
