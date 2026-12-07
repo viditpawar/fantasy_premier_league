@@ -106,3 +106,36 @@ The ledger's gameweeks (GW15 onwards) are the only ones no design decision has s
 | Bookmaker odds (Nexus) | Backtest, both seasons | Top five 4.330 → 4.464; replay 2,715 → 2,766 |
 | Bookmaker odds (ensemble) | Backtest, both seasons | Top five 4.404 → 4.512; replay 2,723 → 2,765 |
 | Team news | – | Not measurable yet. Snapshots began on 6 December 2026, and an ablation needs 10 or more gameweeks of stored news |
+
+### Final audit reruns
+
+The fixed match model was rerun against a read-only export of warehouse football data. The results below are goals log loss, with the number of matches using odds in parentheses. The match report is `data/models/match-odds-timing-v2.json`.
+
+| Timing mode | 2025?26 | 2026?27 to date |
+| --- | ---: | ---: |
+| Strict observed, recorded fixture schedule | 1.4491 (0) | 1.4684 (0) |
+| Reconstructed, publisher schedule estimate | 1.4350 (373) | 1.4726 (140) |
+| Conservative reconstruction, estimate plus 24 hours | 1.4498 (10) | 1.4684 (0) |
+| No odds | 1.4491 (0) | 1.4684 (0) |
+
+The strict sample had no eligible observed odds, so its results equal the no-odds baseline. The 2025?26 improvement under estimated timing is sensitive to the timing assumption. The earlier Nexus and ensemble odds figures above also used reconstructed odds. No independently verified odds benefit is established.
+
+The historical price rerun used the frozen gradient boosting settings and historical acceptance rule. On 2024?25 and 2025?26, candidate log loss was 0.18731 and 0.18127 against transfer-threshold loss of 0.27970 and 0.27468. These are match-history targets. The archive exposes match kickoff time and a price value. Its source does not establish a precise timestamp for each price reading at the gameweek deadline. The observed prospective target is the price difference between the last complete same-day observations within two hours before successive deadlines, with the first reading at or after the forecast cutoff. Scoring reports missing observations and sample coverage. The isolated run had no prospective price outcomes. [Archive data dictionary](https://github.com/vaastav/Fantasy-Premier-League/blob/master/DATA_DICTIONARY.md) ? [Premier League price timing](https://www.premierleague.com/en/news/4661030)
+
+#### Deterministic forecast ? optimizer rule
+
+Use the first ten completed gameweeks with same-run immutable learned, Nexus and ensemble forecasts, matched fixture schedules and player prices, equal availability inputs, and a verified pre-deadline squad with known bank, selling prices and free transfers. Each cell receives the same squad and common candidate pool at each deadline. The test scores its first decision with the FPL scoring rules. It uses no chips, no hits and no simulations. It compares the existing single-deadline champion squad solver with the existing advanced balanced solver over up to four gameweeks.
+
+| Cell | Forecast | Optimizer |
+| --- | --- | --- |
+| A | Learned | Champion |
+| B | Learned | Advanced |
+| C | Nexus | Champion |
+| D | Nexus | Advanced |
+| E | Ensemble | Champion |
+| F | Ensemble | Advanced |
+| G | Equal-weight learned and Nexus blend | Advanced |
+
+Report paired net points and gameweek-resampled 95% intervals. B?A, D?C and F?E measure optimizer differences with forecasts fixed. C?A and E?A measure forecast differences with the champion optimizer fixed. D?B, F?B and G?B measure forecast differences with the advanced optimizer fixed. The result cannot promote a model independently of its existing gates. Running `python -m fpl_nexus.evaluate.decision_ablation` on the isolated export returned zero eligible weeks. Risk-aware variants remain pending comparable source-specific distributions.
+
+For squad-changing chips, the next-gameweek bank and free transfers are part of the counterfactual. Free Hit restores the pre-window squad and bank. Saved free transfers reset under pre-2024?25 rules and carry through the chip from 2024?25 onward. The subsequent comparison scores precommitted lineups with no further moves. [Pre-2024?25 Free Hit rules](https://www.premierleague.com/en/news/1095382) ? [2024?25 rule change](https://www.premierleague.com/en/news/4058895)

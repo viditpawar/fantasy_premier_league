@@ -159,6 +159,22 @@ def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]
 def champion(context: dict, players: dict[int, dict]) -> dict:
     decision = context["decision"]
     pick = choose(decision)
+    plans = (decision.get("squad_plans") or {}).get("plans", [])
+    active = {"wildcard": "wildcard", "freehit": "free_hit", "bboost": "bench_boost", "3xc": "triple_captain"}.get(
+        context.get("active_chip"))
+    chips = {name: advice for name, advice in (context.get("chip_advice") or {}).items()
+             if isinstance(advice, dict) and advice.get("recommended")}
+    if active:
+        chips = {active: {"reason": "Already active in the confirmed squad snapshot."}}
+    chip = next(iter(chips), None)
+    chip_plan = next((p for p in plans if p["kind"] == chip and p.get("eligible")), None)
+    if chip_plan:
+        roll = {"kind": "roll", "transfers": 0, "horizon_gain": 0.0, "next_gameweek_gain": 0.0, "moves": [],
+                "lineup": decision["lineup"], "captain_candidates": decision["captain_candidates"]}
+        alternatives = [pick, *pick["alternatives"]] if pick["kind"] != "roll" else []
+        pick = {**chip_plan, "roll": roll, "alternatives": alternatives}
+    elif chip in {"wildcard", "free_hit"} and not active:
+        chips = {}
     squad = new_squad(context, pick, players)
     by_id = {p["player_id"]: p for p in squad}
     known = {p["player_id"]: p for p in context["squad"]}
@@ -176,8 +192,6 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
                 "status": p.get("status"), "chance": p.get("chance_of_playing_next_round")}
 
     captains = [c for c in pick["captain_candidates"] if c in lineup["starters"]]
-    chips = {name: advice for name, advice in (context.get("chip_advice") or {}).items()
-             if isinstance(advice, dict) and advice.get("recommended")}
     free = context.get("free_transfers")
     if pick["kind"] == "roll":
         headline = "Roll the free transfer" + ("s" if (free or 0) > 1 else "") + "."
@@ -190,6 +204,42 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
         headline += f" Captain {captain['player']}" + (f", vice {vice['player']}." if vice else ".")
     for name in chips:
         headline += f" Play {name.replace('_', ' ')}."
+    chip_record = None
+    if chip_plan:
+        original = context["squad"]
+        owned = {p["player_id"]: p for p in original}
+
+        def values(group):
+            return [{"player_id": p["player_id"], "position": p["position"], "buying_price": p["now_cost"],
+                     "selling_price": owned[p["player_id"]].get("selling_price") if p["player_id"] in owned else p["now_cost"],
+                     "purchase_price": owned[p["player_id"]].get("purchase_price") if p["player_id"] in owned else p["now_cost"]}
+                    for p in group]
+
+        bank = (context.get("budget") or {}).get("bank")
+        moves_made = (context.get("transfer_state") or {}).get("made")
+        original_known = not active and (chip != "free_hit" or moves_made == 0)
+        chip_record = {"kind": chip, "original_squad": values(original) if original_known else None,
+                       "current_squad": values(original), "playing_squad": values(squad),
+                       "bank_before": bank, "bank_playing": chip_plan["bank_after"],
+                       "free_transfers_before": (context.get("transfer_state") or {}).get("limit"),
+                       "post_chip_squad": (values(original) if original_known else None) if chip == "free_hit" else values(squad),
+                       "post_chip_bank": (bank if original_known else None) if chip == "free_hit" else chip_plan["bank_after"],
+                       "lineup_path": chip_plan.get("lineup_path", []),
+                       "alternatives": [stored_option(plan, players, known) | {
+                           "bank_after": plan["bank_after"], "purchases": plan["incoming"], "squad_ids": plan["squad_ids"]}
+                           for plan in plans if plan is not chip_plan and plan["kind"] in {"wildcard", "free_hit"}]}
+        if original_known:
+            from fpl_nexus.advisor.model import best_lineup, captain_order
+
+            def roll_week(gw):
+                line = best_lineup(original, gw)
+                captains = captain_order(original, set(line["starters"]), gw)
+                return {"gameweek": gw, "starters": line["starters"], "bench": line["bench"],
+                        "captain": captains[0]["player_id"] if captains else None,
+                        "vice": captains[1]["player_id"] if len(captains) > 1 else None}
+
+            horizon = min(4, 39 - target)
+            chip_record["roll_path"] = [roll_week(gw) for gw in range(target, target + horizon)]
     return step(
         "ok", headline,
         model=context.get("ranking_policy", {}).get("learned_version") or context.get("model_version"),
@@ -204,6 +254,7 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
         bench=[describe(i) for i in lineup["bench"]],
         captain=captain, vice_captain=vice,
         chips={name: advice.get("reason") for name, advice in chips.items()},
+        chip_squad=chip_record,
         chip_notes={name: advice.get("reason") for name, advice in (context.get("chip_advice") or {}).items()
                     if isinstance(advice, dict) and not advice.get("recommended")},
         fixture_warnings=lineup.get("warnings", []),
@@ -236,10 +287,11 @@ def freshness(conn, season: str, target: int, deadline: datetime, now: datetime)
                        "age_hours": _hours(now, run[2]), "status": "ok" if behind <= 0 else "warn"})
     else:
         checks.append({"check": "Champion predictions", "status": "fail", "detail": "none published"})
-    fixtures, with_odds = conn.execute(
-        """select count(*), count(o.fixture_id) from fixtures f
-           left join fixture_odds o on o.season = f.season and o.fixture_id = f.id and o.collected_at <= %s
-           where f.season = %s and f.gameweek = %s""", (deadline, season, target)).fetchone()
+    from fpl_nexus.ingest.odds import strict_odds
+
+    fixtures = conn.execute("select count(*) from fixtures where season = %s and gameweek = %s",
+                            (season, target)).fetchone()[0]
+    with_odds = sum(row["gameweek"] == target for row in strict_odds(conn, season, now).values())
     checks.append({"check": "Bookmaker odds", "detail": f"{with_odds} of {fixtures} fixtures",
                    "status": "ok" if fixtures and with_odds == fixtures else "warn"})
     news = conn.execute("select max(retrieved_at) from news_items where season = %s", (season,)).fetchone()
@@ -448,16 +500,15 @@ def poisson_clean_sheet(rate: float) -> float:
     return math.exp(-rate)
 
 
-def market(conn, season: str, target: int, deadline: datetime, champion_step: dict) -> dict:
+def market(conn, season: str, target: int, now: datetime, champion_step: dict) -> dict:
+    from fpl_nexus.ingest.odds import strict_odds
+
     fixtures = conn.execute(
         """select f.id, h.short_name, a.short_name, f.team_h, f.team_a from fixtures f
            join teams h on h.season = f.season and h.id = f.team_h
            join teams a on a.season = f.season and a.id = f.team_a
            where f.season = %s and f.gameweek = %s""", (season, target)).fetchall()
-    odds = {r[0]: r[1:] for r in conn.execute(
-        """select fixture_id, p_home, p_draw, p_away, home_goals, away_goals, collected_at from fixture_odds
-           where season = %s and fixture_id = any(%s) and collected_at <= %s""",
-        (season, [f[0] for f in fixtures], deadline)).fetchall()}
+    odds = strict_odds(conn, season, now)
     model = {r[0]: r[1:] for r in conn.execute(
         """select distinct on (fixture_id) fixture_id, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet, model
            from match_forecasts where season = %s and deadline_gw = %s and fixture_id = any(%s)
@@ -473,11 +524,12 @@ def market(conn, season: str, target: int, deadline: datetime, champion_step: di
             row["model"] = {"home_win": float(mh), "draw": float(md), "away_win": float(ma),
                             "home_clean_sheet": float(mcs_h), "away_clean_sheet": float(mcs_a), "name": name}
         if fixture_id in odds:
-            oh, od, oa, home_goals, away_goals, collected = odds[fixture_id]
-            row["market"] = {"home_win": float(oh), "draw": float(od), "away_win": float(oa),
-                             "home_clean_sheet": round(poisson_clean_sheet(float(away_goals)), 3),
-                             "away_clean_sheet": round(poisson_clean_sheet(float(home_goals)), 3),
-                             "collected_at": collected.isoformat()}
+            observed = odds[fixture_id]
+            row["market"] = {"home_win": observed["p_home"], "draw": observed["p_draw"],
+                             "away_win": observed["p_away"],
+                             "home_clean_sheet": round(poisson_clean_sheet(observed["away_goals"]), 3),
+                             "away_clean_sheet": round(poisson_clean_sheet(observed["home_goals"]), 3),
+                             "collected_at": observed["retrieved_at"].isoformat(), "odds_snapshot_id": observed["id"]}
         if "model" in row and "market" in row:
             for key in ("home_win", "away_win", "home_clean_sheet", "away_clean_sheet"):
                 gap = row["market"][key] - row["model"][key]
@@ -496,13 +548,13 @@ def market(conn, season: str, target: int, deadline: datetime, champion_step: di
     return step("warn" if flags else "ok", summary, fixtures=rows, flags=flags)
 
 
-def news(conn, season: str, champion_step: dict, incoming_codes: list[int]) -> dict:
+def news(conn, season: str, champion_step: dict, incoming_codes: list[int], now: datetime | None = None) -> dict:
     from fpl_nexus.news.extract import player_signals
 
     starters = {p["player_code"]: p["player"] for p in champion_step["starters"]}
     everyone = {p["player_code"]: p["player"] for p in champion_step["starters"] + champion_step["bench"]}
     codes = sorted(set(everyone) | set(incoming_codes))
-    signals = player_signals(conn, season, days=4, player_codes=codes)
+    signals = player_signals(conn, season, days=4, player_codes=codes, now=now)
     flags = []
     for s in signals:
         if s["status"] in ("out", "doubt") and (s["player_code"] in starters or s["player_code"] in incoming_codes):
@@ -545,6 +597,21 @@ def minutes(conn, season: str, target: int, champion_step: dict) -> dict:
     return step("warn" if flags else "ok", summary, players=table, flags=flags)
 
 
+def confirmed_absence_signals(signals: list[dict]) -> list[dict]:
+    from fpl_nexus.news.retrieve import HEDGE, PAST, statement_type
+    from fpl_nexus.news.sources import fold
+
+    found = []
+    for item in signals:
+        newer = item.get("newer_than_official") or {}
+        direct = item["status"] == "out" and item.get("confirmed") and not item.get("official") and not item["contradiction"]
+        quote = fold(str(item.get("quote", "") if direct else newer.get("quote", "")))
+        if (direct or newer.get("status") == "out") and statement_type(quote) == "out" and not (
+                HEDGE.search(quote) or PAST.search(quote)):
+            found.append(item)
+    return found
+
+
 def confirmed_absences(news_step: dict | None, codes: dict[int, str]) -> list[str]:
     """Players in `codes` that credible, confirmed, uncontradicted news says will miss the match (audit V10).
 
@@ -554,7 +621,7 @@ def confirmed_absences(news_step: dict | None, codes: dict[int, str]) -> list[st
     stays a warning in the news step; the champion's forecast is not changed.
     """
     found = []
-    for item in (news_step or {}).get("signals", []):
+    for item in confirmed_absence_signals((news_step or {}).get("signals", [])):
         code = item.get("player_code")
         if code not in codes:
             continue
@@ -590,9 +657,12 @@ def verify(context: dict, champion_step: dict, now: datetime, news_step: dict | 
     if bank is not None and bank < 0:
         failures.append(f"Bank after the moves is negative ({bank / 10:.1f}m).")
     free = context.get("free_transfers")
-    if free is None:
+    squad_chip = next((name for name in (champion_step.get("chips") or {}) if name in {"wildcard", "free_hit"}), None)
+    if squad_chip and not champion_step.get("chip_squad"):
+        failures.append(f"The {squad_chip.replace('_', ' ')} has no verified playing squad.")
+    if free is None and not squad_chip:
         warnings.append("Free transfers are unknown (no confirmed state file): the plan cannot be checked for hits.")
-    elif champion_step["transfers"] > free:
+    elif free is not None and not squad_chip and champion_step["transfers"] > free:
         failures.append(f"{champion_step['transfers']} transfers with {free} free would cost a points hit.")
     by_id = {p["player_id"]: p for p in squad}
     captain, vice = champion_step.get("captain"), champion_step.get("vice_captain")
@@ -647,20 +717,63 @@ def _players(conn, season: str) -> dict[int, dict]:
                    "now_cost": r[8]} for r in rows}
 
 
+def fixed_squad_outlook(conn, context: dict, chosen: dict, players: list[dict]) -> dict:
+    """Compare the chosen squad and rolling with the same published six-week mean forecasts."""
+    from fpl_nexus.advisor.gameweeks import LATEST_COMPLETED
+    from fpl_nexus.advisor.learned import load_published
+    from fpl_nexus.advisor.model import best_lineup, captain_order, weekly_availability
+
+    season, target = context["season"], context["for_gameweek"]
+    horizon = min(6, 39 - target)
+    completed = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
+    forecasts, _ = load_published(conn, season, target, horizon, completed)
+    if not forecasts:
+        return step("skipped", "A fresh published six-gameweek forecast is unavailable.", weeks=[])
+    enriched = {p["player_id"]: p for p in players}
+    planned, roll = chosen["squad"], context["squad"]
+    weeks = list(range(target, target + horizon))
+    if any(set(weeks) - set(forecasts.get(p["player_code"], {}).get("points", {})) for p in planned + roll):
+        return step("skipped", "The published forecast is missing some squad players or weeks.", weeks=[])
+
+    def score(group, gw, chip_set=()):
+        projected = []
+        for p in group:
+            row = {**p, **enriched.get(p["player_id"], {})}
+            points = forecasts[p["player_code"]]["points"][gw] * weekly_availability(row, gw)
+            projected.append({**row, "performance": {**(row.get("performance") or {}), "predicted_points": {gw: points}}})
+        lineup = best_lineup(projected, gw)
+        captains = captain_order(projected, set(lineup["starters"]), gw)
+        captain = captains[0] if captains else None
+        base = sum(week_score(p, gw) for p in projected) if "bench_boost" in chip_set else lineup["score"]
+        extra = (week_score(captain, gw) if captain else 0.0) * (2 if "triple_captain" in chip_set else 1)
+        return round(base + extra, 2), (
+            captain["player"] if captain else None)
+
+    comparison = []
+    for gw in weeks:
+        original, roll_captain = score(roll, gw)
+        reverts = "free_hit" in chosen["chips"] and gw > target
+        proposed, captain = score(roll if reverts else planned, gw, chosen["chips"] if gw == target else ())
+        comparison.append({"gameweek": gw, "chosen": proposed, "roll": original, "captain": captain,
+                           "roll_captain": roll_captain, "difference": round(proposed - original, 2)})
+    return step("ok", "Fixed-squad comparison using the published fixture schedule.", weeks=comparison)
+
+
 def build_brief(conn, state: dict | None = None, now: datetime | None = None, log=print,
-                sensitivity: bool = False) -> dict:
+                sensitivity: bool = False, published_only: bool = False) -> dict:
     """Run every step; return the brief. Never raises for a failing step.
 
     With `sensitivity`, every starter also goes through the what-ifs in
     `agents/sensitivity.py` (about three minutes).
     """
     from fpl_nexus.advisor.context import build_context
+    from fpl_nexus.news.extract import player_signals
 
     now = now or datetime.now(UTC)
     brief = {"generated_at": now.isoformat(), "steps": {}, "status": "blocked"}
     context_players: list[dict] = []     # every player as the champion sees them (decision-level comparison)
     try:
-        context = build_context(conn, state, now=now, players_out=context_players)
+        context = build_context(conn, state, now=now, players_out=context_players, published_only=published_only)
     except Exception as exc:  # noqa: BLE001 - the brief reports why it could not decide
         brief["steps"]["champion"] = step("fail", f"The advisor could not run: {exc}")
         brief["headline"] = "No recommendation: " + str(exc)
@@ -673,6 +786,7 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     brief.update(season=season, gameweek=target, deadline=context["deadline"],
                  state_verified=context["state_verified"],
                  free_transfers_confirmed=context.get("free_transfers_confirmed"),
+                 bank=(context.get("budget") or {}).get("bank"),
                  strategy=context.get("strategy"), warnings=context.get("warnings", []))
     steps = brief["steps"]
 
@@ -691,12 +805,41 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
         brief["headline"] = "No recommendation: " + chosen["summary"]
         return brief
     incoming = [players[m["in_id"]]["player_code"] for m in chosen["moves"] if m["in_id"] in players]
+    run("news", news, conn, season, chosen, incoming, now)
+    exposure = {p["player_code"] for p in chosen["starters"]} | set(incoming)
+    triggering = [s for s in confirmed_absence_signals(steps["news"].get("signals", []))
+                  if s["player_code"] in exposure]
+    if triggering:
+        original = {k: v for k, v in chosen.items() if k not in {"squad", "lineup"}}
+        brief["news_recovery"] = {"original": original, "evidence": triggering, "status": "blocked"}
+        try:
+            eligible = confirmed_absence_signals(player_signals(conn, season, days=4, now=now))
+            codes = frozenset(s["player_code"] for s in triggering + eligible)
+            context_players = []
+            rebuilt = build_context(conn, state, now=now, players_out=context_players, published_only=published_only,
+                                    confirmed_out=codes)
+            rebuilt["free_transfers_confirmed"] = context.get("free_transfers_confirmed")
+            alternative = champion(rebuilt, players)
+            incoming_alt = [players[m["in_id"]]["player_code"] for m in alternative["moves"] if m["in_id"] in players]
+            news_alt = news(conn, season, alternative, incoming_alt, now)
+            verification = verify(rebuilt, alternative, now, news_alt)
+            if verification["status"] != "fail":
+                brief["news_recovery"].update(status="verified", excluded_codes=sorted(codes),
+                                              verification=verification)
+                context, chosen, incoming = rebuilt, alternative, incoming_alt
+                steps.update(champion=alternative, news=news_alt)
+            else:
+                brief["news_recovery"]["verification"] = verification
+        except Exception as exc:  # noqa: BLE001 - Keep the original blocked if the alternative fails.
+            conn.rollback()
+            brief["news_recovery"]["reason"] = f"{type(exc).__name__}: {exc}"
     run("challengers", challengers, conn, season, target, chosen)
     run("decisions", decisions, conn, state, context, context_players, chosen, players, now)
-    run("market", market, conn, season, target, deadline, chosen)
-    run("news", news, conn, season, chosen, incoming)
+    run("market", market, conn, season, target, now, chosen)
     run("minutes", minutes, conn, season, target, chosen)
     run("verify", verify, context, chosen, now, steps.get("news"))
+    if published_only and steps["verify"]["status"] in ("ok", "warn"):
+        run("strategy", fixed_squad_outlook, conn, context, chosen, context_players)
     if sensitivity:
         from .sensitivity import what_if
 
@@ -712,13 +855,26 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     return brief
 
 
-def save(conn, brief: dict) -> None:
+def save(conn, brief: dict, *, commit: bool = True) -> None:
     """Store the brief; earlier briefs for the gameweek are kept as history."""
     import json
 
+    champion = brief["steps"].get("champion", {})
+    private = {}
+    public = {**brief, "steps": dict(brief["steps"])}
+    if champion.get("chip_squad"):
+        private["chip_squad"] = champion["chip_squad"]
+        public["steps"]["champion"] = {k: v for k, v in champion.items() if k != "chip_squad"}
+    if brief.get("news_recovery"):
+        private["news_recovery"] = brief["news_recovery"]
+        public["news_recovery"] = {"status": brief["news_recovery"]["status"]}
+    identity = (brief["season"], brief["gameweek"], brief["generated_at"])
     conn.execute(
         """insert into gameweek_briefs (season, gameweek, generated_at, status, champion_model, headline, brief)
            values (%s, %s, %s, %s, %s, %s, %s)""",
-        (brief["season"], brief["gameweek"], brief["generated_at"], brief["status"],
-         brief["steps"]["champion"].get("model"), brief["headline"], json.dumps(brief, default=str)))
-    conn.commit()
+        (*identity, brief["status"], champion.get("model"), brief["headline"], json.dumps(public, default=str)))
+    if private:
+        conn.execute("insert into brief_decision_details values (%s, %s, %s, %s)",
+                     (*identity, json.dumps(private, default=str)))
+    if commit:
+        conn.commit()

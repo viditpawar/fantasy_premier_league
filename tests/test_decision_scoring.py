@@ -110,6 +110,22 @@ def test_captain_regret_is_within_the_fielded_xi():
     assert out["best_captain"] == "P12"                          # hindsight over all 15
 
 
+@pytest.mark.parametrize(("season", "expected_ft"), [("2023-24", 1), ("2024-25", 2)])
+def test_squad_chip_scores_without_hits_and_reports_the_season_specific_reversion(season, expected_ft):
+    value = brief(chips={"free_hit": "select a temporary squad"}, transfers=8, free=2)
+    value["season"] = season
+    snapshot = [{"player_id": i, "position": POSITION[i]} for i in POSITION]
+    value["steps"]["champion"]["chip_squad"] = {
+        "kind": "free_hit", "playing_squad": snapshot, "original_squad": snapshot,
+        "post_chip_squad": snapshot, "post_chip_bank": 7, "free_transfers_before": 2,
+    }
+    out = monitor.score_brief(value, {i: 2 for i in POSITION}, ALL)
+    assert out["status"] == "scored" and out["recommended_net_points"] == 24
+    assert out["recommended_hit_cost"] == 0
+    assert out["chip_effect"]["next_free_transfers"] == expected_ft
+    assert out["chip_effect"]["post_chip_bank"] == 7
+
+
 # --- database ---------------------------------------------------------------------------------------------
 
 URL = os.environ.get("FPL_TEST_DATABASE_URL")
@@ -146,7 +162,7 @@ def save(conn, gameweek, when, value):
 
 
 @needs_db
-def test_the_last_valid_pre_deadline_brief_is_scored_and_blocked_ones_are_skipped(conn):
+def test_a_blocked_final_brief_cannot_promote_an_earlier_valid_brief(conn):
     save(conn, 20, DEADLINE - timedelta(days=1), brief(captain=13))                 # valid, earlier
     save(conn, 20, DEADLINE - timedelta(hours=1), brief(status="blocked", captain=14))  # later but blocked
     save(conn, 20, DEADLINE + timedelta(hours=1), brief(captain=14))                # after the deadline: ignored
@@ -156,9 +172,10 @@ def test_the_last_valid_pre_deadline_brief_is_scored_and_blocked_ones_are_skippe
     conn.execute("insert into manager_gameweek_history (team_id, season, gameweek, points, total_points, "
                  "event_transfers_cost) values (1, '2099-00', 20, 60, 600, 4)")
     scored = {r["gameweek"]: r for r in monitor.score_decisions(conn, "2099-00")}
-    assert scored[20]["status"] == "scored" and scored[20]["captain"] == "P13"
-    assert scored[20]["skipped_briefs"][0]["reason"] == "the brief was blocked by its own checks"
+    assert scored[20]["status"] == "unavailable" and "captain" not in scored[20]
+    assert [r["status"] for r in scored[20]["revisions"]] == ["blocked", "superseded"]
+    assert scored[20]["last_technically_valid"]["score"]["captain"] == "P13"
     assert scored[20]["actual_net_points"] == 56 and scored[20]["actual_points"] == 60
     assert scored[21]["status"] == "unavailable"
     rows = dict(conn.execute("select gameweek, status from decision_scores where season = '2099-00'").fetchall())
-    assert rows == {20: "scored", 21: "unavailable"}
+    assert rows == {20: "unavailable", 21: "unavailable"}

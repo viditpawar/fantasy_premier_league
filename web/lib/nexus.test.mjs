@@ -6,9 +6,20 @@ import ts from "typescript";
 const { outputText } = ts.transpileModule(readFileSync(new URL("./nexus.ts", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 });
-const { afterAvailability, matchBrier, oddsPercents, rangeGeometry, scoreSources } = await import(
+const { afterAvailability, currentBrief, matchBrier, oddsPercents, rangeGeometry, scoreSources } = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`
 );
+
+test("current briefs must match the open deadline and be generated within the last six hours", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const deadline = "2026-12-12T14:00:00Z";
+  const brief = { deadline, generated_at: "2026-12-12T08:00:00Z" };
+  assert.equal(currentBrief(brief, deadline, now), true);
+  assert.equal(currentBrief(brief, "2026-12-12T15:00:00Z", now), false);
+  assert.equal(currentBrief({ ...brief, generated_at: "2026-12-12T05:59:00Z" }, deadline, now), false);
+  assert.equal(currentBrief({ ...brief, generated_at: "2026-12-12T12:01:00Z" }, deadline, now), false);
+  assert.equal(currentBrief(brief, deadline, Date.parse(deadline)), false);
+});
 
 test("match odds always show whole percentages that add up to 100", () => {
   assert.deepEqual(oddsPercents(0.456, 0.27, 0.274), [46, 27, 27]);

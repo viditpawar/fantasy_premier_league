@@ -39,8 +39,7 @@ export default async function PricesPage(props: PageProps<"/nexus/prices">) {
 
   if (!data || !data.rows.length) {
     return <main className="page-container animate-fade-in">
-      <NexusHeader active="/nexus/prices" kicker="PRICE MODEL" title={<>Price chances are <em>on their way.</em></>} description="The weekly price model publishes from the daily training workflow." stats={[]} />
-      <div className="card nx-empty mt-6"><strong>No price chances yet</strong><code>python -m fpl_nexus.models.prices publish</code></div>
+      <NexusHeader active="/nexus/prices" kicker="PRICE RESEARCH" title={<>Weekly price model</>} description="Deadline-timed price forecasts are being evaluated privately." stats={[]} />
     </main>;
   }
 
@@ -60,8 +59,8 @@ export default async function PricesPage(props: PageProps<"/nexus/prices">) {
     <NexusHeader
       active="/nexus/prices"
       kicker={`PRICE MODEL · AFTER THE GW${data.gameweek} DEADLINE`}
-      title={<>Who rises, who falls, <em>next week.</em></>}
-      description={<>For every player, the chance that his price rises, falls or stays in the week after the GW{data.gameweek} deadline, from the weekly price model ({data.model}). It reads this window&apos;s transfers so far, ownership, recent price moves and last week&apos;s points. On 2024-25 and 2025-26, held out, its log loss was 0.187 and 0.181 against 0.280 and 0.275 for a transfer-threshold rule, with chances calibrated within half a percentage point. Information only: it does not change the advice. Published {formatWhen(data.computedAt)}.</>}
+      title={<>Historical price forecasts</>}
+      description={<>Forecast for the week after the GW{data.gameweek} deadline, generated {formatWhen(data.computedAt)}. Deadline-timed price forecasts are being evaluated privately and stay out of transfer advice.</>}
       stats={[
         { value: likelyRise, label: "players at 50%+ to rise" },
         { value: likelyFall, label: "players at 50%+ to fall" },

@@ -164,30 +164,27 @@ def extract(conn, season: str, limit: int = 200, model: str = llm.CHAT_MODEL, lo
         for claim in kept:
             conn.execute(
                 """insert into news_signals (item_id, season, player_code, kind, status, expected_return,
-                       confirmed, quote, extractor)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                       confirmed, quote, extractor, created_at)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())
                    on conflict (item_id, player_code, kind) do nothing""",
                 (item["id"], season, claim["player_code"], claim["kind"], claim["status"],
                  claim["expected_return"], claim["confirmed"], claim["quote"], model))
         stored += len(kept)
-        conn.execute("update news_items set extracted_at = now() where id = %s", (item["id"],))
+        conn.execute("update news_items set extracted_at = clock_timestamp() where id = %s", (item["id"],))
         conn.commit()
     return {"items": len(items), "claims": stored, "dropped": dropped, "failed": failed}
 
 
 def recheck(conn, season: str) -> dict:
-    """Apply the current evidence rule to stored model claims; delete those that now fail."""
+    """Report stored claims that fail the current evidence rule."""
     rows = conn.execute(
         """select s.item_id, s.player_code, s.kind, s.status, s.quote, i.title, p.first_name || ' ' || p.second_name
            from news_signals s join news_items i on i.id = s.item_id
            join players p on p.season = s.season and p.code = s.player_code
            where s.season = %s and s.extractor <> 'fpl-rule'""", (season,)).fetchall()
     failed = [r for r in rows if not supported(r[3], r[4], r[5], r[6])]
-    for item_id, code, kind, *_ in failed:
-        conn.execute("delete from news_signals where item_id = %s and player_code = %s and kind = %s",
-                     (item_id, code, kind))
-    conn.commit()
-    return {"checked": len(rows), "removed": len(failed)}
+    return {"checked": len(rows), "failed": len(failed),
+            "signals": [{"item_id": row[0], "player_code": row[1], "kind": row[2]} for row in failed]}
 
 
 # --- credibility -------------------------------------------------------------

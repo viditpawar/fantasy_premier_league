@@ -477,6 +477,8 @@ def run_full_ingest() -> None:
             # unauthenticated snapshot with unknown selling values, not crash here.
             print(f"  [auth] FPL login failed, continuing unauthenticated: {exc}")
     bootstrap = client.bootstrap_static()
+    bootstrap_at = datetime.now(UTC)
+    next_event = next((event for event in bootstrap["events"] if event.get("is_next")), {})
     fixtures = client.fixtures()
 
     with get_connection() as conn:
@@ -505,10 +507,11 @@ def run_full_ingest() -> None:
             from fpl_nexus.ingest import snapshots
 
             with conn.transaction():
-                result = snapshots.record(conn, season, bootstrap)
+                result = snapshots.record(conn, season, bootstrap, bootstrap_at)
             print(f"  [snapshots] {result['recorded']} of {result['players']} players changed")
             with conn.transaction():
-                print(f"  [snapshots] transfer flow for {snapshots.record_transfers(conn, season, bootstrap)} players")
+                print(f"  [snapshots] transfer flow for "
+                      f"{snapshots.record_transfers(conn, season, bootstrap, bootstrap_at)} players")
         except Exception as exc:  # noqa: BLE001 - snapshots are optional; the ingest must finish
             print(f"  [snapshots] failed: {exc}")
         try:
@@ -526,13 +529,15 @@ def run_full_ingest() -> None:
             ingest_leagues(conn, season, client, team_id, entry)
         conn.execute(
             """
-            INSERT INTO data_refresh_status (season, started_at, completed_at)
-            VALUES (%s, %s, clock_timestamp())
+            INSERT INTO data_refresh_status (season, started_at, completed_at, open_gameweek, open_deadline)
+            VALUES (%s, %s, clock_timestamp(), %s, %s)
             ON CONFLICT (season) DO UPDATE SET
                 started_at = EXCLUDED.started_at,
-                completed_at = EXCLUDED.completed_at
+                completed_at = EXCLUDED.completed_at,
+                open_gameweek = EXCLUDED.open_gameweek,
+                open_deadline = EXCLUDED.open_deadline
             """,
-            (season, started_at),
+            (season, started_at, next_event.get("id"), next_event.get("deadline_time")),
         )
         conn.commit()
 

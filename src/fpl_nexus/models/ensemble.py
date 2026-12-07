@@ -19,6 +19,7 @@ phase 5 backtest.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -231,6 +232,8 @@ def forecast(conn, config: dict, log=print, explain: bool = False) -> dict:
     with_components(conn, learned_data, log=log)
     train = [e for s in sorted(learned_data) if s >= FIRST_SEASON for e in learned_data[s]["examples"]]
     bundle = fit(train, config)
+    digest = hashlib.sha256(json.dumps(train, sort_keys=True, default=str).encode())
+    digest.update(state["artifact"].encode())
     rows, fixtures = load_season(conn, season)
     earlier = [s for s in sorted(learned_data) if s < season]
     previous = (previous_summaries(learned_data[earlier[-1]]["rows"])
@@ -250,7 +253,9 @@ def forecast(conn, config: dict, log=print, explain: bool = False) -> dict:
         if example["fixture_count"] == 1 and (code, gameweek) in p_full:
             result[code]["p60"][gameweek] = float(p_full[code, gameweek])
     out = {"season": season, "target": target, "last": last, "trained_through": state["trained_through"],
-           "config": config["name"], "players": result}
+           "config": config["name"], "players": result, "odds_mode": state["odds_mode"], "fixtures": state["fixtures"],
+           "information_cutoff": state["information_cutoff"],
+           "configuration": {"ensemble": config, **state["configuration"]}, "artifact": digest.hexdigest()}
     if explain:     # SHAP for the open gameweek, while the fitted model is at hand
         from fpl_nexus.evaluate import explain as explanations
 
@@ -271,6 +276,9 @@ def record_forecast(conn, result: dict) -> dict:
         availability=ledger.current_availability(conn, result["season"]),
         model_version=f"{ENSEMBLE_VERSION} ({result['config']})", trained_through=result["trained_through"],
         gate_passed=None,
+        target=result["target"], configuration=result["configuration"], fixtures=result["fixtures"],
+        information_cutoff=result["information_cutoff"], odds_mode=result["odds_mode"],
+        artifact_version=result["artifact"], input_details={"training_data_fingerprint": result["artifact"]},
     )
 
 

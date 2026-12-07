@@ -218,7 +218,11 @@ def live(conn, sims: int = LIVE_SIMS, seed: int = 0, availability: bool = True) 
     table["fixture"] = [opponents.get(label, "") for label in labels]
     played, _ = per_row(result["minutes"].astype(np.int32), params.index.to_numpy())
     return {"season": state["season"], "target": state["target"], "trained_through": state["trained_through"],
-            "table": table, "points": totals, "labels": labels, "params": params, "minutes": played}
+            "table": table, "points": totals, "labels": labels, "params": params, "minutes": played,
+            "information_cutoff": state["information_cutoff"], "fixtures": state["fixtures"],
+            "odds_mode": state["odds_mode"],
+            "artifact": state["artifact"],
+            "configuration": {**state["configuration"], "sims": sims, "seed": seed, "availability": availability}}
 
 
 def _opponents(entries: pd.DataFrame) -> dict:
@@ -293,7 +297,19 @@ def publish(conn, result: dict) -> dict:
     """Replace the season's outlook with this simulation's. The caller commits."""
     if result["target"] is None:
         return {"published": 0, "reason": "no open deadline"}
+    from fpl_nexus.evaluate.forecast_runs import append
+    from fpl_nexus.evaluate.ledger import open_deadline
+
+    deadline = open_deadline(conn, result["season"])
+    if deadline is None or deadline[0] != result["target"]:
+        return {"published": 0, "reason": "forecast and open deadline disagree"}
     rows = outlook_rows(result)
+    archive = append(conn, result["season"], "simulation", deadline, [result["target"]], sorted(rows),
+                     model_version=MODEL_NAME, fixtures=result["fixtures"], configuration=result["configuration"],
+                     information_cutoff=result["information_cutoff"], odds_mode=result["odds_mode"],
+                     artifact_version=result["artifact"], input_details={"training_data_fingerprint": result["artifact"]})
+    if archive is None:
+        return {"published": 0, "reason": "deadline passed during recording"}
     conn.execute("delete from nexus_outlook where season = %s", (result["season"],))
     conn.cursor().executemany(
         f"""
@@ -303,7 +319,7 @@ def publish(conn, result: dict) -> dict:
         """,
         rows,
     )
-    return {"published": len(rows), "gameweek": int(result["target"])}
+    return {"published": len(rows), "gameweek": int(result["target"]), "forecast_run_id": str(archive)}
 
 
 # --- command line ------------------------------------------------------------

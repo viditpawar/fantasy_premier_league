@@ -367,7 +367,7 @@ python -m fpl_nexus.news ask "Is Saka fit for the weekend?"
   - its quote is in a cited item;
   - the players, numbers, injuries and clubs it names are in a cited item.
 
-  Other claims are removed and listed with the reason, and speculation is marked unconfirmed. This checks that the evidence contains what a claim says, not that the claim reads it correctly. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
+  Other claims are removed and listed with the reason, and speculation is marked unconfirmed. The quoted availability or injury statement is also checked in context for attribution, negation, historical references, conditions and conflicting reports. ChatGPT through Codex answers when it is installed; otherwise the local model does (`--use local`).
 - **Schedule:** CI collects daily. Extraction and embeddings need Ollama, so they run on the laptop (a Windows task every three hours runs `python -m fpl_nexus.news run`).
 
 ### Why a forecast is what it is
@@ -399,7 +399,7 @@ One run gathers the champion's recommendation (transfers, XI, captain, chips) an
 - start chances;
 - a legality check.
 
-Only the champion decides. The other steps raise flags. The brief is blocked by a failed legality check, or by a confirmed, uncontradicted report that a recommended starter or incoming player is out (including one newer than FPL's status), until it is rerun with him out. Uncertain news stays a warning. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
+Only the champion decides. The other steps raise flags. A confirmed absence triggers a champion rerun with a deterministic availability constraint. The brief preserves the original call and only uses a replacement that passes verification. Uncertain news stays a warning. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
 
 ### Deadline readiness (one command)
 
@@ -746,7 +746,7 @@ python -m fpl_nexus.models.calendar check            # the football calendar (ne
 
 - **Sequence model (GRU), rejected.** A recurrent network over each player's last 8 gameweeks, joined with the learned model's features. On 2025-26 its average error was slightly lower (0.969 against 0.977), but its top five per position was worse (4.37 against 4.535), so it ranks the best players worse and is not used. Re-judged against the A4 champion (4.479), it is still rejected.
 - **Premium-player diagnosis (no change).** `python -m fpl_nexus.evaluate.premium` splits the error on £10m+ players by component. The learned model is unbiased on them overall. It runs 0.3 to 0.6 points low only for nailed starters who then played 60 minutes. Nexus's bonus for these players is too high in all five seasons, a candidate for its own fixed-rule test. Team goals, goal share and finishing show no stable bias.
-- **Weekly price changes, passed.** From five seasons of weekly prices, ownership and transfers, a boosted-tree model gives each player's chance of a rise or fall in the week after the deadline. On held-out 2024-25 and 2025-26 its log loss was 0.187 and 0.181, against 0.280 and 0.275 for a transfer-threshold rule, with well-calibrated chances. Published daily at `/nexus/prices` (`python -m fpl_nexus.models.prices publish`), as information only.
+- **Weekly price changes, passed.** From five seasons of weekly prices, ownership and transfers, a boosted-tree model gives each player's chance of a rise or fall in the week after the deadline. On held-out 2024-25 and 2025-26 its log loss was 0.187 and 0.181, against 0.280 and 0.275 for a transfer-threshold rule, with well-calibrated chances. The archive lacks verified deadline-price timestamps. `prices check` records the historical artifact, `prices publish` captures private shadow runs near a deadline and `prices score` checks them against observed price snapshots. The advisor does not use price chances.
 - **Football calendar (D4), rejected.** Champions League dates from football-data.org (free key) as congestion features in the minutes model. On the rows next to a European match it helped in 2025-26 but hurt in 2024-25, so the fixed rule rejected it. The calendar is still collected.
 - The full record, with dates and what each was tuned on, is in [docs/model-evaluation.md](docs/model-evaluation.md).
 

@@ -22,7 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import UTC
+from datetime import UTC, timedelta
 
 import numpy as np
 
@@ -32,6 +32,11 @@ MIN_FIT_WEEKS = 2
 GAIN = 0.002
 CALIBRATION = 0.02
 NEWS_DAYS = 4
+FORECAST_COVERAGE = 0.95
+EXTRACTION_COVERAGE = 0.90
+MIN_NEWS_PLAYERS = 5
+MIN_FEED_SHARE = 0.75
+MIN_COLLECTION_DAYS = 3
 TERMS = {"out": ("out",), "doubt": ("doubt",), "back": ("available", "returning")}
 KINDS = ("injury", "suspension", "rotation", "return", "other")
 EPS = 1e-6
@@ -71,6 +76,8 @@ def judge(weeks: list[dict]) -> dict:
     for i, week in enumerate(weeks):
         if i < MIN_FIT_WEEKS:
             continue
+        if len(judged) == MIN_WEEKS:
+            break
         p = np.concatenate([w["p"] for w in weeks[:i]])
         X = np.vstack([w["X"] for w in weeks[:i]])
         y = np.concatenate([w["y"] for w in weeks[:i]])
@@ -99,19 +106,23 @@ def pre_deadline_starts(conn, season: str, gameweek: int, deadline) -> dict[int,
          "model": r[5], "artifact": r[6]}
         for r in conn.execute(
             """select player_code, generated_at, recorded_at, p_start, fixture_count, model, artifact
-               from minutes_forecasts where season = %s and gameweek = %s""", (season, gameweek)).fetchall()],
+               from minutes_forecasts where season = %s and gameweek = %s and deadline_time = %s""",
+            (season, gameweek, deadline)).fetchall()],
         deadline)
 
 
-def load_weeks(conn, season: str) -> list[dict]:
+def load_weeks(conn, season: str, excluded: dict | None = None) -> list[dict]:
     """Qualifying gameweeks: complete, single-fixture rows with a pre-deadline start chance."""
     from fpl_nexus.advisor.gameweeks import COMPLETED
+    from fpl_nexus.models.starts import MODEL_NAME
     from fpl_nexus.news.extract import player_signals
+    from fpl_nexus.news.sources import FEEDS
 
     gameweeks = conn.execute(
         f"select g.id, g.deadline_time from gameweeks g where g.season = %s and g.id >= %s and {COMPLETED} order by g.id",
         (season, FIRST_GW)).fetchall()
     weeks = []
+    excluded = {} if excluded is None else excluded
     for gameweek, deadline in gameweeks:
         deadline = deadline.astimezone(UTC) if deadline.tzinfo else deadline.replace(tzinfo=UTC)
         forecasts = pre_deadline_starts(conn, season, gameweek, deadline)
@@ -120,8 +131,29 @@ def load_weeks(conn, season: str) -> list[dict]:
                group by player_code having sum(coalesce(fixture_count, 1)) = 1 and sum(starts) is not null""",
             (season, gameweek)).fetchall()}
         rows = sorted((code, f["p_start"], actual[code]) for code, f in forecasts.items()
-                      if f["fixtures"] == 1 and code in actual)
-        if not rows:
+                      if f["fixtures"] == 1 and code in actual and f["model"] == MODEL_NAME and f["artifact"]
+                      and np.isfinite(f["p_start"]) and 0 <= f["p_start"] <= 1)
+        if not actual or len(rows) / len(actual) < FORECAST_COVERAGE:
+            excluded[gameweek] = "insufficient comparable start forecasts with valid single-fixture labels"
+            continue
+        since = deadline - timedelta(days=NEWS_DAYS)
+        required = {feed.key for feed in FEEDS}
+        collection = conn.execute(
+            "select completed_at, sources from news_collection_runs where season = %s and completed_at >= %s "
+            "and completed_at < %s", (season, since, deadline)).fetchall()
+        covered = {int((deadline - moment).total_seconds() // 86400) for moment, sources in collection
+                   if sources.get("fpl") and sum(bool(sources.get(key)) for key in required) >= MIN_FEED_SHARE * len(required)}
+        if len(covered) < MIN_COLLECTION_DAYS or 0 not in covered:
+            excluded[gameweek] = "incomplete feed collection in the four days before the deadline"
+            continue
+        count, extracted = conn.execute(
+            """select count(*), count(*) filter (where extracted_at >= retrieved_at and extracted_at < %s)
+               from news_items where season = %s and source <> 'fpl' and cardinality(player_codes) > 0
+                 and retrieved_at between %s and %s and published_at between %s and %s
+                 and published_at <= retrieved_at""",
+            (deadline, season, since, deadline, since, deadline)).fetchone()
+        if not count or extracted / count < EXTRACTION_COVERAGE:
+            excluded[gameweek] = "insufficient timestamped article extraction"
             continue
         signals = {}
         for signal in player_signals(conn, season, NEWS_DAYS, now=deadline):
@@ -132,6 +164,9 @@ def load_weeks(conn, season: str) -> list[dict]:
                         signals[key] = max(signals.get(key, 0.0), float(signal["confidence"]))
         codes = [int(r[0]) for r in rows]
         X = np.array([[signals.get((code, term), 0.0) for term in TERMS] for code in codes])
+        if int(np.any(X > 0, axis=1).sum()) < MIN_NEWS_PLAYERS:
+            excluded[gameweek] = "too few news-bearing players with matched identities"
+            continue
         weeks.append({"gameweek": int(gameweek), "p": np.array([float(r[1]) for r in rows]),
                       "y": np.array([float(r[2] > 0) for r in rows]), "X": X})
     return weeks
@@ -146,10 +181,12 @@ def main() -> None:
     from fpl_nexus.config import current_season
     from fpl_nexus.db.connection import get_connection
 
+    excluded = {}
     with get_connection() as conn:
-        weeks = load_weeks(conn, current_season())
+        weeks = load_weeks(conn, current_season(), excluded)
     result = judge(weeks)
     result["qualifying_weeks"] = [w["gameweek"] for w in weeks]
+    result["excluded_weeks"] = excluded
     print(json.dumps(result, indent=2))
 
 

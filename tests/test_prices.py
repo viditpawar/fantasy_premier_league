@@ -1,6 +1,12 @@
+import os
+from datetime import UTC, datetime, timedelta
+from importlib import resources
+
 import numpy as np
 import pandas as pd
+import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 
 from fpl_nexus.models import prices
 
@@ -87,3 +93,33 @@ def test_open_window_ownership_uses_the_exact_count_not_the_rounded_percentage()
     assert row["selected"] == pytest.approx(5000 - 39)
     fallback = prices.open_window_rows("2026-27", 15, [element], managers=12_000_000)[0]
     assert fallback["selected"] == 0.0
+
+
+@pytest.mark.skipif(not os.environ.get("FPL_TEST_DATABASE_URL"), reason="Isolated Postgres test URL not provided")
+def test_price_outcomes_require_observed_snapshots_on_the_original_deadlines():
+    url = os.environ["FPL_TEST_DATABASE_URL"]
+    assert conninfo_to_dict(url)["dbname"].endswith("_test")
+    with psycopg.connect(url) as conn:
+        conn.execute(resources.files("fpl_nexus.db").joinpath("schema.sql").read_text(encoding="utf-8"))
+        observed = datetime.now(UTC)
+        start = (observed + timedelta(days=1)).replace(hour=12, minute=30, second=0, microsecond=0)
+        end = start + timedelta(days=7)
+        result = {"deadline": (8, start), "end_at": end, "observed": observed, "artifact": "backtest",
+                  "training_data_fingerprint": "sha", "rows": [[101, 50, 0.1, 0.2, 0.7]], "features": [{"player_code": 101}]}
+        first = prices.publish(conn, "2099-00", result)
+        second = prices.publish(conn, "2099-00", result)
+        assert first != second
+        incomplete = prices.score(conn, "2099-00", end + timedelta(hours=1))
+        assert all(row["status"] == "missing deadline observations" for row in incomplete)
+        for week, deadline, cost in [(8, start, 50), (9, end, 51)]:
+            taken = deadline - timedelta(minutes=20)
+            recorded = taken + timedelta(seconds=1)
+            conn.execute("insert into transfer_flow_batches values (%s,%s,%s,%s,%s,1)",
+                         ("2099-00", taken, recorded, week, deadline))
+            conn.execute("""insert into player_transfer_flow (season, taken_at, player_code, now_cost, transfers_in, transfers_out)
+                            values (%s,%s,101,%s,0,0)""", ("2099-00", taken, cost))
+        scores = prices.score(conn, "2099-00", end + timedelta(hours=1))
+        assert {row["id"] for row in scores} == {first, second}
+        assert all(row["coverage"] == 1 and row["log_loss"] == pytest.approx(-np.log(0.7)) for row in scores)
+        assert conn.execute("select count(distinct actual_digest) from price_outcomes").fetchone() == (1,)
+        conn.rollback()

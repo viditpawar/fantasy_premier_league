@@ -17,6 +17,7 @@ the current season walk-forward, refitting before every gameweek.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -82,9 +83,9 @@ def fixture_entries(rows: pd.DataFrame, rates: pd.DataFrame) -> pd.DataFrame:
     return merged.set_index("index")[["fixture", "club", "team_rate", "against_rate"]]
 
 
-def prepare(conn, settings: Settings, seasons=None) -> Data:
+def prepare(conn, settings: Settings, seasons=None, odds_mode=match.odds.RECONSTRUCTED) -> Data:
     """Load rows and history features; add the match model's rates for `seasons`."""
-    matches = match.load_matches(conn)
+    matches = match.load_matches(conn, odds_mode)
     rows = load_rows(conn, matches)
     data = Data(matches, rows, features(rows, settings))
     if seasons:
@@ -226,7 +227,8 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
 
     settings = settings or Settings()
     now = match._days(datetime.now(UTC)) if now is None else now
-    matches = match.load_matches(conn)
+    cutoff = datetime.fromtimestamp(now * 86400, UTC)
+    matches = match.load_matches(conn, cutoff=cutoff)
     season = max(matches.season)
     target = match.open_gameweek(matches, season, now)
     if target is None:
@@ -235,7 +237,7 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
     model = match.fit(matches, now, match.CONFIG)
     index = np.flatnonzero((matches.season == season) & (matches.gameweek >= target)
                            & (matches.gameweek <= last) & ~matches.done)
-    home_rate, away_rate = match.expected_goals(model, matches, index, match.CONFIG["odds_weight"])
+    home_rate, away_rate = match.expected_goals(model, matches, index, match.CONFIG["odds_weight"], cutoff=now)
 
     rows = load_rows(conn, matches)
     players = pd.DataFrame(conn.execute(
@@ -270,8 +272,16 @@ def upcoming(conn, settings: Settings | None = None, now: float | None = None,
     entries["position"] = frame["position"].to_numpy()[rows_index]
     rates = club_weights(entries, rates.loc[rows_index], minutes[rows_index], prior)
     inputs = Inputs(entries, frame.loc[rows_index], rates, minutes[rows_index], prior, rules_for(season), season, now)
+    known = rows.loc[rows["kickoff"] + match.RESULT_DELAY_DAYS < now].drop(columns="fixtures")
+    known = known.sort_values(["season", "gameweek", "player_code"])
+    fingerprint = hashlib.sha256(pd.util.hash_pandas_object(known, index=False).to_numpy().tobytes())
+    fingerprint.update(match.training_fingerprint(matches, now).encode())
     return {"season": season, "target": target, "last": last, "now": now, "players": frame, "rows": rows,
-            "trained_through": conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0], "inputs": inputs}
+            "trained_through": conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0], "inputs": inputs,
+            "information_cutoff": cutoff, "odds_mode": matches.odds_mode,
+            "fixtures": match.fixture_inputs(matches, index, match.CONFIG["odds_weight"], now),
+            "configuration": {"components": asdict(settings), "match": match.CONFIG},
+            "artifact": fingerprint.hexdigest()}
 
 
 def forecast(conn, settings: Settings | None = None, now: float | None = None,
@@ -284,7 +294,8 @@ def forecast(conn, settings: Settings | None = None, now: float | None = None,
     state = upcoming(conn, settings, now, horizon)
     if state["target"] is None:
         return {"season": state["season"], "target": None, "players": {}}
-    return {key: state[key] for key in ("season", "target", "last", "trained_through")} | {
+    return {key: state[key] for key in ("season", "target", "last", "trained_through", "odds_mode", "fixtures",
+                                       "information_cutoff", "configuration", "artifact")} | {
         "players": per_player(state)}
 
 
@@ -324,6 +335,9 @@ def record_forecast(conn, result: dict) -> dict:
         p60={code: row["p60"] for code, row in players.items()},
         availability=ledger.current_availability(conn, result["season"]),
         model_version=MODEL_NAME, trained_through=result["trained_through"], gate_passed=None,
+        target=result["target"], configuration=result["configuration"], fixtures=result["fixtures"],
+        information_cutoff=result["information_cutoff"], odds_mode=result["odds_mode"],
+        artifact_version=result["artifact"], input_details={"training_data_fingerprint": result["artifact"]},
     )
 
 

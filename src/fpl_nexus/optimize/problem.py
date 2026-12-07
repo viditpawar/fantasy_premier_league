@@ -76,6 +76,7 @@ class Problem:
     played: np.ndarray | None = None    # (players, weeks, draws) any minutes that week
     club_name: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    forecast_inputs: dict = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.player_id)
@@ -243,4 +244,6 @@ def load(conn, state: dict, horizon: int, sims: int, seed: int = 0, free_transfe
         matches={t: [sorted(set(g)) for g in groups.values()] for t, groups in matches.items()},
         club_name={int(code): name for code, name in names},
         notes=[f"Forecasts use results through GW{state['trained_through']}."],
+        forecast_inputs={key: state[key] for key in ("odds_mode", "fixtures", "configuration")}
+        | {"information_cutoff": state["information_cutoff"].isoformat()},
     )

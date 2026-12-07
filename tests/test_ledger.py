@@ -43,7 +43,7 @@ def test_record_replaces_the_source_forecast_for_the_open_deadline():
     result = ledger.record(
         conn, "2026-27", "learned", {100: {15: 4.0, 16: 3.5}}, model_version="v", gate_passed=True
     )
-    assert result == {"recorded": 2, "deadline_gw": 15}
+    assert result["recorded"] == 2 and result["deadline_gw"] == 15 and result["forecast_run_id"]
     statements = [call.args[0] for call in conn.execute.call_args_list]
     assert any("delete from ledger_runs" in sql for sql in statements)
     _, rows = conn.cursor.return_value.executemany.call_args.args
@@ -103,13 +103,17 @@ def test_published_forecast_is_recorded_only_for_the_open_deadline():
         def execute(sql, params=None):
             result = MagicMock()
             if "from prediction_runs" in sql:
-                result.fetchone.return_value = ("learned-hgb-v3", 13, True, run_from)
+                result.fetchone.return_value = ("learned-hgb-v3", 13, True, run_from, deadline[1] - timedelta(days=1))
             elif "from gameweeks" in sql:
                 result.fetchone.return_value = deadline
             elif "from player_predictions" in sql:
                 result.__iter__.return_value = iter([(100, 15, 4.0, 0.9), (100, 16, 3.0, None)])
             elif "from players" in sql:
                 result.fetchall.return_value = [(100, "d", 50)]
+            elif "from forecast_runs" in sql:
+                result.fetchone.return_value = None
+            elif "returning id" in sql:
+                result.fetchone.return_value = ("archive-id",)
             return result
 
         conn.execute.side_effect = execute

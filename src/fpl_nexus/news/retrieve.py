@@ -204,6 +204,79 @@ MIN_QUOTE_WORDS = 3
 INJURY_TERMS = frozenset({"hamstring", "thigh", "calf", "knee", "ankle", "groin", "hip", "shoulder", "achilles",
                           "adductor", "quad", "quadriceps", "metatarsal", "ligament", "acl", "concussion", "illness",
                           "foot", "toe"})
+OUT = re.compile(r"\b(?:ruled out|out (?:of|with)|will miss|misses|unavailable|suspended|will not (?:play|start|feature))\b")
+AVAILABLE = re.compile(r"\b(?:fit|available|cleared to play|will (?:play|start|feature)|will not miss)\b")
+RETURN = re.compile(r"\b(?:expected back|back on|return(?:s|ing)?|back for)\b")
+HEDGE = re.compile(r"\b(?:if|unless|provided|pending|may|might|could|possibly|expected|hopes?|targeting|speculat\w*|"
+                   r"cannot say|can t say|will see|too early|no (?:fixed|confirmed|definite) date)\b")
+PAST = re.compile(r"\b(?:last season|last year|previously|used to|had been|earlier in his career)\b")
+NEGATION = re.compile(r"\b(?:not|never|no longer|isn t|wasn t|hasn t|hadn t)\b")
+AMBIGUOUS_DATE = re.compile(r"\b(?:no (?:fixed|confirmed|definite) date|within weeks|in a few weeks|no timetable|soon)\b")
+MONTH = re.compile(r"\b(jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)"
+                   r"(?:uary|ruary|ch|il|e|y|ust|tember|ober|ember)?\b")
+NEGATED_INJURY = re.compile(r"\b(?:no|not|never|without|ruled out)\b(?:\W+\w+){0,3}\W+("
+                            + "|".join(sorted(INJURY_TERMS)) + r")\b")
+
+
+def month_names(text: str) -> set[str]:
+    months = set(MONTH.findall(text))
+    if re.search(r"\b(?:\d{1,2} may|may \d{1,2})\b", text):
+        months.add("may")
+    return months
+
+
+def statement_type(text: str) -> str | None:
+    if re.search(r"\b(?:not ruled out|not certain|not clear)\b", text):
+        return None
+    if match := OUT.search(text):
+        return None if NEGATION.search(text[max(0, match.start() - 22):match.start()]) else "out"
+    if match := AVAILABLE.search(text):
+        return "out" if NEGATION.search(text[max(0, match.start() - 22):match.start()]) else "available"
+    if RETURN.search(text):
+        return "return"
+    return "injury" if set(text.split()) & INJURY_TERMS else None
+
+
+def semantic_problem(claim: dict, quote: str, sources: list[dict], link) -> str | None:
+    """Check the quoted clause in context, allowing abstention for unresolved wording."""
+    text = fold(claim["text"])
+    kind = statement_type(text)
+    names = set().union(*(codes for _, codes in link(claim["text"])))
+    quoting, relevant = [], []
+    for source in sources:
+        for sentence in re.split(r"[.!?;]+", source["text"]):
+            for clause in re.split(r"\b(?:but|while|whereas)\b", sentence, flags=re.IGNORECASE):
+                named = set().union(*(codes for _, codes in link(clause)))
+                if names and (named and not names <= named or not named and not names <= source["codes"]):
+                    continue
+                body = fold(clause)
+                relevant.append(body)
+                if f" {quote} " in f" {body} ":
+                    quoting.append(body)
+    if not quoting:
+        return "the supporting quote refers to another player or crosses separate statements"
+    if kind is None:
+        return None
+    speculative = bool(HEDGE.search(text)) or claim.get("certainty") == "speculation"
+    if kind == "injury":
+        supported = [body for body in quoting if not PAST.search(body)
+                     and set(body.split()) & set(text.split()) & INJURY_TERMS
+                     and bool(NEGATED_INJURY.search(body)) == bool(NEGATED_INJURY.search(text))]
+    else:
+        supported = [body for body in quoting if not PAST.search(body) and statement_type(body) == kind]
+    if not supported:
+        return "the quoted statement does not support that availability or injury in context"
+    if not speculative and all(HEDGE.search(body) for body in supported):
+        return "the claim presents conditional or speculative evidence as certain"
+    if kind == "return" and re.search(r"\d", text):
+        numbers, months = set(re.findall(r"\b\d+\b", text)), month_names(text)
+        if not any(not AMBIGUOUS_DATE.search(body) and numbers <= set(re.findall(r"\b\d+\b", body))
+                   and months <= month_names(body) for body in supported):
+            return "the quoted statement does not establish that return date"
+    types = {statement_type(body) for body in relevant if not PAST.search(body) and not HEDGE.search(body)}
+    if not speculative and kind in {"out", "available"} and {"out", "available"} <= types:
+        return "the cited reports conflict about availability"
+    return None
 
 
 def check_citations(answer: str, count: int) -> dict:
@@ -231,7 +304,7 @@ def claim_problem(claim: dict, evidence: list[dict], facts: list[dict], asked_at
     - its specifics are in a cited item: every number (or token with a digit, such as GW15), every injury
       term (INJURY_TERMS) and every club it names (`clubs`: text to club codes, aliases included).
 
-    Presence is checked, not meaning: a claim can still misread an item it quotes correctly.
+    Availability and injury claims also need support from the quoted clause in context.
     """
     cites = _cites(claim)
     if not cites:
@@ -241,8 +314,7 @@ def claim_problem(claim: dict, evidence: list[dict], facts: list[dict], asked_at
         if cite == "FPL":
             if not facts:
                 return "cites FPL facts that were not supplied"
-            sources.append({"text": " ".join(f["line"] for f in facts), "codes": {f["code"] for f in facts},
-                            "clubs": set(), "when": None})
+            sources.extend({"text": f["line"], "codes": {f["code"]}, "clubs": set(), "when": None} for f in facts)
         elif cite.isdigit() and 1 <= int(cite) <= len(evidence):
             item = evidence[int(cite) - 1]
             sources.append({"text": f"{item['title']}. {item.get('summary') or ''}",
@@ -269,7 +341,7 @@ def claim_problem(claim: dict, evidence: list[dict], facts: list[dict], asked_at
         cited_clubs = set().union(*(source["clubs"] | set(clubs(source["text"])) for source in sources))
         if set(clubs(claim.get("text") or "")) - cited_clubs:
             return "the cited items do not mention a club it names"
-    return None
+    return semantic_problem(claim, quote, sources, link)
 
 
 def ground(claims: list[dict], evidence: list[dict], facts: list[dict], asked_at: datetime, link,

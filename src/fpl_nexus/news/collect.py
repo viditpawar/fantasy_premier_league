@@ -187,17 +187,19 @@ def fpl_items(conn, season: str, since: datetime) -> list[dict]:
 # --- storage -----------------------------------------------------------------
 
 
-def store(conn, items: list[dict]) -> list[int]:
+def store(conn, items: list[dict], retrieved_at: datetime | None = None) -> list[int]:
     """Insert new items (by URL); returns the ids of those inserted."""
     ids = []
+    retrieved_at = retrieved_at or datetime.now(UTC)
     for item in items:
         row = conn.execute(
             """insert into news_items (season, source, category, credibility, url, title, summary, title_key,
-                   published_at, player_codes, club_codes)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   published_at, player_codes, club_codes, retrieved_at)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                on conflict (url) do nothing returning id""",
             (item["season"], item["source"], item["category"], item["credibility"], item["url"], item["title"],
-             item["summary"], item["title_key"], item["published_at"], item["player_codes"], item["club_codes"]),
+             item["summary"], item["title_key"], item["published_at"], item["player_codes"], item["club_codes"],
+             retrieved_at),
         ).fetchone()
         if row:
             ids.append(row[0])
@@ -218,12 +220,12 @@ def record_fpl_signals(conn, items: list[dict]) -> int:
         published = item["published_at"] or datetime.now(UTC)
         conn.execute(
             """insert into news_signals (item_id, season, player_code, kind, status, expected_return, confirmed,
-                   quote, extractor)
-               values (%s, %s, %s, %s, %s, %s, true, %s, 'fpl-rule')
+                   quote, extractor, created_at)
+               values (%s, %s, %s, %s, %s, %s, true, %s, 'fpl-rule', clock_timestamp())
                on conflict (item_id, player_code, kind) do nothing""",
             (item["id"], item["season"], item["player_codes"][0], kind, status,
              expected_return(item["summary"], published), item["summary"][:300]))
-        conn.execute("update news_items set extracted_at = now() where id = %s", (item["id"],))
+        conn.execute("update news_items set extracted_at = clock_timestamp() where id = %s", (item["id"],))
         count += 1
     return count
 
@@ -235,9 +237,10 @@ def collect(conn, season: str, since: datetime, feeds=FEEDS, log=print) -> dict:
     for feed in feeds:
         try:
             response = requests.get(feed.url, timeout=30, headers={"User-Agent": USER_AGENT})
+            retrieved_at = datetime.now(UTC)
             response.raise_for_status()
             items = feed_items(feed, linker, season, response.text)
-            summary[feed.key] = {"entries": len(items), "new": len(store(conn, items))}
+            summary[feed.key] = {"entries": len(items), "new": len(store(conn, items, retrieved_at))}
         except Exception as exc:  # noqa: BLE001 - one broken feed must not stop the rest
             summary[feed.key] = {"error": str(exc)[:200]}
         log(f"  [news] {feed.key}: {summary[feed.key]}")
@@ -245,4 +248,8 @@ def collect(conn, season: str, since: datetime, feeds=FEEDS, log=print) -> dict:
     new = store(conn, items)
     summary["fpl"] = {"entries": len(items), "new": len(new), "signals": record_fpl_signals(conn, items)}
     log(f"  [news] fpl: {summary['fpl']}")
+    from psycopg.types.json import Jsonb
+
+    conn.execute("insert into news_collection_runs (season, sources) values (%s, %s)",
+                 (season, Jsonb({key: "error" not in value for key, value in summary.items()})))
     return summary

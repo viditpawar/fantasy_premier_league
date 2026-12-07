@@ -31,6 +31,7 @@ plain league average.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import warnings
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ import numpy as np
 from scipy.stats import poisson
 
 from fpl_nexus.config import MODEL_DIR
+from fpl_nexus.ingest import odds
 
 MODEL_NAME = "match-poisson-odds-v1"
 REPORT = "match-model-report.json"
@@ -103,11 +105,15 @@ class Matches:
     codes: list[int]
     names: dict[int, str]
     deadlines: dict[tuple[str, int], float] = field(default_factory=dict)
+    official_deadlines: dict[tuple[str, int], float] = field(default_factory=dict)
     # Expected goals implied by bookmaker odds, and whether they were collected
     # before the fixture's gameweek deadline (only then may they be used).
     odds_home: np.ndarray | None = None
     odds_away: np.ndarray | None = None
     odds_usable: np.ndarray | None = None
+    odds_available: np.ndarray | None = None
+    odds_mode: str = odds.NONE
+    odds_snapshots: dict[tuple[str, int], dict] = field(default_factory=dict)
 
     def __len__(self) -> int:
         return len(self.fixture)
@@ -163,6 +169,7 @@ def build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows=()) -> Matches
         names=names,
     )
     recorded = {(season, gw): _days(moment) for season, gw, moment in deadline_rows if moment}
+    data.official_deadlines = recorded
     for season, gameweek in {(s, g) for s, g in zip(data.season, data.gameweek) if g > 0}:
         if (season, gameweek) in recorded:
             data.deadlines[(season, gameweek)] = recorded[(season, gameweek)]
@@ -178,7 +185,7 @@ def build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows=()) -> Matches
 # "conservative" assumes collection up to a day later (so odds estimated within
 # a day of the deadline are dropped), "none" uses no odds at all (the fallback
 # when no deadline-safe odds exist).
-ODDS_TIMINGS = {"estimated": 0.0, "conservative": 1.0, "none": None}
+ODDS_TIMINGS = odds.TIMINGS
 
 
 def attach_odds(data: Matches, odds_rows, delay_days: float | None = 0.0) -> None:
@@ -190,16 +197,19 @@ def attach_odds(data: Matches, odds_rows, delay_days: float | None = 0.0) -> Non
     n = len(data)
     data.odds_home, data.odds_away = np.full(n, np.nan), np.full(n, np.nan)
     data.odds_usable = np.zeros(n, dtype=bool)
+    data.odds_available = np.full(n, np.inf)
     for i, key in enumerate(zip(data.season, data.fixture)):
         if key not in odds:
             continue
         collected, home, away = odds[key]
         deadline = data.deadlines.get((data.season[i], int(data.gameweek[i])))
         data.odds_home[i], data.odds_away[i] = home, away
-        data.odds_usable[i] = deadline is not None and collected <= deadline and home > 0 and away > 0
+        data.odds_available[i] = collected
+        data.odds_usable[i] = deadline is not None and collected < deadline and home > 0 and away > 0
 
 
-def load_matches(conn, odds_timing: str = "estimated") -> Matches:
+def load_matches(conn, odds_timing: str = odds.STRICT, *, cutoff: datetime | None = None) -> Matches:
+    cutoff = cutoff or datetime.now(UTC)
     fixture_rows = conn.execute(
         """
         select f.season, f.id, f.gameweek, f.kickoff_time, th.code, ta.code,
@@ -224,12 +234,19 @@ def load_matches(conn, odds_timing: str = "estimated") -> Matches:
     deadline_rows = conn.execute(
         "select season, id, deadline_time from gameweeks where deadline_time is not null"
     ).fetchall()
-    odds_rows = conn.execute(
-        "select season, fixture_id, collected_at, home_goals, away_goals from fixture_odds"
-    ).fetchall()
-    data = build_matches(fixture_rows, xg_rows, deadline_rows, odds_rows)
-    if odds_timing != "estimated":
-        attach_odds(data, odds_rows, ODDS_TIMINGS[odds_timing])
+    data = build_matches(fixture_rows, xg_rows, deadline_rows)
+    data.odds_mode = odds_timing
+    selected = odds.selected_odds(conn, odds_timing, cutoff)
+    schedules = {(s, fixture): (gameweek, kickoff) for s, fixture, gameweek, kickoff, *_ in fixture_rows}
+    deadlines = {(s, gameweek): deadline for s, gameweek, deadline in deadline_rows}
+    for key, snapshot in selected.items():
+        if schedules.get(key) != (snapshot["gameweek"], snapshot["kickoff"]):
+            continue
+        if odds_timing == odds.STRICT and deadlines.get((key[0], snapshot["gameweek"])) != snapshot["deadline"]:
+            continue
+        data.odds_snapshots[key] = snapshot
+    attach_odds(data, [(s, fixture, row["available_at"], row["home_goals"], row["away_goals"])
+                       for (s, fixture), row in data.odds_snapshots.items()])
     return data
 
 
@@ -244,6 +261,12 @@ def odds_timing_check(conn, current: str) -> dict:
         result = evaluate(data, current, config=CONFIG, search=False)
         usable = data.odds_usable if data.odds_usable is not None else np.zeros(len(data), dtype=bool)
         report["timings"][timing] = {
+            "evidence": {
+                odds.STRICT: "observed odds on unchanged recorded schedules; zero coverage is a no-odds result",
+                odds.RECONSTRUCTED: "reconstruction using inferred collection times and archived schedules",
+                odds.CONSERVATIVE: "reconstruction using inferred collection times plus 24 hours",
+                odds.NONE: "no bookmaker inputs",
+            }[timing],
             "matches_with_usable_odds": {season: int((usable & (data.season == season) & data.done).sum())
                                          for season in (HOLDOUT, current)},
             "holdout": result["holdout"], "current": result["current"], "gate": result["gate"]}
@@ -309,13 +332,25 @@ def fit(data: Matches, cutoff: float, config: dict):
     return model
 
 
+def training_fingerprint(data: Matches, cutoff: float, config: dict = CONFIG) -> str:
+    index = np.flatnonzero(usable(data, cutoff, config["half_life"]))
+    digest = hashlib.sha256(repr(data.codes).encode())
+    columns = ("fixture", "kickoff", "home", "away", "home_goals", "away_goals", "home_xg", "away_xg",
+               "home_promoted", "away_promoted")
+    for name in columns:
+        digest.update(np.asarray(getattr(data, name)[index], dtype="<f8").tobytes())
+    return digest.hexdigest()
+
+
 def expected_goals(model, data: Matches, index: np.ndarray,
-                   odds_weight: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+                   odds_weight: float = 0.0, cutoff: float | None = None) -> tuple[np.ndarray, np.ndarray]:
     """The model's rates, blended on the log scale with usable odds-implied rates."""
     rates = model.predict(_sides(data, index))
     home, away = rates[: len(index)].copy(), rates[len(index):].copy()
     if odds_weight > 0 and data.odds_usable is not None:
         usable = data.odds_usable[index]
+        if cutoff is not None:
+            usable &= data.odds_available[index] < cutoff
         for own, implied in ((home, data.odds_home[index]), (away, data.odds_away[index])):
             own[usable] = np.exp(odds_weight * np.log(implied[usable])
                                  + (1 - odds_weight) * np.log(own[usable]))
@@ -573,8 +608,24 @@ def evaluate(data: Matches, current: str, config: dict | None = None, search: bo
 
 
 def open_gameweek(data: Matches, season: str, now: float) -> int | None:
-    upcoming = [gw for (s, gw), deadline in data.deadlines.items() if s == season and deadline > now]
-    return min(upcoming) if upcoming else None
+    upcoming = [(deadline, gw) for (s, gw), deadline in data.official_deadlines.items() if s == season and deadline > now]
+    return min(upcoming)[1] if upcoming else None
+
+
+def fixture_inputs(data: Matches, index, odds_weight: float, cutoff: float) -> list[dict]:
+    """Schedule and exact market snapshot for every consumed fixture."""
+    rows = []
+    for i in index:
+        season, fixture, week = str(data.season[i]), int(data.fixture[i]), int(data.gameweek[i])
+        snapshot = data.odds_snapshots.get((season, fixture))
+        deadline = data.deadlines.get((season, week))
+        rows.append({
+            "fixture_id": fixture, "gameweek": week, "kickoff_days": float(data.kickoff[i]),
+            "deadline_days": deadline, "home_code": data.codes[data.home[i]], "away_code": data.codes[data.away[i]],
+            "odds_snapshot_id": snapshot["id"] if snapshot and odds_weight > 0 and data.odds_usable[i]
+            and data.odds_available[i] < cutoff else None,
+        })
+    return rows
 
 
 def forecast(data: Matches, season: str, first: int, last: int, now: float, config: dict = CONFIG) -> list[dict]:
@@ -585,10 +636,11 @@ def forecast(data: Matches, season: str, first: int, last: int, now: float, conf
     )
     if model is None or len(index) == 0:
         return []
-    home_rate, away_rate = expected_goals(model, data, index, config.get("odds_weight", 0.0))
+    weight = config.get("odds_weight", 0.0)
+    home_rate, away_rate = expected_goals(model, data, index, weight, cutoff=now)
     p = probabilities(home_rate, away_rate)
     rows = []
-    for i, position in enumerate(index):
+    for i, (position, inputs) in enumerate(zip(index, fixture_inputs(data, index, weight, now))):
         rows.append({
             "season": season,
             "gameweek": int(data.gameweek[position]),
@@ -602,6 +654,8 @@ def forecast(data: Matches, season: str, first: int, last: int, now: float, conf
             "p_away": round(float(p["away"][i]), 4),
             "home_clean_sheet": round(float(p["home_clean_sheet"][i]), 4),
             "away_clean_sheet": round(float(p["away_clean_sheet"][i]), 4),
+            "odds_snapshot_id": inputs["odds_snapshot_id"],
+            "fixture_inputs": inputs,
         })
     return sorted(rows, key=lambda r: (r["gameweek"], r["home"]))
 
@@ -635,15 +689,30 @@ def ratings(data: Matches, season: str, now: float, config: dict = CONFIG) -> li
 SAVE_HORIZON = 6
 
 
-def record_forecasts(conn, season: str, rows: list[dict], model: str = MODEL_NAME) -> dict:
+def record_forecasts(conn, season: str, rows: list[dict], model: str = MODEL_NAME, *,
+                     cutoff=None, odds_mode=odds.STRICT, target=None, artifact=None) -> dict:
     """Keep the latest pre-deadline forecast for the open deadline. The caller commits."""
+    from fpl_nexus.evaluate.forecast_runs import append
     from fpl_nexus.evaluate.ledger import open_deadline
 
     deadline = open_deadline(conn, season)
     if deadline is None or datetime.now(UTC) >= deadline[1]:
         return {"recorded": 0, "reason": "no open deadline"}
     deadline_gw = deadline[0]
+    if target is not None and target != deadline_gw:
+        return {"recorded": 0, "reason": "forecast and open deadline disagree"}
     rows = [r for r in rows if r["gameweek"] >= deadline_gw]
+    if not rows:
+        return {"recorded": 0, "reason": "no forecasts for the open deadline"}
+    if cutoff is not None and cutoff >= deadline[1]:
+        return {"recorded": 0, "reason": "forecast cutoff is outside the open decision"}
+    fixture_inputs = [r["fixture_inputs"] for r in rows if "fixture_inputs" in r]
+    archive = append(conn, season, "match", deadline, sorted({r["gameweek"] for r in rows}), rows,
+                     model_version=model, configuration=CONFIG, fixtures=fixture_inputs or None,
+                     information_cutoff=cutoff, odds_mode=odds_mode, artifact_version=artifact,
+                     input_details={"training_data_fingerprint": artifact})
+    if archive is None:
+        return {"recorded": 0, "reason": "deadline passed during recording"}
     conn.execute(
         "delete from match_forecasts where season = %s and deadline_gw = %s and model = %s",
         (season, deadline_gw, model),
@@ -651,17 +720,17 @@ def record_forecasts(conn, season: str, rows: list[dict], model: str = MODEL_NAM
     conn.cursor().executemany(
         """
         insert into match_forecasts (season, deadline_gw, model, fixture_id, gameweek,
-            home_goals, away_goals, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet)
-        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            home_goals, away_goals, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet, odds_snapshot_id)
+        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         [
             (season, deadline_gw, model, r["fixture_id"], r["gameweek"], r["home_goals"],
              r["away_goals"], r["p_home"], r["p_draw"], r["p_away"], r["home_clean_sheet"],
-             r["away_clean_sheet"])
+             r["away_clean_sheet"], r.get("odds_snapshot_id"))
             for r in rows
         ],
     )
-    return {"recorded": len(rows), "deadline_gw": deadline_gw}
+    return {"recorded": len(rows), "deadline_gw": deadline_gw, "forecast_run_id": str(archive)}
 
 
 def score_recorded(conn, data: Matches, season: str, gameweek: int, model: str = MODEL_NAME) -> dict:
@@ -722,7 +791,7 @@ def main() -> None:
     grade = sub.add_parser("score", help="score saved forecasts for a played gameweek")
     grade.add_argument("--gameweek", type=int, required=True)
     sub.add_parser("odds", help="choose the bookmaker-odds weight on the validation seasons")
-    sub.add_parser("odds-timing", help="the fixed model under estimated, conservative and no odds timing")
+    sub.add_parser("odds-timing", help="the fixed model under all four timing assumptions")
     args = parser.parse_args()
 
     if args.command == "odds-timing":
@@ -734,13 +803,16 @@ def main() -> None:
                   f"{'PASSED' if part['gate']['passed'] else 'FAILED'}")
             _print_summary(f"  held out {HOLDOUT}", part["holdout"])
             _print_summary(f"  current {season}", part["current"])
-        path = Path(MODEL_DIR) / "match-odds-timing.json"
+        path = Path(MODEL_DIR) / "match-odds-timing-v2.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
         print(f"Report saved to {path}")
         return
 
+    cutoff = datetime.now(UTC)
     with get_connection() as conn:
-        data = load_matches(conn)
+        timing = odds.RECONSTRUCTED if args.command in {"evaluate", "odds"} else odds.STRICT
+        data = load_matches(conn, timing, cutoff=cutoff)
         season = conn.execute("select max(season) from gameweeks").fetchone()[0]
 
     if args.command == "evaluate":
@@ -776,7 +848,7 @@ def main() -> None:
             _print_summary(f"GW{args.gameweek} saved forecasts", score_recorded(conn, data, season, args.gameweek))
         return
 
-    now = _days(datetime.now(UTC))
+    now = _days(cutoff)
     first = open_gameweek(data, season, now)
     if first is None:
         print("No upcoming deadline.")
@@ -791,7 +863,8 @@ def main() -> None:
     if args.save:
         saved = forecast(data, season, first, first + SAVE_HORIZON - 1, now)
         with get_connection() as conn:
-            result = record_forecasts(conn, season, saved)
+            result = record_forecasts(conn, season, saved, cutoff=cutoff, odds_mode=data.odds_mode, target=first,
+                                      artifact=training_fingerprint(data, now))
             conn.commit()
         print(f"\nSaved: {result}")
     if args.ratings:

@@ -31,6 +31,7 @@ from scipy.stats import spearmanr
 
 from fpl_nexus.advisor.gameweeks import COMPLETED
 from fpl_nexus.advisor.model import availability_risk
+from fpl_nexus.evaluate import forecast_runs
 
 POSITIONS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 TOP_K = 5
@@ -44,7 +45,7 @@ FORM_SOURCE = "form-5"
 def open_deadline(conn, season: str) -> tuple[int, datetime] | None:
     """The first gameweek whose deadline has not passed, and that deadline."""
     row = conn.execute(
-        "select id, deadline_time from gameweeks where season = %s and deadline_time > now()"
+        "select id, deadline_time from gameweeks where season = %s and deadline_time > statement_timestamp()"
         " order by deadline_time limit 1",
         (season,),
     ).fetchone()
@@ -101,6 +102,14 @@ def record(
     model_version: str | None = None,
     trained_through: int | None = None,
     gate_passed: bool | None = None,
+    target: int | None = None,
+    origin: str = "live",
+    artifact_version: str | None = None,
+    configuration: dict | None = None,
+    input_details: dict | None = None,
+    fixtures: list[dict] | None = None,
+    information_cutoff: datetime | None = None,
+    odds_mode: str = "none",
 ) -> dict:
     """Replace `source`'s forecast for the open deadline. The caller commits.
 
@@ -111,12 +120,31 @@ def record(
     if deadline is None:
         return {"recorded": 0, "reason": "no open deadline"}
     deadline_gw, deadline_time = deadline
+    if target is not None and target != deadline_gw:
+        return {"recorded": 0, "reason": "forecast and open deadline disagree"}
     if datetime.now(UTC) >= deadline_time:
         return {"recorded": 0, "reason": f"GW{deadline_gw} deadline has passed"}
     rows = ledger_rows(season, deadline_gw, source, points, p60, availability)
     if not rows:
         return {"recorded": 0, "reason": "no predictions at or after the open deadline"}
     generated = datetime.now(UTC)
+    weeks = sorted({row[3] for row in rows})
+    universe = conn.execute(
+        """select p.code, p.team_id, p.element_type, p.now_cost, t.code, p.id
+           from players p join teams t on t.season = p.season and t.id = p.team_id
+           where p.season = %s and p.element_type between 1 and 4 order by p.code""", (season,)).fetchall()
+    archive_id = forecast_runs.append(
+        conn, season, source, deadline, weeks,
+        sorted((code, gameweek, prediction, chance, playing)
+               for _, _, _, gameweek, code, prediction, chance, playing in rows),
+        model_version=model_version, artifact_version=artifact_version, configuration=configuration,
+        input_details={"trained_through": trained_through, "gate_passed": gate_passed, "player_universe": universe,
+                       **(input_details or {})},
+        fixtures=fixtures, generated_at=generated, information_cutoff=information_cutoff, origin=origin,
+        odds_mode=odds_mode,
+    )
+    if archive_id is None:
+        return {"recorded": 0, "reason": "deadline passed during recording"}
     # History first (audit R10): appended before the scored copy is replaced.
     history = history_rows(conn, season, deadline_gw, source, rows, model_version, generated)
     if history:
@@ -148,7 +176,7 @@ def record(
         """,
         rows,
     )
-    return {"recorded": len(rows), "deadline_gw": deadline_gw}
+    return {"recorded": len(rows), "deadline_gw": deadline_gw, "forecast_run_id": str(archive_id)}
 
 
 def _same(a: tuple, b: tuple) -> bool:
@@ -159,13 +187,15 @@ def _same(a: tuple, b: tuple) -> bool:
 def history_rows(conn, season: str, deadline_gw: int, source: str, rows: list[tuple], model_version: str | None,
                  generated: datetime) -> list[tuple]:
     """`ledger_history` rows (audit R10): the open deadline's own gameweek, players whose forecast changed."""
-    last = {int(code): (points, p60, playing) for code, points, p60, playing in conn.execute(
-        """select distinct on (player_code) player_code, predicted_points, p60, availability
+    last = {int(code): (version, (points, p60, playing)) for code, version, points, p60, playing in conn.execute(
+        """select distinct on (player_code) player_code, model_version, predicted_points, p60, availability
            from ledger_history where season = %s and deadline_gw = %s and source = %s
            order by player_code, generated_at desc""", (season, deadline_gw, source)).fetchall()}
     out = []
     for _season, _deadline, _source, gameweek, code, points, p60, playing in rows:
-        if gameweek != deadline_gw or (code in last and _same(last[code], (points, p60, playing))):
+        previous = last.get(code)
+        if gameweek != deadline_gw or (previous and previous[0] == model_version
+                                       and _same(previous[1], (points, p60, playing))):
             continue
         out.append((season, deadline_gw, source, code, generated, model_version, points, p60, playing))
     return out
@@ -187,7 +217,7 @@ def record_fpl_expected_points(conn, season: str, bootstrap: dict) -> dict:
         for element in bootstrap.get("elements", [])
         if element.get("ep_next") not in (None, "")
     }
-    return record(conn, season, "fpl-ep", points, model_version="fpl-ep_next")
+    return record(conn, season, "fpl-ep", points, model_version="fpl-ep_next", target=next_event, origin="fpl-bootstrap")
 
 
 def record_published(conn, season: str) -> dict:
@@ -198,7 +228,7 @@ def record_published(conn, season: str) -> dict:
     the forecast the advisor would have used closest to the deadline.
     """
     run = conn.execute(
-        "select model_version, trained_through, gate_passed, from_gameweek from prediction_runs"
+        "select model_version, trained_through, gate_passed, from_gameweek, generated_at from prediction_runs"
         " where season = %s",
         (season,),
     ).fetchone()
@@ -217,11 +247,19 @@ def record_published(conn, season: str) -> dict:
             p60.setdefault(code, {})[gameweek] = float(chance)
     if not points:
         return {"recorded": 0, "reason": "the published run has no predictions"}
-    version, trained_through, passed, _ = run
+    version, trained_through, passed, target, published_at = run
+    archive = conn.execute(
+        """select id, artifact_version, configuration, input_digest from forecast_runs
+           where season = %s and deadline_gw = %s and source = 'learned' and origin = 'model-publish'
+             and model_version = %s order by recorded_at desc limit 1""", (season, target, version)).fetchone()
+    inputs = forecast_runs.read_payload(conn, archive[3]) if archive else None
     return record(
         conn, season, "learned", points, p60=p60,
         availability=current_availability(conn, season),
         model_version=version, trained_through=trained_through, gate_passed=passed,
+        target=target, origin="availability-refresh", artifact_version=archive[1] if archive else None,
+        configuration=archive[2] if archive else None, fixtures=(inputs or {}).get("fixtures"),
+        input_details={"published_at": published_at, "published_forecast_run_id": str(archive[0]) if archive else None},
     )
 
 

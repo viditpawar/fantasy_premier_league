@@ -224,6 +224,11 @@ def describe_plan(
     immediate = totals[0] - before[0]
     spent = sum(lookup[m["in_id"]]["now_cost"] for m in moves)
     sold = sum(p["selling_price"] for p in squad if p["player_id"] in {m["out_id"] for m in moves})
+    path = []
+    for gw, future in zip(weeks, lineups):
+        captains = [p["player_id"] for p in captain_order(ordered, set(future["starters"]), gw)]
+        path.append({"gameweek": gw, "starters": future["starters"], "bench": future["bench"],
+                     "captain": captains[0] if captains else None, "vice": captains[1] if len(captains) > 1 else None})
     return {
         "plan_id": plan_id,
         "kind": kind,
@@ -239,6 +244,7 @@ def describe_plan(
             p["player_id"] for p in captain_order(ordered, set(lineups[0]["starters"]), target)
         ],
         "squad_ids": [p["player_id"] for p in ordered],
+        "lineup_path": path,
         # Purchases may fall outside the truncated candidate lists; describe
         # them here so a reply can cite real values for every new player.
         "incoming": [incoming_detail(lookup[m["in_id"]], weeks) for m in moves],
@@ -280,6 +286,8 @@ def squad_plans(
     active_chip: str | None = None,
     avoid_clubs: frozenset[int] = frozenset(),
     tilt: float = 0.0,
+    *,
+    free_hit_available: bool = False,
 ) -> dict:
     """Best free-transfer plans (up to the free allowance) and a Wildcard squad.
 
@@ -361,6 +369,14 @@ def squad_plans(
                         and diff["cost_vs_wildcard"] <= DIFFERENTIAL_PLAN_COST
                     )
                     plans.append(diff)
+    if free_hit_available:
+        hit_pool = candidate_pool(players, owned, target, weeks[:1], avoid_clubs)
+        temporary = solve_squad(squad, hit_pool, weeks[:1], bank, None)
+        if temporary is not None:
+            plan = describe_plan("free-hit", "free_hit", squad, temporary, weeks[:1], baseline[:1], bank)
+            plan["eligible"] = plan["next_gameweek_gain"] > max(
+                (p["next_gameweek_gain"] for p in plans if p["kind"] == "free_transfers" and p["eligible"]), default=0)
+            plans.append(plan)
     return {
         "plans": plans,
         "pool_size": len(pool),

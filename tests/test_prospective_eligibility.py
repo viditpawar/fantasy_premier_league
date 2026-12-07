@@ -59,7 +59,8 @@ def table(weeks=(15, 16)):
 def test_compare_scores_identical_rows_and_counts_missing_forecasts(monkeypatch):
     seen = {}
 
-    def fake_replay(frame, source):
+    def fake_replay(frame, source, *, strict):
+        assert strict
         seen.setdefault("replay", []).append(int(frame["core"].sum()))
         return {"points": 10, "weeks": [{"points": 5}, {"points": 5}]}
 
@@ -75,12 +76,20 @@ def test_compare_scores_identical_rows_and_counts_missing_forecasts(monkeypatch)
 
 
 def test_compare_skips_weeks_that_do_not_qualify(monkeypatch):
-    monkeypatch.setattr(prospective, "replay", lambda frame, source: {
+    monkeypatch.setattr(prospective, "replay", lambda frame, source, *, strict: {
         "points": int(frame["gameweek"].nunique()), "weeks": [{"points": 1}] * frame["gameweek"].nunique()})
     monkeypatch.setattr(prospective, "ranking", lambda rows, core, pair: {s: {} for s in pair})
     monkeypatch.setattr(prospective, "ranking_summary", lambda parts: {s: {"return": 1.0} for s in parts})
     out = prospective.compare(table((15, 16, 17)), [], "nexus", [15, 17])
     assert out["rows"] == 10 and out["learned_replay_points"] == 2
+
+
+def test_consecutive_block_restarts_when_versions_change_or_a_week_is_missing():
+    weeks = list(range(15, 34))
+    runs = {(s, gw): ("v2" if gw >= 24 else "v1", BEFORE, DEADLINE)
+            for s in ("learned", "nexus") for gw in weeks if gw != 20}
+    report = setup(weeks, runs=runs)
+    assert prospective.first_comparable_block(report, "nexus") == list(range(24, 34))
 
 
 def test_duplicate_ledger_forecasts_are_an_error_not_silently_resolved():

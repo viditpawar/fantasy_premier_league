@@ -588,22 +588,39 @@ def published_is_current(conn) -> tuple[bool, str]:
     latest = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     target = next_gameweek(conn, season)
     run = conn.execute(
-        "select model_version, trained_through, from_gameweek, generated_at from prediction_runs"
+        "select model_version, trained_through, from_gameweek, generated_at, gate_passed from prediction_runs"
         " where season = %s",
         (season,),
     ).fetchone()
     if run is None:
         return False, "no published run"
-    version, trained_through, from_gameweek, generated_at = run
+    version, trained_through, from_gameweek, generated_at, passed = run
     if version != LEARNED_VERSION:
         return False, f"published by {version}"
     if trained_through != latest:
         return False, f"trained through GW{trained_through}, GW{latest} has finished"
     if from_gameweek != target:
         return False, f"published from GW{from_gameweek}, next deadline is GW{target}"
+    if not passed or not schedule_is_current(conn, season, target):
+        return False, "published gate or forecast schedule needs refreshing"
     if (datetime.now(UTC) - generated_at).total_seconds() > MAX_PREDICTION_AGE_HOURS * 3600:
         return False, "predictions need their daily fixture refresh"
     return True, f"already trained through GW{latest} and published from GW{target}"
+
+
+def schedule_is_current(conn, season: str, target: int | None) -> bool:
+    from fpl_nexus.evaluate import forecast_runs
+
+    deadline = ledger.open_deadline(conn, season)
+    if target is None or deadline is None or deadline[0] != target:
+        return False
+    archive = conn.execute(
+        """select deadline_time, target_gameweeks, input_digest from forecast_runs
+           where season = %s and deadline_gw = %s and source = 'learned' and origin = 'model-publish'
+           order by recorded_at desc limit 1""", (season, target)).fetchone()
+    return bool(archive and archive[0] == deadline[1]
+                and (forecast_runs.read_payload(conn, archive[2]) or {}).get("fixtures")
+                == json.loads(json.dumps(forecast_runs.fixture_schedule(conn, season, archive[1]), default=str)))
 
 
 def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
@@ -613,13 +630,18 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
     """
     meta, report = bundle["meta"], bundle["report"]
     season, passed = meta["season"], report["gate"]["passed"]
-    target = next_gameweek(conn, season)
+    deadline = ledger.open_deadline(conn, season)
+    target = deadline[0] if deadline else None
+    cutoff = datetime.now(UTC)
     conn.execute("delete from player_predictions where season = %s", (season,))
     written = 0
     ledger_result = None
     predictions = None
     if target is not None:
+        from fpl_nexus.evaluate.forecast_runs import fixture_schedule
+
         horizon = min(horizon, 39 - target)
+        fixtures = fixture_schedule(conn, season, list(range(target, target + horizon)))
         predictions = predict_upcoming(conn, bundle, season, target, horizon)
         # The ledger keeps every pre-deadline forecast, passing or not, so the
         # model can be scored on gameweeks it did not advise on.
@@ -633,8 +655,12 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
             model_version=meta["version"],
             trained_through=meta["trained_through"],
             gate_passed=passed,
+            target=target, origin="model-publish", information_cutoff=cutoff, fixtures=fixtures,
+            artifact_version=meta.get("trained_at"), configuration=meta.get("config"),
+            input_details={"training_data_fingerprint": meta.get("data_fingerprint"),
+                           "features": meta.get("features"), "params": meta.get("params")},
         )
-    if passed and predictions is not None:
+    if passed and predictions is not None and ledger_result and ledger_result.get("recorded"):
         rows = []
         for code, row in predictions.items():
             for gw, points in row["points"].items():
@@ -653,7 +679,7 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
         """
         insert into prediction_runs (season, model_version, trained_through,
             from_gameweek, gate_passed, summary, generated_at)
-        values (%s, %s, %s, %s, %s, %s, now())
+        values (%s, %s, %s, %s, %s, %s, clock_timestamp())
         on conflict (season) do update set
             model_version = excluded.model_version,
             trained_through = excluded.trained_through,

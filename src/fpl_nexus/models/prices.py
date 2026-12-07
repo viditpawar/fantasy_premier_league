@@ -8,30 +8,34 @@ is recorded after the deadline, so it only defines the label: the sign of
 price(t+1) - price(t).
 
     python -m fpl_nexus.models.prices check     # train on earlier seasons, test 2024-25 and 2025-26
-    python -m fpl_nexus.models.prices publish   # chances for the week after the open deadline (about 3 minutes)
+    python -m fpl_nexus.models.prices publish   # record a prospective shadow forecast near the deadline
+    python -m fpl_nexus.models.prices score     # score against timestamped price observations
 
 Result (6 December 2026): passed. Log loss 0.187 and 0.181 against 0.280 and
 0.275 for the transfer-threshold baseline (2024-25, 2025-26); calibration error
-0.002-0.004. The chances are published as information only.
+0.002-0.004. The historical evaluation used match-history timestamps.
 
-Live inputs come from each player's FPL history (the archive's own source) and
-the open window's transfers so far, so before the deadline the window is
-incomplete and the chances firm up as it nears.
+The archive stores match-history values without a documented deadline price
+timestamp. Live runs use cached history and are stored privately for
+prospective scoring with observed transfer-flow snapshots at both endpoints.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from fpl_nexus.config import MODEL_DIR
+from fpl_nexus.evaluate import forecast_runs
+from fpl_nexus.ingest.odds import UK
 
 FIRST_SEASON = "2021-22"
 TEST_SEASONS = ("2024-25", "2025-26")
@@ -44,16 +48,23 @@ FEATURES = [
     "price_prev", "dprice_prev", "dprice_season", "points_last", "minutes_last", "points_4", "gameweek",
 ]
 BASELINE_FEATURE = "net_owner"
-REPORT = Path(MODEL_DIR) / "prices-check.json"
+REPORT = Path(MODEL_DIR) / "prices-check-v2.json"
+MODEL_NAME = "nexus-prices-v2"
+MAX_LEAD = timedelta(hours=2)
+PARAMS = {"max_iter": 300, "learning_rate": 0.05, "max_leaf_nodes": 15, "min_samples_leaf": 200,
+          "l2_regularization": 1.0, "random_state": 0}
 
 
-def load(conn, last_season: str = TEST_SEASONS[-1]) -> pd.DataFrame:
+def load(conn, last_season: str = TEST_SEASONS[-1], *, first_season: str = FIRST_SEASON) -> pd.DataFrame:
     rows = conn.execute(
         """
-        select season, player_code, gameweek, value, selected, transfers_in, transfers_out, minutes, total_points
-        from player_gameweek_stats where season >= %s and season <= %s
+        select s.season, s.player_code, s.gameweek, s.value, s.selected, s.transfers_in, s.transfers_out,
+               s.minutes, s.total_points
+        from player_gameweek_stats s join gameweeks g on g.season = s.season and g.id = s.gameweek
+        where s.season >= %s and s.season <= %s and g.finished
+        order by s.season, s.player_code, s.gameweek
         """,
-        (FIRST_SEASON, last_season),
+        (first_season, last_season),
     ).fetchall()
     frame = pd.DataFrame(rows, columns=["season", "player_code", "gameweek", "value", "selected",
                                         "transfers_in", "transfers_out", "minutes", "points"])
@@ -105,8 +116,7 @@ def build(frame: pd.DataFrame) -> pd.DataFrame:
 def _gbm():
     from sklearn.ensemble import HistGradientBoostingClassifier
 
-    return HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, max_leaf_nodes=15,
-                                          min_samples_leaf=200, l2_regularization=1.0, random_state=0)
+    return HistGradientBoostingClassifier(**PARAMS)
 
 
 def _baseline():
@@ -175,7 +185,9 @@ def check(conn, log=print) -> dict:
     for season in TEST_SEASONS:
         seasons[season] = evaluate_season(data, season)
         log(f"  [prices] {season}: {seasons[season]}")
-    report = {"seasons": seasons, "rule": rule(seasons), "features": FEATURES,
+    report = {"seasons": seasons, "rule": rule(seasons), "features": FEATURES, "parameters": PARAMS,
+              "model": MODEL_NAME, "timing": "archived match-history prices; deadline timestamps unverified",
+              "training_data_fingerprint": frame_fingerprint(data),
               "seconds": round(time.time() - started, 1), "computed_at": datetime.now(UTC).isoformat()}
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -184,7 +196,6 @@ def check(conn, log=print) -> dict:
 
 # --- live chances --------------------------------------------------------------
 
-MODEL_NAME = "nexus-prices-v1"
 SNAPSHOT = ("value", "selected", "transfers_in", "transfers_out")
 
 
@@ -225,66 +236,146 @@ def open_window_rows(season: str, target: int, elements: list[dict], managers: i
     return rows
 
 
-def current_season(client, season: str, pause: float = 0.05, log=print) -> tuple[pd.DataFrame, dict]:
-    """This season's per-gameweek rows from every player's history, plus the open window."""
+def frame_fingerprint(frame: pd.DataFrame) -> str:
+    columns = ["season", "player_code", "gameweek", *FEATURES[:-1], "label"]
+    hashes = pd.util.hash_pandas_object(frame[columns], index=False).to_numpy()
+    return hashlib.sha256(hashes.tobytes()).hexdigest()
+
+
+def historical_artifact(data: pd.DataFrame) -> str:
+    if not REPORT.is_file():
+        raise ValueError(f"Run prices check to produce {REPORT.name} before making shadow forecasts.")
+    raw = REPORT.read_bytes()
+    report = json.loads(raw)
+    if (report.get("model") != MODEL_NAME or report.get("features") != FEATURES or report.get("parameters") != PARAMS
+            or report.get("training_data_fingerprint") != frame_fingerprint(data)
+            or set(report.get("seasons", {})) != set(TEST_SEASONS) or not rule(report["seasons"])["passed"]):
+        raise ValueError("A matching, passing historical price evaluation is required.")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def near_deadline(observed: datetime, deadline: datetime) -> bool:
+    """Freeze the pre-deadline sampling policy before collecting scores."""
+    return (timedelta(0) < deadline - observed <= MAX_LEAD
+            and observed.astimezone(UK).date() == deadline.astimezone(UK).date())
+
+
+def live(conn, client, season: str, log=print) -> dict | None:
+    """Produce a shadow forecast only near the end of the live transfer window."""
+    from fpl_nexus.evaluate.ledger import open_deadline
+    from fpl_nexus.ingest.snapshots import record_transfers
+
     bootstrap = client.bootstrap_static()
-    target = next((e["id"] for e in bootstrap["events"] if e["is_next"]), None)
-    if target is None:
-        raise ValueError("No open deadline (the season is over).")
-    elements = bootstrap["elements"]
-    rows = []
-    for i, element in enumerate(elements):
-        rows += history_rows(season, element["code"], client.player_summary(element["id"])["history"])
-        if pause:
-            time.sleep(pause)
-        if (i + 1) % 200 == 0:
-            log(f"  [prices] histories: {i + 1} of {len(elements)}")
-    rows = [r for r in rows if r["gameweek"] < target]
-    latest = {}
-    for r in sorted(rows, key=lambda r: r["gameweek"]):
-        latest[r["player_code"]] = r["selected"]
-    rows += open_window_rows(season, target, elements, int(bootstrap["total_players"]), latest)
-    meta = {"target": target, "elements": {e["code"]: e for e in elements}}
-    return pd.DataFrame(rows), meta
-
-
-def live(conn, client, season: str, log=print) -> pd.DataFrame:
-    """Chances for the week after the open deadline, from a model fitted on every season with labels."""
-    current, meta = current_season(client, season, log=log)
+    observed = datetime.now(UTC)
+    deadline = open_deadline(conn, season)
+    if deadline is None:
+        return None
+    target, start_at = deadline
+    events = {int(e["id"]): e for e in bootstrap["events"]}
+    event, following = events.get(target, {}), events.get(target + 1, {})
+    if not event.get("is_next") or not following.get("deadline_time"):
+        return None
+    end_at = datetime.fromisoformat(following["deadline_time"])
+    if datetime.fromisoformat(event["deadline_time"]) != start_at or end_at <= start_at:
+        return None
+    if not near_deadline(observed, start_at):
+        log(f"  [prices] GW{target}: collect shadow forecasts within {MAX_LEAD.total_seconds() / 3600:g} hours of the deadline")
+        return None
     archive = build(load(conn))
-    this_season = build(current)
-    model = _gbm().fit(pd.concat([archive, this_season])[FEATURES], pd.concat([archive, this_season])["label"])
-    rows = features(current)
-    rows = rows[rows["gameweek"] == meta["target"]].copy()
-    probabilities = _proba(model, rows[FEATURES])
-    elements = meta["elements"]
-    out = pd.DataFrame({
-        "gameweek": meta["target"], "player_code": rows["player_code"].astype(int).to_numpy(),
-        "player_id": [elements[c]["id"] for c in rows["player_code"].astype(int)],
-        "player": [elements[c]["web_name"] for c in rows["player_code"].astype(int)],
-        "price": [elements[c]["now_cost"] / 10 for c in rows["player_code"].astype(int)],
-        "ownership": [float(elements[c]["selected_by_percent"]) for c in rows["player_code"].astype(int)],
-        "net_transfers": (rows["transfers_in"] - rows["transfers_out"]).astype(int).to_numpy(),
-        "p_fall": probabilities[:, FALL], "p_none": probabilities[:, NONE], "p_rise": probabilities[:, RISE],
-    })
-    return out.sort_values("p_rise", ascending=False).reset_index(drop=True)
+    artifact = historical_artifact(archive)
+    completed = load(conn, season, first_season=season)
+    completed = completed[completed["gameweek"] < target].copy()
+    # The live warehouse can retain ownership as a percentage. Use the current
+    # bootstrap observation for live ownership rather than mixing those units.
+    n_managers = int(bootstrap["total_players"])
+    completed["selected"] = completed["selected"] * n_managers / 100
+    elements = {int(e["code"]): e for e in bootstrap["elements"] if 1 <= e["element_type"] <= 4}
+    current = pd.DataFrame(open_window_rows(season, target, list(elements.values()), n_managers))
+    frame = features(pd.concat([completed, current], ignore_index=True))
+    frame = frame[frame["gameweek"] == target].sort_values("player_code")
+    if frame.empty:
+        return None
+    model = _gbm().fit(archive[FEATURES], archive["label"])
+    probabilities = _proba(model, frame[FEATURES])
+    rows = [[int(code), int(elements[code]["now_cost"]), *(float(v) for v in p)]
+            for code, p in zip(frame["player_code"].astype(int), probabilities)]
+    feature_rows = json.loads(frame[["player_code", *FEATURES]].to_json(orient="records", double_precision=15))
+    record_transfers(conn, season, bootstrap, taken_at=observed)
+    return {"deadline": deadline, "end_at": end_at, "observed": observed, "artifact": artifact,
+            "training_data_fingerprint": frame_fingerprint(archive), "rows": rows, "features": feature_rows}
 
 
-def publish(conn, season: str, chances: pd.DataFrame) -> int:
-    computed = datetime.now(UTC)
-    gameweek = int(chances["gameweek"].iloc[0])
-    conn.execute("delete from price_outlook where season = %s and gameweek = %s", (season, gameweek))
-    conn.cursor().executemany(
-        """
-        INSERT INTO price_outlook (season, gameweek, player_id, player_code, p_fall, p_none, p_rise,
-            price, ownership, net_transfers, model, computed_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        [(season, gameweek, int(r.player_id), int(r.player_code), round(float(r.p_fall), 4), round(float(r.p_none), 4),
-          round(float(r.p_rise), 4), float(r.price), float(r.ownership), int(r.net_transfers), MODEL_NAME, computed)
-         for r in chances.itertuples()],
+def publish(conn, season: str, result: dict) -> str | None:
+    """Record the private shadow forecast and its frozen target interval."""
+    gameweek, start_at = result["deadline"]
+    input_snapshot = forecast_runs.payload(conn, result["features"])
+    archive = forecast_runs.append(
+        conn, season, "prices", result["deadline"], [gameweek, gameweek + 1], result["rows"],
+        model_version=MODEL_NAME, artifact_version=result["artifact"], information_cutoff=result["observed"],
+        configuration={"parameters": PARAMS, "features": FEATURES, "maximum_lead_hours": 2,
+                       "label": "price change between same-day pre-deadline batch observations"},
+        input_details={"input_snapshot_id": input_snapshot, "target_start": start_at.isoformat(),
+                       "target_end": result["end_at"].isoformat(), "input_taken_at": result["observed"].isoformat(),
+                       "lead_seconds": (start_at - result["observed"]).total_seconds(),
+                       "training_data_fingerprint": result["training_data_fingerprint"]},
+        origin="price-shadow",
     )
-    return len(chances)
+    return str(archive) if archive else None
+
+
+def endpoint(conn, season: str, week: int, deadline: datetime, earliest: datetime) -> tuple | None:
+    batch = conn.execute(
+        """select taken_at, player_count from transfer_flow_batches
+           where season = %s and gameweek = %s and deadline_time = %s and taken_at >= %s
+             and taken_at < %s and recorded_at < %s order by taken_at desc limit 1""",
+        (season, week, deadline, max(earliest, deadline - MAX_LEAD), deadline, deadline)).fetchone()
+    if not batch or not near_deadline(batch[0], deadline):
+        return None
+    prices = dict(conn.execute(
+        "select player_code, now_cost from player_transfer_flow where season = %s and taken_at = %s",
+        (season, batch[0])).fetchall())
+    return (batch[0], prices) if len(prices) == batch[1] else None
+
+
+def score(conn, season: str, now: datetime | None = None) -> list[dict]:
+    """Score each real forecast from observed prices, with missing outcomes reported."""
+    now = now or datetime.now(UTC)
+    results = []
+    for run_id, week, inputs, output, rated in conn.execute(
+            """select f.id, f.deadline_gw, f.input_digest, f.output_digest, o.actual_digest
+               from forecast_runs f left join price_outcomes o on o.forecast_id = f.id
+               where f.season = %s and f.source = 'prices' order by f.recorded_at""", (season,)):
+        interval = forecast_runs.read_payload(conn, inputs)
+        start, end, observed = (datetime.fromisoformat(interval[k])
+                                for k in ("target_start", "target_end", "input_taken_at"))
+        if end >= now:
+            continue
+        forecasts = forecast_runs.read_payload(conn, output)
+        if rated:
+            actual = forecast_runs.read_payload(conn, rated)
+        else:
+            old = endpoint(conn, season, week, start, observed)
+            new = endpoint(conn, season, week + 1, end, start)
+            if old is None or new is None:
+                results.append({"id": str(run_id), "gameweek": week, "status": "missing deadline observations"})
+                continue
+            actual = [[code, old[1][code], new[1][code]] for code, *_ in forecasts
+                      if old[1].get(code) is not None and new[1].get(code) is not None]
+            actual_digest = forecast_runs.payload(conn, actual)
+            conn.execute("insert into price_outcomes (forecast_id, start_taken_at, end_taken_at, actual_digest) "
+                         "values (%s, %s, %s, %s) on conflict do nothing", (run_id, old[0], new[0], actual_digest))
+        changes = {code: end_price - start_price for code, start_price, end_price in actual}
+        sampled = [(changes[code], p) for code, _, *p in forecasts if code in changes]
+        row = {"id": str(run_id), "gameweek": week, "coverage": len(sampled), "missing": len(forecasts) - len(sampled),
+               "lead_seconds": interval["lead_seconds"]}
+        if sampled:
+            labels = np.array([int(np.sign(change)) + 1 for change, _ in sampled])
+            p = np.array([p for _, p in sampled])
+            row.update(log_loss=log_loss(p, labels),
+                       rise_calibration=calibration_error(p[:, RISE], labels == RISE),
+                       fall_calibration=calibration_error(p[:, FALL], labels == FALL))
+        results.append(row)
+    return results
 
 
 def main() -> None:
@@ -294,21 +385,24 @@ def main() -> None:
 
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["check", "publish"])
+    parser.add_argument("command", choices=["check", "publish", "score"])
     args = parser.parse_args()
     if args.command == "publish":
         from fpl_nexus.api.fpl_client import FPLClient
 
         season = season_now()
         with get_connection() as conn:
-            chances = live(conn, FPLClient(), season)
-            stored = publish(conn, season, chances)
+            result = live(conn, FPLClient(), season)
+            if result is None:
+                return
+            run_id = publish(conn, season, result)
             conn.commit()
-        print(f"  [prices] GW{int(chances['gameweek'].iloc[0])}: {stored} players published")
-        for title, column in (("Most likely to rise", "p_rise"), ("Most likely to fall", "p_fall")):
-            print(title)
-            for r in chances.sort_values(column, ascending=False).head(8).itertuples():
-                print(f"  {r.player:<16} £{r.price:.1f}m  {getattr(r, column):.0%}  net {r.net_transfers:+,}")
+        print(f"  [prices] recorded private shadow forecast {run_id}")
+        return
+    if args.command == "score":
+        with get_connection() as conn:
+            results = score(conn, season_now())
+        print(json.dumps(results, indent=2))
         return
     with get_connection() as conn:
         report = check(conn)

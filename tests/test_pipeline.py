@@ -2,8 +2,11 @@
 
 import os
 import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from importlib import resources
+from threading import Event
 from types import SimpleNamespace
 
 import psycopg
@@ -76,25 +79,21 @@ def test_a_timeout_is_recorded_as_such():
 
 def test_readiness_lists_every_reason_a_deadline_run_is_not_ready():
     now = datetime(2026, 12, 12, 10, tzinfo=UTC)
-    snap = {"fpl_data_at": now - timedelta(hours=8), "brief": {"status": "check"},
-            "odds": {"fixtures": 10, "observed_before_deadline": 4}, "ledger": {"learned": {}, "nexus": {}}}
-    problems = pipeline.readiness("degraded", snap, now)
-    assert any("pipeline degraded" in p for p in problems)
-    assert any("brief status is check" in p for p in problems)
-    assert any("older than 6 hours" in p for p in problems)
-    assert any("4 of 10 fixtures" in p for p in problems)
-    assert any("no ensemble forecast" in p for p in problems)
-    fresh = {"fpl_data_at": now, "brief": {"status": "ready"}, "odds": {"fixtures": 10, "observed_before_deadline": 10},
-             "ledger": {s: {} for s in ("learned", "nexus", "ensemble", "fpl-ep")}}
-    assert pipeline.readiness("ok", fresh, now) == []
+    snap = {"fpl_data_at": now - timedelta(hours=8), "brief": {"status": "check"}}
+    problems = pipeline.readiness("failed", snap, now, stages={})
+    assert "pipeline failed" in problems
+    assert any("FPL data missing" in p for p in problems)
+    assert any("champion forecast coverage" in p for p in problems)
+    assert any("start-probability" in p for p in problems)
+    assert pipeline.NEWS_CHECK in problems
 
 
 def test_the_deadline_pipeline_makes_data_champion_and_brief_mandatory():
     stages = {s.name: s for s in pipeline.deadline_stages("state.json")}
-    assert {n for n, s in stages.items() if s.mandatory} == {"schema", "ingest", "champion", "brief"}
+    assert {n for n, s in stages.items() if s.mandatory} == {"schema", "ingest", "champion", "starts", "brief"}
     assert "--state" in stages["brief"].args and "state.json" in stages["brief"].args
-    assert {s.name for s in pipeline.train_stages(True) if s.mandatory} == {"champion"}
-    assert "--if-stale" in pipeline.train_stages(True)[0].args
+    assert {s.name for s in pipeline.train_stages(True) if s.mandatory} == {"schema", "champion"}
+    assert "--if-stale" in pipeline.train_stages(True)[1].args
 
 
 # --- database ---------------------------------------------------------------------------------------------
@@ -112,11 +111,13 @@ def factory():
         conn.execute(
             "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF; END $$;")
         conn.execute(schema)
+        conn.execute("delete from pipeline_brief_drafts")
         conn.execute("delete from pipeline_stages")
         conn.execute("delete from pipeline_runs")
         conn.commit()
     yield lambda: psycopg.connect(URL, connect_timeout=15)
     with psycopg.connect(URL, connect_timeout=15) as conn:
+        conn.execute("delete from pipeline_brief_drafts")
         conn.execute("delete from pipeline_stages")
         conn.execute("delete from pipeline_runs")
 
@@ -135,10 +136,103 @@ def test_a_run_writes_its_manifest_and_a_second_concurrent_run_is_refused(factor
         assert stages["odds"] == "failed" and stages["brief"] == "ok"
         conn.execute("insert into pipeline_runs (run_id, pipeline, started_at, status) values ('x', 'deadline', now(), 'running')")
         conn.commit()
-    refused = pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner, log=lambda *_: None)
-    assert refused["status"] == "refused"
-    forced = pipeline.run(factory, "train", STAGES, season="2099-00", force=True, runner=runner, log=lambda *_: None)
-    assert forced["status"] == "degraded"
+    retry = pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner, log=lambda *_: None)
+    assert retry["status"] == "degraded"
+    with factory() as conn:
+        assert conn.execute("select status from pipeline_runs where run_id = 'x'").fetchone() == ("failed",)
+
+
+@needs_db
+def test_simultaneous_local_and_ci_start_and_timeout_release_the_lock(factory):
+    ready, release = Event(), Event()
+
+    def wait(command, **kwargs):
+        ready.set()
+        assert release.wait(10)
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    run = lambda **kwargs: pipeline.run(factory, "train", STAGES, season="2099-00", log=lambda *_: None, **kwargs)
+    with ThreadPoolExecutor(1) as executor:
+        running = executor.submit(run, runner=wait, trigger="local")
+        try:
+            assert ready.wait(10)
+            other, _ = fake_runner({})
+            assert run(runner=other, trigger="github 123")["status"] == "refused"
+        finally:
+            release.set()
+        assert running.result(timeout=10)["status"] == "failed"
+    assert run(runner=other, trigger="github 123")["status"] == "ok"
+    assert run(runner=other, trigger="github 123")["status"] == "duplicate"
+
+
+@needs_db
+def test_successor_waits_for_an_orphan_stage_then_recovers_after_backend_termination(factory):
+    with factory() as stage:
+        assert pipeline.try_lock(stage, pipeline.LOCK_STAGE)
+        runner, _ = fake_runner({})
+        assert pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner)["status"] == "refused"
+        with factory() as admin:
+            assert admin.execute("select pg_terminate_backend(%s)", (stage.info.backend_pid,)).fetchone() == (True,)
+        stage.close()
+    assert pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner)["status"] == "ok"
+
+
+@needs_db
+def test_lock_recovers_after_abrupt_process_termination(factory):
+    script = """
+import os
+import sys
+import psycopg
+from fpl_nexus.pipeline import LOCK_OWNER, try_lock
+
+with psycopg.connect(os.environ["FPL_TEST_DATABASE_URL"]) as conn:
+    assert try_lock(conn, LOCK_OWNER)
+    print("locked", flush=True)
+    sys.stdin.read()
+"""
+    command = [sys.executable, "-c", script]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+        try:
+            assert holder.stdout.readline().strip() == "locked"
+            runner, _ = fake_runner({})
+            assert pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner)["status"] == "refused"
+        finally:
+            holder.kill()
+            holder.wait(timeout=10)
+    with factory() as conn:
+        conn.execute("set local statement_timeout = '5s'")
+        conn.execute("select pg_advisory_xact_lock(%s, %s)", pipeline.LOCK_OWNER)
+    assert pipeline.run(factory, "train", STAGES, season="2099-00", runner=runner)["status"] == "ok"
+
+
+@needs_db
+def test_actual_stage_process_runs_with_the_fence(factory):
+    stage = Stage("schema", ("fpl_nexus.db.connection",), mandatory=True, env={"DATABASE_URL": URL})
+    result = pipeline.run(factory, "train", [stage], season="2099-00", log=lambda *_: None)
+    assert result["status"] == "ok", result
+
+
+@needs_db
+def test_failed_deadline_stage_publishes_blocked_revision_instead_of_leaving_old_advice(factory):
+    season = "2098-99"
+    deadline = datetime.now(UTC) + timedelta(days=1)
+    with factory() as conn:
+        conn.execute("insert into gameweeks (season,id,name,deadline_time) values (%s,15,'GW15',%s)", (season, deadline))
+        conn.execute("""insert into gameweek_briefs (season,gameweek,generated_at,status,headline,brief)
+                        values (%s,15,now() - interval '1 hour','ready','Earlier','{}')""", (season,))
+    try:
+        runner, _ = fake_runner({"m.ingest": ["fail"]})
+        result = pipeline.run(factory, "deadline", STAGES, season=season, runner=runner, log=lambda *_: None)
+        assert result["status"] == "failed"
+        with factory() as conn:
+            revisions = conn.execute(
+                "select status, brief->>'pipeline_run_id' from gameweek_briefs where season = %s"
+                " order by recorded_at", (season,)).fetchall()
+            assert revisions == [("ready", None), ("blocked", result["run_id"])]
+    finally:
+        with factory() as conn:
+            conn.execute("delete from gameweek_briefs where season = %s", (season,))
+            conn.execute("delete from gameweeks where season = %s", (season,))
 
 
 @needs_db

@@ -158,6 +158,7 @@ def to_json(problem: Problem, results: list[dict], chosen: dict) -> dict:
     return {
         "model": MODEL_NAME, "weeks": problem.weeks, "free_transfers": problem.start.free_transfers,
         "bank": problem.start.bank, "chips": problem.start.chips, "notes": problem.start.notes + problem.notes,
+        "forecast_inputs": problem.forecast_inputs,
         "chosen": {mode: r["plan"].name for mode, r in chosen.items()},
         "plans": [{
             "plan": r["plan"].name, "mode": r["plan"].mode, "also": r["plan"].also, "status": r["plan"].status,

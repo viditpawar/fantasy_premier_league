@@ -65,6 +65,14 @@ def test_expected_goals_blend_and_fall_back_to_goals():
     assert target.tolist() == [1.25, 1.0]
 
 
+def test_live_gameweek_uses_only_recorded_deadlines_in_chronological_order():
+    data = match.build_matches(league(("2024-25",)), [],
+                               [("2024-25", 2, START + timedelta(days=8)),
+                                ("2024-25", 3, START + timedelta(days=7))])
+    assert match.open_gameweek(data, "2024-25", match._days(START - timedelta(days=1))) == 3
+    assert match.open_gameweek(data, "2024-25", match._days(START + timedelta(days=9))) is None
+
+
 def test_a_strong_attack_is_learned():
     data = match.build_matches(league(), [], [])
     run = match.walk_forward(data, "2024-25", {"half_life": 240, "xg_weight": 0.0, "alpha": 0.003})
@@ -123,4 +131,5 @@ def test_recording_respects_the_deadline():
     open_ = MagicMock()
     open_.execute.return_value.fetchone.return_value = (15, datetime.now(UTC) + timedelta(days=2))
     stale = {**row, "gameweek": 14, "fixture_id": 2}
-    assert match.record_forecasts(open_, "2026-27", [row, stale]) == {"recorded": 1, "deadline_gw": 15}
+    saved = match.record_forecasts(open_, "2026-27", [row, stale])
+    assert saved["recorded"] == 1 and saved["deadline_gw"] == 15 and saved["forecast_run_id"]

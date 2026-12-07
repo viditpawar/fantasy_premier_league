@@ -17,7 +17,8 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
   const asked = Number(params.gw);
   const gameweek = weeks.includes(asked) ? asked : weeks[0];
   const matches = (gameweek != null && data?.weeks.get(gameweek)) || [];
-  const market = await getMarketOdds(sb, season, matches.map((m) => m.fixtureId)).catch(() => new Map<number, MarketOdds>());
+  const snapshotIds = matches.flatMap((match) => match.oddsSnapshotId == null ? [] : [match.oddsSnapshotId]);
+  const market = await getMarketOdds(sb, season, snapshotIds).catch(() => new Map<number, MarketOdds>());
   const gaps = matches.flatMap((m) => {
     const odds = market.get(m.fixtureId);
     if (!odds) return [];
@@ -42,7 +43,7 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
       active="/nexus/matches"
       kicker={data ? `MATCH MODEL · ${data.model}` : "MATCH MODEL"}
       title={<>Who scores, who keeps <em>a clean sheet.</em></>}
-      description={<>A Poisson model of each club&apos;s attack and defence, fitted on recent matches (three-quarters expected goals, one quarter actual goals), blended with bookmaker odds once they are published (Tuesday and Friday afternoons). The odds lowered the backtest&apos;s goal log loss on held-out 2025-26. Each fixture shows the model and, when priced, the market on its own.{data ? <> Forecast before the GW{data.deadlineGw} deadline, {formatWhen(data.generatedAt)}.</> : null}</>}
+      description={<>The match model blends club ratings with bookmaker odds when a valid snapshot was observed before the forecast and deadline. The 2025-26 odds benefit comes from reconstructed timing. {data ? <>Forecast saved for GW{data.deadlineGw}, {formatWhen(data.generatedAt)}.</> : null}</>}
       stats={[
         { value: matches.length || "-", label: `fixtures in GW${gameweek ?? "?"}` },
         { value: defences[0] ? percent(defences[0].cleanSheet) : "-", label: defences[0] ? `best clean sheet: ${defences[0].club.short}` : "best clean sheet" },
@@ -67,11 +68,11 @@ export default async function MatchOddsPage(props: PageProps<"/nexus/matches">) 
           <Ranking title="Clean-sheet chances" note="Defenders and keepers of these clubs" rows={defences.map((side) => ({ key: `${side.club.id}-${side.opponent}`, code: side.club.code, name: side.club.name, detail: `${side.home ? "v" : "at"} ${side.opponent}`, value: percent(side.cleanSheet), share: side.cleanSheet }))} />
           <Ranking title="Expected goals" note="Attackers of these clubs" rows={attacks.map((side) => ({ key: `${side.club.id}-${side.opponent}`, code: side.club.code, name: side.club.name, detail: `${side.home ? "v" : "at"} ${side.opponent}`, value: side.goals.toFixed(2), share: Math.min(side.goals / 3, 1) }))} />
           <section className="card">
-            <div className="panel-heading"><div><h2>Market against model</h2><p className="panel-subtitle">{gaps.length ? "Largest gaps between the bookmakers and the model" : "Bookmaker odds for this gameweek are not published yet"}</p></div></div>
+            <div className="panel-heading"><div><h2>Market against model</h2><p className="panel-subtitle">{gaps.length ? "Largest gaps between the observed odds and the model" : "No eligible odds in this forecast"}</p></div></div>
             {gaps.length ? <ol className="px-5 pb-4 pt-2">{gaps.map((gap) => <li key={gap.key} className="flex items-center justify-between gap-3 border-b border-border py-3 text-[12px] last:border-0">
               <span className="min-w-0 truncate font-semibold">{gap.label}</span>
               <span className="text-fg-muted">market <b className="text-fg">{percent(gap.market)}</b> · model <b className="text-fg">{percent(gap.model)}</b></span>
-            </li>)}</ol> : <p className="px-5 pb-5 text-[12px] text-fg-muted">football-data.co.uk publishes average odds for the coming matches on Tuesday and Friday afternoons. The ingest stores them with their collection time, and only odds collected before a deadline are used.</p>}
+            </li>)}</ol> : <p className="px-5 pb-5 text-[12px] text-fg-muted">Forecasts without eligible market inputs use the club ratings.</p>}
           </section>
           {tightest && <section className="card insight-card"><span className="section-label">TIGHTEST MATCH</span><h2>{tightest.home.short} v {tightest.away.short}</h2><p className="insight-copy">The model gives the home side {percent(tightest.pHome)} and the away side {percent(tightest.pAway)}, with a draw at {percent(tightest.pDraw)}. Fixtures this close are where stacking players from one match is riskiest.</p></section>}
         </aside>

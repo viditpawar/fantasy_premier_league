@@ -6,8 +6,8 @@
 1. **Ledger scores.** Every ledger source's forecast for each finished gameweek is
    scored once the gameweek is complete (`ledger.score_gameweek`) and stored in
    `ledger_scores`, so accuracy builds up without anyone running a command.
-2. **Decision scores (the decision ledger).** The last brief saved before each
-   deadline is scored against what happened:
+2. **Decision scores (the decision ledger).** The final actionable brief saved
+   before each deadline is scored against what happened:
    - the recommended XI's points, with FPL's automatic substitutions and the
      captain (or vice-captain) doubled;
    - the best XI and captain the same 15 could have fielded (hindsight);
@@ -44,6 +44,7 @@ NEWS_HOURS = (12, 48)
 PSI_LIMITS = (0.10, 0.25)          # population stability index between consecutive deadlines
 DISAGREEMENT_LIMITS = (1.0, 2.0)   # mean |champion - Nexus| over the 100 highest champion forecasts
 BIAS_LIMITS = (0.3, 0.6)           # mean forecast minus actual, last three scored gameweeks
+STORAGE_MIB = (350, 450)
 
 
 # --- scoring a decision -----------------------------------------------------------------------------------
@@ -85,7 +86,9 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
         return {"status": "unavailable", "reason": "the brief was blocked by its own checks"}
     chips = set(champ.get("chips") or {})
     squad_chip = sorted(chips & set(SQUAD_CHIPS))
-    if squad_chip:
+    chip_squad = champ.get("chip_squad") if squad_chip else None
+    if squad_chip and (len(chips) != 1 or not chip_squad or chip_squad.get("kind") != squad_chip[0]
+                       or {p["player_id"] for p in chip_squad["playing_squad"]} != set(starters + bench)):
         return {"status": "unavailable",
                 "reason": f"the brief recommends {squad_chip[0].replace('_', ' ')} but does not hold that chip's squad"}
     multiplier = 3 if "triple_captain" in chips else 2
@@ -96,18 +99,23 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
     vice = (champ.get("vice_captain") or {}).get("player_id")
     free = champ.get("free_transfers")
     recommended = lineup_points(starters, bench, captain, vice, position, points, minutes, multiplier, bench_boost)
-    hit = hit_cost(champ.get("transfers", 0), free)
+    hit = 0 if chip_squad else hit_cost(champ.get("transfers", 0), free)
     net = None if hit is None else recommended["points"] - hit
     hindsight = best_xi(starters + bench, position, points, multiplier, bench_boost)
     best_in_xi = max(recommended["xi"], key=lambda i: points.get(i, 0))     # captaincy regret: the XI fielded
     best_captain = max(starters + bench, key=lambda i: points.get(i, 0))  # hindsight: anyone in the 15
     armband_points = points.get(recommended["armband"], 0) if recommended["armband"] is not None else 0
-    options = [_option_points(o, position, points, minutes, multiplier, bench_boost, free)
+    options = [_option_points(o, position, points, minutes, 2 if chip_squad else multiplier,
+                              False if chip_squad else bench_boost, free)
                for o in [champ.get("roll")] + list(champ.get("alternatives") or [])
                if o and o.get("starters") and o.get("bench")]
+    if chip_squad:
+        for option in chip_squad.get("alternatives", []):
+            if option.get("starters") and option.get("bench"):
+                options.append(_option_points(option, position, points, minutes, 2, False, option["transfers"]))
     scored = [o for o in options if o["net"] is not None]
     best_option = max(scored, key=lambda o: o["net"], default=None)
-    return {
+    result = {
         "status": "scored",
         "recommended_points": recommended["points"],          # gross: before any transfer cost
         "recommended_hit_cost": hit,
@@ -133,26 +141,70 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
         "autosubs": [names[i] for i in recommended["xi"] if i not in starters],
         "hindsight_formation": hindsight.get("formation"),
     }
+    if chip_squad:
+        roll = next((o for o in options if o["kind"] == "roll"), None)
+        season = brief.get("season")
+        banked = chip_squad.get("free_transfers_before")
+        next_free = (banked if season >= "2024-25" else 1) if season else None
+        benefit = net - roll["net"] if roll and roll["net"] is not None and chip_squad.get("original_squad") else None
+        post_chip = chip_squad.get("post_chip_squad")
+        result["chip_effect"] = {"kind": squad_chip[0], "net_benefit_vs_roll": benefit,
+                                 "post_chip_squad": [p["player_id"] for p in post_chip] if post_chip else None,
+                                 "post_chip_bank": chip_squad.get("post_chip_bank"), "next_free_transfers": next_free}
+    return result
+
+
+def subsequent_chip_points(conn, season: str, gameweek: int, chip: dict) -> list[dict]:
+    """Score the fixed post-chip and roll lineups stored before the chip deadline."""
+    from fpl_nexus.advisor.gameweeks import COMPLETED
+
+    if not chip.get("post_chip_squad") or not chip.get("original_squad"):
+        return []
+    rolls = {row["gameweek"]: row for row in chip.get("roll_path", []) if row["gameweek"] > gameweek}
+    planned = (rolls if chip["kind"] == "free_hit"
+               else {row["gameweek"]: row for row in chip.get("lineup_path", []) if row["gameweek"] > gameweek})
+    weeks = sorted(rolls.keys() & planned.keys())
+    if not weeks:
+        return []
+    position = {r["player_id"]: r["position"] for r in chip["original_squad"] + chip["post_chip_squad"]}
+    stats: dict[int, dict] = {}
+    for week, player, points, minutes in conn.execute(
+            f"""select g.id, s.player_id, sum(s.total_points), sum(s.minutes)
+                from gameweeks g join player_gameweek_stats s on s.season = g.season and s.gameweek = g.id
+                where g.season = %s and g.id = any(%s) and {COMPLETED} group by g.id, s.player_id""",
+            (season, weeks)):
+        stats.setdefault(week, {})[player] = (points, minutes)
+    results = []
+    for week, values in sorted(stats.items()):
+        points, minutes = ({p: int(v[i]) for p, v in values.items()} for i in (0, 1))
+        scores = [lineup_points(o["starters"], o["bench"], o["captain"], o["vice"], position, points, minutes)["points"]
+                  for o in (planned[week], rolls[week])]
+        results.append({"gameweek": week, "with_chip": scores[0], "roll": scores[1], "difference": scores[0] - scores[1]})
+    return results
 
 
 def score_decisions(conn, season: str) -> list[dict]:
-    """Score, for each finished gameweek, the last valid brief saved before its deadline.
-
-    Briefs blocked by their own checks are skipped in favour of an earlier valid
-    one; with none, the gameweek is stored as unavailable, not scored. The
-    manager's points are stored gross, with the transfer cost and the net.
-    """
+    """Score final actionable decisions and keep earlier decisions as counterfactuals."""
     from fpl_nexus.advisor.context import get_team_id
     from fpl_nexus.advisor.gameweeks import COMPLETED
 
     rows = conn.execute(
-        f"""select b.gameweek, b.generated_at, b.brief
+        f"""select b.gameweek, b.generated_at, b.brief, d.detail, b.recorded_at
             from gameweek_briefs b join gameweeks g on g.season = b.season and g.id = b.gameweek
-            where b.season = %s and b.generated_at < g.deadline_time and {COMPLETED}
-            order by b.gameweek, b.generated_at desc""", (season,)).fetchall()
+            left join brief_decision_details d on d.season = b.season and d.gameweek = b.gameweek
+              and d.generated_at = b.generated_at
+            where b.season = %s
+              and b.generated_at < coalesce(nullif(b.brief->>'deadline', '')::timestamptz, g.deadline_time)
+              and coalesce(b.recorded_at, b.generated_at)
+                  < coalesce(nullif(b.brief->>'deadline', '')::timestamptz, g.deadline_time)
+              and b.generated_at < g.deadline_time and {COMPLETED}
+            order by b.gameweek, coalesce(b.recorded_at, b.generated_at) desc, b.generated_at desc""",
+        (season,)).fetchall()
     by_week: dict[int, list] = {}
-    for gameweek, generated_at, brief in rows:
-        by_week.setdefault(gameweek, []).append((generated_at, brief))
+    for gameweek, generated_at, brief, detail, recorded_at in rows:
+        if detail and "chip_squad" in detail:
+            brief["steps"]["champion"]["chip_squad"] = detail["chip_squad"]
+        by_week.setdefault(gameweek, []).append((generated_at, brief, recorded_at))
     try:
         team_id = get_team_id(conn)
     except Exception:  # noqa: BLE001 - without a team the decision still scores
@@ -164,17 +216,31 @@ def score_decisions(conn, season: str) -> list[dict]:
                where season = %s and gameweek = %s group by player_id""", (season, gameweek)).fetchall()
         points = {r[0]: int(r[1]) for r in stats}
         minutes = {r[0]: int(r[2]) for r in stats}
-        result, generated_at, skipped = None, None, []
-        for when, brief in briefs:                      # latest first
+        result, generated_at, last_valid, revisions = None, briefs[0][0], None, []
+        for index, (when, brief, recorded_at) in enumerate(briefs):
             attempt = score_brief(brief, points, minutes)
-            if attempt is not None and attempt["status"] == "scored":
-                result, generated_at = attempt, when
-                break
-            skipped.append({"generated_at": str(when),
-                            "reason": attempt["reason"] if attempt else "no lineup in the brief"})
+            valid = attempt is not None and attempt["status"] == "scored"
+            if valid and last_valid is None:
+                last_valid = {"generated_at": when, "score": attempt}
+            if (index == 0 and valid and brief.get("status") == "ready"
+                    and (brief.get("readiness") == "READY" or recorded_at is None)):
+                result = attempt
+                if "chip_effect" in result:
+                    chip = brief["steps"]["champion"]["chip_squad"]
+                    result["chip_effect"]["later_weeks_without_further_moves"] = subsequent_chip_points(
+                        conn, season, gameweek, chip)
+                category = "final_actionable"
+            elif brief.get("status") == "blocked":
+                category = "blocked"
+            elif index == 0 and valid:
+                category = "conditional"
+            else:
+                category = "superseded" if valid else "unavailable"
+            revisions.append({"generated_at": when, "status": category,
+                              "reason": attempt.get("reason") if attempt else "no lineup in the brief"})
         if result is None:
-            result, generated_at = {"status": "unavailable", "reason": "no valid brief before the deadline"}, None
-        result["skipped_briefs"] = skipped
+            result = {"status": "unavailable", "reason": f"final brief: {revisions[0]['status']}"}
+        result = {**result, "last_technically_valid": last_valid, "revisions": revisions}
         actual = conn.execute(
             """select points, event_transfers_cost from manager_gameweek_history
                where team_id = %s and season = %s and gameweek = %s""", (team_id, season, gameweek)).fetchone() if team_id else None
@@ -277,6 +343,14 @@ def health(conn, season: str, now: datetime | None = None) -> list[dict]:
         PREDICTION_HOURS, None if run is None else f"trained through GW{run[1]}, gate {'passed' if run[2] else 'failed'}")
     if run and not run[2]:
         add("Champion gate", "fail", detail="the published model did not pass its gate")
+    storage = conn.execute("select pg_database_size(current_database())").fetchone()[0] / (1024 ** 2)
+    relations = dict(conn.execute(
+        """select relname, round(pg_total_relation_size(oid) / 1048576.0, 2)::float8
+           from pg_class where relnamespace = 'public'::regnamespace and relname = any(%s)""",
+        (["odds_snapshots", "minutes_forecasts", "ledger_history", "forecast_payloads", "forecast_runs",
+          "price_outcomes", "price_outlook", "player_transfer_flow", "transfer_flow_batches", "news_items",
+          "news_embeddings", "news_collection_runs", "experiment_log"],)).fetchall())
+    add("Warehouse capacity (MiB)", level(storage, STORAGE_MIB), round(storage, 2), STORAGE_MIB, relations)
     news = conn.execute("select max(retrieved_at) from news_items where season = %s", (season,)).fetchone()
     age = _age(now, news[0] if news else None)
     add("News collection age (hours)", level(age, NEWS_HOURS), age, NEWS_HOURS)

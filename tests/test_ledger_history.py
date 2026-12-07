@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
-from fpl_nexus.evaluate import ledger
+from fpl_nexus.evaluate import forecast_runs, ledger
 
 URL = os.environ.get("FPL_TEST_DATABASE_URL")
 needs_db = pytest.mark.skipif(not URL, reason="Isolated Postgres test URL not provided")
@@ -44,10 +44,24 @@ def test_only_changed_forecasts_for_the_deadline_week_are_appended(conn):
     assert len(history(conn)) == 2                                         # nothing changed, nothing added
     points[10][2] = 5.6
     ledger.record(conn, SEASON, "learned", points, model_version="v2")
-    assert [(c, float(p)) for c, p in history(conn)] == [(10, 5.0), (11, 3.0), (10, 5.6)]
+    assert [(c, float(p)) for c, p in history(conn)] == [(10, 5.0), (11, 3.0), (10, 5.6), (11, 3.0)]
     latest = dict(conn.execute("select player_code, predicted_points from ledger_predictions "
                                "where season = %s and gameweek = 2", (SEASON,)).fetchall())
     assert float(latest[10]) == 5.6                                        # the scored copy is still the last one
+
+
+@needs_db
+def test_archive_keeps_all_weeks_and_model_revisions_with_shared_payloads(conn):
+    forecast = {10: {2: 5.0, 3: 4.0}, 11: {2: 3.0, 3: 3.5}}
+    ledger.record(conn, SEASON, "learned", forecast, model_version="v1")
+    ledger.record(conn, SEASON, "learned", forecast, model_version="v2")
+    rows = conn.execute(
+        "select model_version, target_gameweeks, output_digest from forecast_runs order by recorded_at").fetchall()
+    assert [r[:2] for r in rows] == [("v1", [2, 3]), ("v2", [2, 3])]
+    assert rows[0][2] == rows[1][2]
+    assert [10, 3, 4.0, None, None] in forecast_runs.read_payload(conn, rows[1][2])
+    with pytest.raises(psycopg.errors.RaiseException):
+        conn.execute("update forecast_runs set model_version = 'v3'")
 
 
 @needs_db

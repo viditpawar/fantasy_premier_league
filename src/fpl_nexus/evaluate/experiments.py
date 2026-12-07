@@ -26,9 +26,10 @@ YEAR = 2026
 MONTHS = {"Dec": 12, "Nov": 11}
 
 
-def commit() -> str | None:
+def commit(short: bool = True) -> str | None:
     try:
-        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+        flags = ["--short"] if short else []
+        return subprocess.run(["git", "rev-parse", *flags, "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip() or None
     except (OSError, subprocess.CalledProcessError):
         return None

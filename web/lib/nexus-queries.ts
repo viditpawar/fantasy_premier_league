@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPlayers } from "./queries";
 import type { PlayerSeasonRow } from "./types";
-import { afterAvailability, combineClaims, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
+import { afterAvailability, combineClaims, currentBrief, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
 
 /** Supabase returns NUMERIC columns as numbers or strings depending on size; read both. */
 const num = (value: unknown): number | null => (value == null || value === "" ? null : Number(value));
@@ -111,6 +111,7 @@ export async function getNexusProjections(sb: SupabaseClient, season: string, sq
 
 export interface MatchOdds {
   fixtureId: number;
+  oddsSnapshotId: number | null;
   gameweek: number;
   kickoff: string | null;
   home: { id: number; name: string; short: string; code: number };
@@ -131,7 +132,7 @@ export async function getMatchOdds(sb: SupabaseClient, season: string): Promise<
     .eq("season", season).order("deadline_gw", { ascending: false }).order("generated_at", { ascending: false }).limit(1).maybeSingle();
   if (!latest) return null;
   const [{ data: forecasts }, { data: teams }] = await Promise.all([
-    sb.from("match_forecasts").select("fixture_id, gameweek, home_goals, away_goals, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet")
+    sb.from("match_forecasts").select("fixture_id, odds_snapshot_id, gameweek, home_goals, away_goals, p_home, p_draw, p_away, home_clean_sheet, away_clean_sheet")
       .eq("season", season).eq("deadline_gw", latest.deadline_gw).eq("model", latest.model).order("gameweek"),
     sb.from("teams").select("id, name, short_name, code").eq("season", season),
   ]);
@@ -147,7 +148,7 @@ export async function getMatchOdds(sb: SupabaseClient, season: string): Promise<
     const home = fixture && teamBy.get(fixture.team_h), away = fixture && teamBy.get(fixture.team_a);
     if (!fixture || !home || !away) continue;
     const odds: MatchOdds = {
-      fixtureId: row.fixture_id, gameweek: row.gameweek, kickoff: fixture.kickoff_time, home, away,
+      fixtureId: row.fixture_id, oddsSnapshotId: num(row.odds_snapshot_id), gameweek: row.gameweek, kickoff: fixture.kickoff_time, home, away,
       homeGoals: num(row.home_goals) ?? 0, awayGoals: num(row.away_goals) ?? 0,
       pHome: num(row.p_home) ?? 0, pDraw: num(row.p_draw) ?? 0, pAway: num(row.p_away) ?? 0,
       homeCleanSheet: num(row.home_clean_sheet) ?? 0, awayCleanSheet: num(row.away_clean_sheet) ?? 0,
@@ -259,6 +260,7 @@ export interface Brief {
   gameweek: number;
   deadline: string;
   headline: string;
+  readiness?: "READY" | "CHECK FIRST" | "NOT READY";
   state_verified: boolean;
   free_transfers_confirmed: boolean | null;
   strategy?: string;
@@ -270,13 +272,21 @@ export interface Brief {
 
 /** The latest saved gameweek brief, with earlier briefs for the same gameweek. */
 export async function getLatestBrief(sb: SupabaseClient, season: string): Promise<{ brief: Brief; championModel: string | null; history: Array<{ generatedAt: string; status: string; headline: string }> } | null> {
+  const now = new Date();
+  const { data: open, error: deadlineError } = await sb.from("gameweeks").select("id, deadline_time")
+    .eq("season", season).gt("deadline_time", now.toISOString()).order("deadline_time").limit(1).maybeSingle();
+  if (deadlineError || !open) return null;
   const { data: latest, error } = await sb.from("gameweek_briefs").select("gameweek, generated_at, status, champion_model, headline, brief")
-    .eq("season", season).order("generated_at", { ascending: false }).limit(1).maybeSingle();
+    .eq("season", season).eq("gameweek", open.id).lte("generated_at", now.toISOString())
+    .order("recorded_at", { ascending: false, nullsFirst: false })
+    .order("generated_at", { ascending: false }).limit(1).maybeSingle();
   if (error || !latest) return null;
+  const brief = latest.brief as Brief;
+  if (!currentBrief(brief, open.deadline_time, now.getTime())) return null;
   const { data: history } = await sb.from("gameweek_briefs").select("generated_at, status, headline")
     .eq("season", season).eq("gameweek", latest.gameweek).order("generated_at", { ascending: false }).limit(12);
   return {
-    brief: latest.brief as Brief,
+    brief,
     championModel: latest.champion_model,
     history: (history ?? []).map((row) => ({ generatedAt: row.generated_at, status: row.status, headline: row.headline })),
   };
@@ -616,14 +626,14 @@ export interface MarketOdds {
   collectedAt: string;
 }
 
-/** Margin-free bookmaker probabilities for the given fixtures (football-data.co.uk averages). */
-export async function getMarketOdds(sb: SupabaseClient, season: string, fixtureIds: number[]): Promise<Map<number, MarketOdds>> {
-  if (!fixtureIds.length) return new Map();
-  const { data } = await sb.from("fixture_odds").select("fixture_id, p_home, p_draw, p_away, p_over_2_5, home_goals, away_goals, collected_at")
-    .eq("season", season).in("fixture_id", fixtureIds);
+/** Bookmaker probabilities from the exact observations used in these forecasts. */
+export async function getMarketOdds(sb: SupabaseClient, season: string, snapshotIds: number[]): Promise<Map<number, MarketOdds>> {
+  if (!snapshotIds.length) return new Map();
+  const { data } = await sb.from("odds_snapshots").select("fixture_id, p_home, p_draw, p_away, p_over_2_5, home_goals, away_goals, retrieved_at")
+    .eq("season", season).in("snapshot_id", snapshotIds).eq("time_basis", "observed");
   return new Map((data ?? []).map((row) => [row.fixture_id as number, {
     pHome: num(row.p_home) ?? 0, pDraw: num(row.p_draw) ?? 0, pAway: num(row.p_away) ?? 0, pOver: num(row.p_over_2_5) ?? 0,
-    homeGoals: num(row.home_goals) ?? 0, awayGoals: num(row.away_goals) ?? 0, collectedAt: row.collected_at as string,
+    homeGoals: num(row.home_goals) ?? 0, awayGoals: num(row.away_goals) ?? 0, collectedAt: row.retrieved_at as string,
   }]));
 }
 

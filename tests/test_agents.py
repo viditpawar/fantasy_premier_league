@@ -125,3 +125,56 @@ def test_worst_status_and_render():
 
 def test_clean_sheet_from_the_opponents_rate():
     assert round(brief.poisson_clean_sheet(1.0), 3) == 0.368
+
+
+def test_confirmed_absence_reruns_the_champion_and_keeps_the_original_choice(monkeypatch):
+    from fpl_nexus.advisor import context as advisor_context
+    from fpl_nexus.news import extract
+
+    report = {"player_code": 114, "status": "out", "kind": "injury", "confirmed": True,
+              "official": False, "contradiction": False, "sources": ["club"],
+              "quote": "P14 will miss the derby", "url": "https://example.invalid/report"}
+
+    def build(*args, confirmed_out=frozenset(), **kwargs):
+        ctx = context()
+        ctx["season"] = "2026-27"
+        if 114 in confirmed_out:
+            ctx["squad"][13]["status"] = "i"
+            ctx["decision"] = decision()
+            ctx["decision"]["lineup"] = swapped(LINEUP, 14, 15)
+            ctx["decision"]["lineup"]["bench"] = [14 if pid == 15 else pid for pid in LINEUP["bench"]]
+            ctx["decision"]["captain_candidates"] = [13, 15]
+        return ctx
+
+    monkeypatch.setattr(advisor_context, "build_context", build)
+    monkeypatch.setattr(extract, "player_signals", lambda *_args, **_kwargs: [report])
+    monkeypatch.setattr(brief, "_players", lambda *args: incoming())
+    monkeypatch.setattr(brief, "news", lambda *args: brief.step("ok", "club report", signals=[report]))
+    for name in ("freshness", "challengers", "decisions", "market", "minutes"):
+        monkeypatch.setattr(brief, name, lambda *args: brief.step("ok", "covered"))
+    recovered = brief.build_brief(None, {}, now=NOW, log=lambda *_: None)
+    assert recovered["news_recovery"]["status"] == "verified"
+    assert recovered["news_recovery"]["original"]["captain"]["player_id"] == 14
+    assert recovered["steps"]["champion"]["captain"]["player_id"] == 13
+    assert recovered["steps"]["verify"]["status"] == "ok"
+
+
+def test_fixed_squad_outlook_includes_six_weeks_and_the_chip_only_affects_the_target(monkeypatch):
+    from types import SimpleNamespace
+
+    from fpl_nexus.advisor import learned, model
+
+    ctx = context()
+    ctx["season"] = "2026-27"
+    champion = brief.champion(ctx, incoming())
+    champion["chips"] = {"bench_boost": "confirmed"}
+    predictions = {p["player_code"]: {"points": dict.fromkeys(range(15, 21), 2.0)}
+                   for p in ctx["squad"] + champion["squad"]}
+    monkeypatch.setattr(learned, "load_published", lambda *args: (predictions, {}))
+    monkeypatch.setattr(model, "best_lineup", lambda *args: {**LINEUP, "score": 22.0})
+    monkeypatch.setattr(model, "captain_order", lambda players, *_args: players[:1])
+    conn = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: (14,)))
+    out = brief.fixed_squad_outlook(conn, ctx, champion, ctx["squad"])
+    assert [row["gameweek"] for row in out["weeks"]] == list(range(15, 21))
+    assert out["weeks"][0]["difference"] == 8
+    assert out["weeks"][1]["difference"] == 0

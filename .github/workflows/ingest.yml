@@ -22,14 +22,8 @@ jobs:
           docker run --rm \
             -e DATABASE_URL="${{ secrets.DATABASE_URL }}" \
             -e FPL_TEAM_ID="${{ secrets.FPL_TEAM_ID }}" \
-            fpl-ingest
-
-      # Mini-league rivals' picks for the last deadline (public once it has
-      # passed): per-player totals for the league page's rival swings.
-      - name: Mini-league rival swings
-        continue-on-error: true
-        run: |
-          docker run --rm \
-            -e DATABASE_URL="${{ secrets.DATABASE_URL }}" \
-            -e FPL_TEAM_ID="${{ secrets.FPL_TEAM_ID }}" \
-            fpl-ingest python -m fpl_nexus.advisor.field league
+            -e GITHUB_RUN_ID="${{ github.run_id }}" \
+            -e GITHUB_RUN_ATTEMPT="${{ github.run_attempt }}" \
+            -e GITHUB_ACTIONS=true \
+            -e GITHUB_SHA="${{ github.sha }}" \
+            fpl-ingest python -m fpl_nexus.pipeline run ingest

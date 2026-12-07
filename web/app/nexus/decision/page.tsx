@@ -12,6 +12,7 @@ const ORDER = ["freshness", "champion", "challengers", "decisions", "market", "n
 const WHAT_IF_ORDER = ["misses_week", "out_long", "rotation"] as const;
 const WHAT_IF_LABELS: Record<(typeof WHAT_IF_ORDER)[number], string> = { misses_week: "Misses the week", out_long: "Out long-term", rotation: "Rotation risk" };
 interface WhatIfRow { player: string; scenario: string; loss?: number; changes?: string[] }
+interface StrategyWeek { gameweek: number; chosen: number; roll: number; difference: number; captain: string | null }
 const STATUS_TEXT: Record<string, string> = { ready: "Ready", check: "Check first", blocked: "Blocked" };
 
 function MoveGain({ value }: { value: { horizon_gain: number; clears_bar: boolean; unsupported: string[] } | null }) {
@@ -40,6 +41,7 @@ interface ChampionStep extends BriefStep {
   captain?: BriefPlayer | null;
   vice_captain?: BriefPlayer | null;
   chips?: Record<string, string>;
+  roll?: { transfers: number; captain: number | null };
   alternatives?: Array<{ kind: string; transfers: number; horizon_gain: number; moves: Array<{ player_out: string; player_in: string }> }>;
   model?: string;
 }
@@ -64,7 +66,7 @@ export default async function DecisionPage() {
   if (!data) {
     return <main className="page-container animate-fade-in">
       <NexusHeader active="/nexus/decision" kicker="GAMEWEEK BRIEF" title={<>No brief <em>saved yet.</em></>} description="The brief gathers the current model's recommendation and every check around it before a deadline." stats={[]} />
-      <div className="card nx-empty mt-6"><strong>Run the decision pipeline</strong><code>python -m fpl_nexus.agents brief --state current-state.json --save</code></div>
+      <div className="card nx-empty mt-6"><strong>Run the decision pipeline</strong><code>python -m fpl_nexus.pipeline run deadline --state current-state.json</code></div>
     </main>;
   }
 
@@ -79,16 +81,31 @@ export default async function DecisionPage() {
   const decisionRows = ((brief.steps.decisions?.decisions as DecisionRow[] | undefined) ?? []).filter((row) => !row.error);
   const ownValue = decisionRows[0]?.champion_pick?.champion ?? null;
   const deadline = new Date(brief.deadline);
+  const actionable = brief.status === "ready" && brief.readiness === "READY";
+  const review = brief.status === "check" && brief.readiness === "CHECK FIRST";
   const lines = ["GKP", "DEF", "MID", "FWD"].map((position) => (champ.starters ?? []).filter((p) => p.position === position));
+  const strategy = (brief.steps.strategy?.weeks as StrategyWeek[] | undefined) ?? [];
+
+  if (!actionable && !review) {
+    return <main className="page-container animate-fade-in">
+      <NexusHeader active="/nexus/decision" kicker={`GW${brief.gameweek}`}
+        title={<>No actionable recommendation</>}
+        description={<>Last assessment {formatWhen(brief.generated_at)}. Deadline {formatWhen(brief.deadline)}.</>}
+        stats={[]} />
+      {!!brief.to_check?.length && <section className="card workspace-panel mt-6">
+        <ul>{brief.to_check.map((flag) => <li key={flag}>{flag}</li>)}</ul>
+      </section>}
+    </main>;
+  }
 
   return <main className="page-container animate-fade-in">
     <NexusHeader
       active="/nexus/decision"
       kicker={`GAMEWEEK BRIEF · GW${brief.gameweek}`}
-      title={<>The GW{brief.gameweek} call, <em>checked eight ways.</em></>}
-      description={<>The current model ({data.championModel ?? "learned"}) makes the call with the advisor&apos;s rules: no points hits, and a transfer needs a real gain over four gameweeks and next week. Nexus, the bookmakers, the news and the start model only raise flags; a failed legality check blocks the brief. Generated {formatWhen(brief.generated_at)}, deadline {formatWhen(brief.deadline)}.</>}
+      title={<>GW{brief.gameweek} <em>decision</em></>}
+      description={<>Generated {formatWhen(brief.generated_at)}. Deadline {formatWhen(brief.deadline)}.</>}
       stats={[
-        { value: <span className="nx-chip" data-tone={stepTone(brief.status)} style={{ fontSize: 13 }}>{STATUS_TEXT[brief.status] ?? brief.status}</span>, label: "brief status" },
+        { value: <span className="nx-chip" data-tone={stepTone(actionable || review ? brief.status : "blocked")} style={{ fontSize: 13 }}>{actionable || review ? STATUS_TEXT[brief.status] : "Unverified"}</span>, label: "pipeline readiness" },
         { value: champ.moves?.length ?? 0, label: "transfers" },
         { value: flagged.length, label: "checks to look at" },
       ]}
@@ -97,8 +114,8 @@ export default async function DecisionPage() {
     <section className="nx-section nx-grid-2">
       <div className="card nx-call" aria-label="Recommendation">
         <div>
-          <span className="section-label">THE CALL</span>
-          <h2>{brief.headline}</h2>
+          <span className="section-label">{actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
+          <h2>{actionable || review ? brief.headline : "No actionable recommendation"}</h2>
         </div>
         {!!champ.moves?.length && <div className="nx-moves">{champ.moves.map((m) => <span className="nx-move" key={`${m.player_out}-${m.player_in}`}><span className="out">{m.player_out}</span><span aria-hidden="true">→</span><span className="in">{m.player_in}</span></span>)}</div>}
         <div className="nx-facts">
@@ -109,6 +126,8 @@ export default async function DecisionPage() {
         </div>
         {brief.free_transfers_confirmed === false && <p className="workspace-footnote">* The free-transfer count was not confirmed in the FPL app when this brief was made. Check it before acting.</p>}
         {champ.chips && Object.keys(champ.chips).length > 0 && <p className="workspace-footnote"><strong>Chip:</strong> {Object.entries(champ.chips).map(([name, reason]) => `${name.replace("_", " ")}: ${reason}`).join(" ")}</p>}
+        {champ.roll && <p className="workspace-footnote">Roll alternative keeps the current squad and saves any unused free transfers within the FPL limit.</p>}
+        {review && brief.to_check?.length ? <ul className="workspace-footnote">{brief.to_check.map((flag) => <li key={flag}>{flag}</li>)}</ul> : null}
       </div>
       <div className="card nx-call" aria-label="Starting XI">
         <div><span className="section-label">STARTING XI · {champ.formation}</span></div>
@@ -120,8 +139,18 @@ export default async function DecisionPage() {
       </div>
     </section>
 
+    {strategy.length > 0 && <section className="nx-section">
+      <div className="nx-section-head"><div><h2>Squad outlook</h2><p>Published points estimates with the current fixture schedule and no further moves.</p></div></div>
+      <div className="card overflow-x-auto"><table className="nx-table">
+        <caption className="sr-only">Projected points by gameweek for the recommended decision and the roll alternative</caption>
+        <thead><tr><th>Gameweek</th><th>Recommended squad</th><th className="num">Expected points</th><th className="num">Roll</th><th className="num">Difference</th></tr></thead>
+        <tbody>{strategy.map((week) => <tr key={week.gameweek}><td>GW{week.gameweek}</td><td>{week.captain ? `Captain ${week.captain}` : "Captain unavailable"}</td><td className="num">{points(week.chosen)}</td><td className="num">{points(week.roll)}</td><td className="num">{week.difference > 0 ? "+" : ""}{points(week.difference)}</td></tr>)}</tbody>
+      </table></div>
+      <p className="workspace-footnote">Price changes and later decisions are outside this comparison. The private price model is still being evaluated.</p>
+    </section>}
+
     <section className="nx-section">
-      <div className="nx-section-head"><div><span className="section-label">CHECKS</span><h2>Eight steps, one brief</h2><p>Each step runs on its own: one failing never stops the others. Only the champion decides.</p></div></div>
+      <div className="nx-section-head"><h2>Decision checks</h2></div>
       <div className="nx-steps">{ORDER.filter((name) => brief.steps[name]).map((name) => <StepCard key={name} name={name} step={brief.steps[name]} />)}</div>
     </section>
 

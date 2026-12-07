@@ -201,6 +201,8 @@ def confirmed_state(
             pick.get("position"), "squad position", 1, 15
         )
         player["selling_price"] = integer(pick.get("selling_price"), "selling price", 1)
+        player["purchase_price"] = (integer(pick["purchase_price"], "purchase price", 1)
+                                    if pick.get("purchase_price") is not None else None)
         if player["selling_price"] > player["now_cost"]:
             raise ValueError(
                 "A selling price exceeds the warehouse market price; refresh prices or the snapshot."
@@ -545,6 +547,8 @@ def build_context(
     players_out: list | None = None,
     forecasts: dict | None = None,
     forecast_source: str | None = None,
+    published_only: bool = False,
+    confirmed_out: frozenset[int] = frozenset(),
 ) -> dict:
     """Everything the advisor decides from. `forecasts` replaces the champion's predictions with a
     challenger's (`{player_code: {"points": {gw: points}, "p60": p}}`), for decision-level comparisons only."""
@@ -611,7 +615,9 @@ def build_context(
     policy = ranking_policy(evaluate_warehouse(conn))
     latest_finished = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     horizon = min(4, 39 - target)
-    if forecasts is None:
+    if published_only and forecasts is None:
+        predictions, learned_status = load_published(conn, season, target, horizon, latest_finished)
+    elif forecasts is None:
         predictions, learned_status = champion_predictions(conn, season, target, horizon, latest_finished)
     else:
         predictions, learned_status = challenger_predictions(forecasts, all_codes, target, horizon, forecast_source)
@@ -684,6 +690,10 @@ def build_context(
     if news is not None:
         team_news = validate_news(news, players, now)
         apply_news(players + squad, team_news["applied"], target)
+    if confirmed_out:
+        constraints = [{"player_id": p["player_id"], "status": "out", "availability": 0.0,
+                        "scope": "next_gameweek"} for p in players if p["player_code"] in confirmed_out]
+        apply_news(players + squad, constraints, target)
 
     def enrich(p):
         p["recent_form"] = form.get(p["player_code"], [])
@@ -774,6 +784,8 @@ def build_context(
         (state or {}).get("active_chip"),
         frozenset(p["team_id"] for p in players if p.get("team") in avoid_clubs),
         DIFFERENTIAL_TILT if strategy == "differential" else 0.0,
+        free_hit_available="freehit" in chips_now and not (state or {}).get("active_chip")
+        and bool(transfers is not None and transfers.get("made") == 0),
     )
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
@@ -819,6 +831,7 @@ def build_context(
         "state_captured_at": transfers.get("captured_at") if transfers else None,
         "free_transfers": transfers["remaining"] if transfers else None,
         "transfer_state": transfers,
+        "active_chip": (state or {}).get("active_chip"),
         "budget": {"bank": bank, "units": "tenths of a million GBP"},
         "strategy": strategy,
         "avoid_clubs": avoid_clubs,

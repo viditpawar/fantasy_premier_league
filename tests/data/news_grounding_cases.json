@@ -13,7 +13,15 @@
     {"source": "fpl", "published_at": "2026-12-06T10:00:00+00:00", "title": "Mings: Hamstring injury - 75% chance of playing",
      "summary": "", "player_codes": []},
     {"source": "football-london", "published_at": "2026-12-09T18:00:00+00:00", "title": "Arsenal team news",
-     "summary": "Saka misses the trip to Spurs.", "player_codes": [7], "club_codes": [3, 6]}
+     "summary": "Saka misses the trip to Spurs.", "player_codes": [7], "club_codes": [3, 6]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Fitness update from Arteta", "summary": "Saka has not been ruled out of the derby.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Manager asked about Saka", "summary": "If Saka fails the test, he will miss Sunday's derby.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Saka interview", "summary": "Last season Saka had a hamstring strain.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Arsenal updates on Saka and Rice", "summary": "Saka trained fully, while Rice will miss the derby.", "player_codes": [7, 8]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Manager unsure about return", "summary": "Arteta said he cannot say Saka will play this weekend.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "An alternative account", "summary": "Saka is available for Sunday's derby.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Saka's return timeline", "summary": "No confirmed date for Saka to return. The team plays on 20 December.", "player_codes": [7]},
+    {"source": "example", "published_at": "2026-12-10T11:00:00+00:00", "title": "Saka's medical update", "summary": "Saka has no hamstring injury after the scan.", "player_codes": [7]}
   ],
   "facts": [
     {"code": 7, "name": "Saka", "line": "Saka: FPL status 'i', chance of playing 0%, FPL news: Hamstring injury - Expected back 20 Dec"}
@@ -21,7 +29,7 @@
   "cases": [
     {"id": "supported-confirmed", "claim": {"text": "Saka will miss the derby.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "keep"},
     {"id": "no-citation", "claim": {"text": "Saka will miss the derby.", "cites": [], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "no citation"},
-    {"id": "missing-item", "claim": {"text": "Saka will miss the derby.", "cites": ["9"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "does not exist"},
+    {"id": "missing-item", "claim": {"text": "Saka will miss the derby.", "cites": ["99"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "does not exist"},
     {"id": "fpl-not-supplied", "facts": [], "claim": {"text": "Saka is injured.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "FPL facts that were not supplied"},
     {"id": "fpl-supported", "claim": {"text": "FPL gives Saka no chance of playing.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "keep"},
     {"id": "quote-from-another-item", "claim": {"text": "Saka will miss the derby.", "cites": ["2"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "quote is not in the cited items"},
@@ -33,7 +41,7 @@
     {"id": "speculation-kept", "claim": {"text": "Saka might be back for the next match.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "speculation"}, "label": "keep"},
     {"id": "bracketed-citation", "claim": {"text": "Saka is out of the derby.", "cites": ["[1]"], "quote": "ruled out of north London derby", "certainty": "confirmed"}, "label": "keep"},
     {"id": "partial-word-quote", "claim": {"text": "Rice trained fully.", "cites": ["2"], "quote": "ice trains fully", "certainty": "reported"}, "label": "quote is not in the cited items"},
-    {"id": "rice-supported", "claim": {"text": "Rice is fit for the derby.", "cites": ["2"], "quote": "Declan Rice trained fully on Thursday", "certainty": "confirmed"}, "label": "keep"},
+    {"id": "rice-supported", "claim": {"text": "Rice is fit for the derby.", "cites": ["2"], "quote": "Declan Rice trained fully on Thursday", "certainty": "confirmed"}, "label": "does not support"},
     {"id": "seen-live-other-players-item", "claim": {"text": "Saka is likely to be fit for the weekend.", "cites": ["4"], "quote": "Hamstring injury - 75% chance of playing", "certainty": "reported"}, "label": "do not name the player"},
     {"id": "named-in-text-not-linked", "claim": {"text": "Mings has a 75% chance of playing.", "cites": ["4"], "quote": "75% chance of playing", "certainty": "confirmed"}, "label": "keep"},
     {"id": "seen-live-injury-from-uncited-facts", "claim": {"text": "Saka's injury is a thigh injury.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "reported"}, "label": "do not mention 'thigh'"},
@@ -42,6 +50,20 @@
     {"id": "date-in-fpl-facts", "claim": {"text": "Saka is expected back on 20 December.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "confirmed"}, "label": "keep"},
     {"id": "club-by-alias", "claim": {"text": "Saka misses the match against Tottenham.", "cites": ["5"], "quote": "Saka misses the trip to Spurs", "certainty": "reported"}, "label": "keep"},
     {"id": "club-not-in-item", "claim": {"text": "Saka will miss the game against Spurs.", "cites": ["1"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "do not mention a club"},
-    {"id": "fpl-cited-for-other-player", "claim": {"text": "Rice is injured.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "do not name the player"}
+    {"id": "fpl-cited-for-other-player", "claim": {"text": "Rice is injured.", "cites": ["FPL"], "quote": "chance of playing 0%", "certainty": "confirmed"}, "label": "do not name the player"},
+    {"id": "negated-absence", "claim": {"text": "Saka is out of the derby.", "cites": ["6"], "quote": "been ruled out of the derby", "certainty": "confirmed"}, "label": "does not support"},
+    {"id": "dropped-condition", "claim": {"text": "Saka will miss the derby.", "cites": ["7"], "quote": "he will miss Sunday's derby", "certainty": "confirmed"}, "label": "conditional or speculative"},
+    {"id": "kept-condition", "claim": {"text": "Saka could miss the derby if he fails a test.", "cites": ["7"], "quote": "he will miss Sunday's derby", "certainty": "speculation"}, "label": "keep"},
+    {"id": "historical-injury", "claim": {"text": "Saka has a hamstring strain.", "cites": ["8"], "quote": "Saka had a hamstring strain", "certainty": "confirmed"}, "label": "does not support"},
+    {"id": "another-player-clause", "claim": {"text": "Saka will miss the derby.", "cites": ["9"], "quote": "Rice will miss the derby", "certainty": "confirmed"}, "label": "another player"},
+    {"id": "manager-quote-out-of-context", "claim": {"text": "Saka will play this weekend.", "cites": ["10"], "quote": "Saka will play this weekend", "certainty": "confirmed"}, "label": "conditional or speculative"},
+    {"id": "conflicting-reports", "claim": {"text": "Saka will miss the derby.", "cites": ["1", "11"], "quote": "Saka will miss Sunday's derby", "certainty": "confirmed"}, "label": "conflict"},
+    {"id": "verified-availability", "claim": {"text": "Saka is available for the derby.", "cites": ["11"], "quote": "Saka is available for Sunday's derby", "certainty": "reported"}, "label": "keep"},
+    {"id": "ambiguous-return-date", "claim": {"text": "Saka will return on 20 December.", "cites": ["12"], "quote": "No confirmed date for Saka to return", "certainty": "confirmed"}, "label": "conditional or speculative"},
+    {"id": "same-return-date-qualified", "claim": {"text": "Saka is expected back on 20 December.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "reported"}, "label": "keep"},
+    {"id": "training-only", "claim": {"text": "Rice trained fully on Thursday.", "cites": ["2"], "quote": "Declan Rice trained fully on Thursday", "certainty": "reported"}, "label": "keep"},
+    {"id": "negated-injury", "claim": {"text": "Saka has a hamstring injury.", "cites": ["13"], "quote": "Saka has no hamstring injury", "certainty": "reported"}, "label": "does not support"},
+    {"id": "faithful-negation", "claim": {"text": "Saka has no hamstring injury.", "cites": ["13"], "quote": "Saka has no hamstring injury", "certainty": "reported"}, "label": "keep"},
+    {"id": "wrong-return-month", "claim": {"text": "Saka is expected back on 20 January.", "cites": ["FPL"], "quote": "Expected back 20 Dec", "certainty": "reported"}, "label": "does not establish that return date"}
   ]
 }

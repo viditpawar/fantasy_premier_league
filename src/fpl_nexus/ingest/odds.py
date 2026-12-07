@@ -5,25 +5,9 @@ across bookmakers: home win, draw, away win, and over/under 2.5 goals. It
 collects them on Friday afternoon for matches from Friday to Monday, and on
 Tuesday afternoon for midweek matches. Closing odds are never used.
 
-Each match is stored with its margin-free probabilities, the Poisson rates
-they imply (`models.match.implied_rates`) and an estimated collection time.
-The match model uses a match's odds only if that time is no later than its
-gameweek's deadline.
-
-Two tables (audit V2):
-
-- `odds_snapshots` is append-only. A row is added whenever a fixture's odds
-  differ from its last snapshot, with the original decimal odds, the measured
-  download time, the source file's URL and SHA-256, the deadline, and a time
-  basis: `observed` when this program downloaded the odds before the deadline,
-  `inferred` when only the publisher's schedule says they existed by then.
-  Re-reading an unchanged file adds nothing; a revised file never replaces an
-  earlier observation.
-- `fixture_odds` is the latest view, for the match model and the website.
-
-Strict prospective evaluation uses only `observed` snapshots (`strict_odds`);
-historical evaluations with `inferred` times are reconstructions and are
-labelled so. Each file also goes through `quality()`.
+The append-only odds ledger records the measured download and fixture
+schedule. The mutable fixture_odds table is a display cache. Strict forecasts
+use only observed snapshots, while archive timing is an explicit reconstruction.
 
     python -m fpl_nexus.ingest.odds            # every season since 2022-23, plus the coming fixtures
     python -m fpl_nexus.ingest.odds --current  # this season and the coming fixtures only
@@ -35,7 +19,9 @@ import argparse
 import csv
 import hashlib
 import io
+from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import requests
@@ -52,7 +38,9 @@ MARKET = "1x2+ou2.5"
 MARGIN_1X2 = (1.0, 1.25)
 MARGIN_OU = (1.0, 1.2)
 GOAL_RATE = (0.2, 4.0)
-RESCHEDULE_DAYS = 1
+UK = ZoneInfo("Europe/London")
+STRICT, RECONSTRUCTED, CONSERVATIVE, NONE = "strict", "reconstructed", "conservative", "none"
+TIMINGS = (STRICT, RECONSTRUCTED, CONSERVATIVE, NONE)
 
 # football-data's club names, by FPL's stable club code.
 CLUBS = {
@@ -93,7 +81,7 @@ def _odds(value: str) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number > 1 else None
+    return number if np.isfinite(number) and number > 1 else None
 
 
 def parse(text: str) -> tuple[list[dict], int]:
@@ -119,8 +107,15 @@ def parse(text: str) -> tuple[list[dict], int]:
         margins = (float(result.sum()), float(goals.sum()))
         result, goals = result / result.sum(), goals / goals.sum()
         match_day = _date(record["Date"])
+        source_time = (record.get("Time") or "").strip()
+        try:
+            source_kickoff = datetime.combine(match_day, time.fromisoformat(source_time), tzinfo=UK) if source_time else None
+        except ValueError:
+            incomplete += 1
+            continue
         rows.append({
             "home_code": CLUBS[home], "away_code": CLUBS[away], "match_date": match_day,
+            "source_kickoff": source_kickoff,
             "collected_at": collected_at(match_day),
             "p_home": float(result[0]), "p_draw": float(result[1]), "p_away": float(result[2]),
             "p_over": float(goals[0]), "odds": tuple(float(v) for v in odds), "margins": margins,
@@ -139,96 +134,154 @@ def time_basis(retrieved_at: datetime, deadline: datetime | None) -> str:
     return "observed" if deadline is not None and retrieved_at < deadline else "inferred"
 
 
-def quality(rows: list[dict], matched: list[tuple[int, dict]], fixtures: dict, rates: tuple) -> dict:
-    """Problems in one file's rows: counts, and up to five examples each.
+def market_issue(row: dict) -> str | None:
+    prices = row["odds"]
+    if len(prices) != 5 or any(_odds(price) is None for price in prices):
+        return "invalid_odds"
+    m1, m2 = sum(1 / p for p in prices[:3]), sum(1 / p for p in prices[3:])
+    if not MARGIN_1X2[0] <= m1 <= MARGIN_1X2[1] or not MARGIN_OU[0] <= m2 <= MARGIN_OU[1]:
+        return "margin_out_of_range"
+    probabilities = (row["p_home"], row["p_draw"], row["p_away"], row["p_over"])
+    if not all(np.isfinite(p) and 0 < p < 1 for p in probabilities):
+        return "invalid_probability"
+    expected = [*(1 / p / m1 for p in prices[:3]), 1 / prices[3] / m2]
+    if not np.allclose(probabilities, expected, atol=0.00002, rtol=0):
+        return "probabilities_disagree_with_odds"
+    return None
 
-    Margins outside the usual range, a fixture listed twice, a date more than
-    a day from FPL's kickoff (rescheduled or mismatched), implausible goal
-    rates, and goal rates that disagree with the win chances.
-    """
+
+def rate_issue(row: dict, home: float, away: float) -> str | None:
+    if not all(np.isfinite(rate) and GOAL_RATE[0] <= rate <= GOAL_RATE[1] for rate in (home, away)):
+        return "extreme_goal_rate"
+    win_gap = row["p_home"] - row["p_away"]
+    if abs(win_gap) > 0.05 and win_gap * (home - away) < 0:
+        return "inconsistent_markets"
+    return None
+
+
+def date_matches(kickoff: datetime | None, match_date: date) -> bool:
+    return kickoff is not None and kickoff.astimezone(UK).date() == match_date
+
+
+def audit(rows: list[dict], matched: list[tuple[int, dict]], fixtures: dict, rates: tuple) -> tuple[dict, set]:
+    """Identify rows disqualified from both the archive and the display copy."""
     issues: dict[str, list[str]] = {}
+    rejected = set()
 
-    def flag(kind: str, text: str) -> None:
-        issues.setdefault(kind, []).append(text)
+    def flag(pair, kind, example):
+        issues.setdefault(kind, []).append(example)
+        rejected.add(pair)
 
-    seen: set[tuple[int, int]] = set()
-    for r in rows:
-        pair = (r["home_code"], r["away_code"])
-        name = f"{pair[0]}-{pair[1]} {r['match_date']}"
-        if pair in seen:
-            flag("duplicate_fixture", name)
-        seen.add(pair)
+    counts = Counter((r["home_code"], r["away_code"]) for r in rows)
+    for pair, count in counts.items():
+        for _ in range(count - 1):
+            flag(pair, "duplicate_fixture", str(pair))
+    for row in rows:
+        pair = row["home_code"], row["away_code"]
+        name = f"{pair[0]}-{pair[1]} {row['match_date']}"
         if pair not in fixtures:
-            flag("unmatched_fixture", name)
-        m1, m2 = r.get("margins", (1.05, 1.05))
-        if not MARGIN_1X2[0] <= m1 <= MARGIN_1X2[1] or not MARGIN_OU[0] <= m2 <= MARGIN_OU[1]:
-            flag("margin_out_of_range", f"{name} ({m1:.3f}, {m2:.3f})")
-        if abs(r["p_home"] + r["p_draw"] + r["p_away"] - 1) > 1e-6:
-            flag("probabilities_do_not_sum_to_one", name)
-    home, away = rates
-    for (fixture, r), h, a in zip(matched, home, away):
-        name = f"fixture {fixture}"
-        kickoff = fixtures[(r["home_code"], r["away_code"])][1]
-        if kickoff is not None and abs((kickoff.date() - r["match_date"]).days) > RESCHEDULE_DAYS:
-            flag("date_differs_from_fpl", f"{name}: file {r['match_date']}, FPL {kickoff.date()}")
-        if not (np.isfinite(h) and np.isfinite(a)) or not (GOAL_RATE[0] <= h <= GOAL_RATE[1]
-                                                            and GOAL_RATE[0] <= a <= GOAL_RATE[1]):
-            flag("extreme_goal_rate", f"{name}: {h:.2f}-{a:.2f}")
-        elif (r["p_home"] - r["p_away"]) * (h - a) < 0 and abs(r["p_home"] - r["p_away"]) > 0.05:
-            flag("inconsistent_markets", f"{name}: win chances {r['p_home']:.2f}/{r['p_away']:.2f}, rates {h:.2f}/{a:.2f}")
-    return {kind: {"count": len(found), "examples": found[:5]} for kind, found in issues.items()}
+            flag(pair, "unmatched_fixture", name)
+        elif not date_matches(fixtures[pair][1], row["match_date"]):
+            flag(pair, "date_differs_from_fpl", name)
+        elif row.get("source_kickoff") and row["source_kickoff"] != fixtures[pair][1]:
+            flag(pair, "kickoff_differs_from_fpl", name)
+        if issue := market_issue(row):
+            flag(pair, issue, name)
+    for (fixture, row), home, away in zip(matched, *rates):
+        if issue := rate_issue(row, home, away):
+            flag((row["home_code"], row["away_code"]), issue, f"fixture {fixture}: {home:.2f}-{away:.2f}")
+    return {kind: {"count": len(found), "examples": found[:5]} for kind, found in issues.items()}, rejected
+
+
+def quality(rows: list[dict], matched: list[tuple[int, dict]], fixtures: dict, rates: tuple) -> dict:
+    return audit(rows, matched, fixtures, rates)[0]
 
 
 def snapshot_rows(season: str, matched: list[tuple[int, dict]], rates: tuple, fixtures: dict, latest: dict,
                   retrieved_at: datetime, url: str, sha: str) -> list[tuple]:
-    """Rows for `odds_snapshots`: only fixtures whose odds differ from their last snapshot."""
+    """Keep live observations and deduplicate repeated archive readings."""
     out = []
-    for (fixture, r), h, a in zip(matched, *rates):
-        if latest.get(fixture) == tuple(round(v, 3) for v in r["odds"]):
+    for (fixture, row), home, away in zip(matched, *rates):
+        _, kickoff, deadline, gameweek = fixtures[(row["home_code"], row["away_code"])]
+        basis = time_basis(retrieved_at, deadline) if row.get("source_kickoff") else "inferred"
+        if basis == "inferred" and latest.get(fixture) == (row["odds"], row["match_date"], gameweek, kickoff, deadline):
             continue
-        deadline = fixtures[(r["home_code"], r["away_code"])][2]
-        out.append((season, fixture, SOURCE, retrieved_at, MARKET, None, r["collected_at"],
-                    time_basis(retrieved_at, deadline), deadline, url, sha, r["match_date"], *r["odds"],
-                    round(r["p_home"], 5), round(r["p_draw"], 5), round(r["p_away"], 5), round(r["p_over"], 5),
-                    round(float(h), 4), round(float(a), 4)))
+        out.append((season, fixture, SOURCE, retrieved_at, MARKET, None, row["collected_at"],
+                    basis, deadline, url, sha, row["match_date"], *row["odds"],
+                    round(row["p_home"], 5), round(row["p_draw"], 5), round(row["p_away"], 5),
+                    round(row["p_over"], 5), round(float(home), 4), round(float(away), 4), gameweek, kickoff,
+                    row.get("source_kickoff")))
     return out
 
 
-def strict_odds(conn, season: str) -> dict[int, dict]:
-    """Per fixture, the last snapshot this program downloaded before the fixture's deadline.
+def selected_odds(conn, timing: str, cutoff: datetime, season: str | None = None) -> dict[tuple[str, int], dict]:
+    """Select observations for the fixture schedule being forecast.
 
-    The deadline is the fixture's gameweek's as it stands now, so a fixture
-    moved to another gameweek is judged against its new deadline. These are
-    the only odds a strict prospective evaluation may use; fixtures with none
-    fall back to the statistical model.
+    An observation tied to a past schedule stays in the ledger. It cannot
+    become eligible merely because a later schedule moved the deadline.
     """
+    if timing not in TIMINGS:
+        raise ValueError(f"unknown odds timing {timing!r}")
+    if timing == NONE:
+        return {}
+    where = ["o.source = %s", "o.market = %s"]
+    params = [SOURCE, MARKET]
+    if season is not None:
+        where.append("o.season = %s")
+        params.append(season)
+    if timing == STRICT:
+        where.append("""o.time_basis = 'observed' and o.retrieved_at < %s and o.recorded_at < %s
+                        and o.retrieved_at < o.deadline_time and o.recorded_at < o.deadline_time
+                        and o.retrieved_at < o.kickoff_time and o.fixture_gameweek = f.gameweek
+                        and o.kickoff_time = f.kickoff_time and o.source_kickoff_time = f.kickoff_time
+                        and o.deadline_time = g.deadline_time
+                        and o.file_url <> '' and o.file_sha256 <> ''""")
+        params.extend((cutoff, cutoff))
+    else:
+        where.append("""o.estimated_at is not null and (o.fixture_gameweek is null or
+                        (o.fixture_gameweek = f.gameweek and o.kickoff_time = f.kickoff_time
+                         and o.deadline_time is not distinct from g.deadline_time))""")
     rows = conn.execute(
-        """select distinct on (o.fixture_id) o.fixture_id, o.retrieved_at, o.home_goals, o.away_goals,
-                  o.p_home, o.p_draw, o.p_away
+        """select o.season, o.fixture_id, o.snapshot_id, o.retrieved_at, o.estimated_at,
+                  o.deadline_time, o.match_date, o.odds_home, o.odds_draw, o.odds_away, o.odds_over, o.odds_under,
+                  o.p_home, o.p_draw, o.p_away, o.p_over_2_5, o.home_goals, o.away_goals, f.kickoff_time, f.gameweek
            from odds_snapshots o
            join fixtures f on f.season = o.season and f.id = o.fixture_id
-           join gameweeks g on g.season = f.season and g.id = f.gameweek
-           where o.season = %s and o.source = %s and o.retrieved_at < g.deadline_time
-           order by o.fixture_id, o.retrieved_at desc""", (season, SOURCE)).fetchall()
-    return {r[0]: {"retrieved_at": r[1], "home_goals": float(r[2]), "away_goals": float(r[3]),
-                   "p_home": float(r[4]), "p_draw": float(r[5]), "p_away": float(r[6])} for r in rows}
+           left join gameweeks g on g.season = f.season and g.id = f.gameweek
+           where """ + " and ".join(where) + " order by o.season, o.fixture_id, o.retrieved_at desc",
+        params).fetchall()
+    selected = {}
+    delay = timedelta(days=1 if timing == CONSERVATIVE else 0)
+    for s, fixture, snapshot, retrieved, estimate, deadline, day, *values in rows:
+        key = (s, fixture)
+        kickoff, gameweek = values[-2:]
+        if key in selected or not date_matches(kickoff, day):
+            continue
+        home_goals, away_goals = map(float, values[9:11])
+        market = dict(zip(("p_home", "p_draw", "p_away", "p_over"), map(float, values[5:9])))
+        market["odds"] = tuple(map(float, values[:5]))
+        if market_issue(market) or rate_issue(market, home_goals, away_goals):
+            continue
+        selected[key] = {**market, "id": snapshot, "retrieved_at": retrieved, "deadline": deadline,
+                         "gameweek": gameweek, "kickoff": kickoff, "home_goals": home_goals, "away_goals": away_goals,
+                         "available_at": retrieved if timing == STRICT else estimate + delay}
+    return selected
+
+
+def strict_odds(conn, season: str, cutoff: datetime | None = None) -> dict[int, dict]:
+    return {fixture: record for (_, fixture), record in
+            selected_odds(conn, STRICT, cutoff or datetime.now(UTC), season).items()}
 
 
 def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
           retrieved_at: datetime | None = None) -> dict:
-    """Match rows to the season's fixtures by home and away club; snapshot changes, then upsert the latest.
-
-    Clubs meet once at each ground a season, so the club pair finds a fixture
-    even when it was rescheduled to another gameweek.
-    """
+    """Match by club pair and UK kickoff date, then store accepted observations."""
     from fpl_nexus.models.match import implied_rates
 
     retrieved_at = retrieved_at or datetime.now(UTC)
-    fixtures = {
-        (home, away): (fixture, kickoff, deadline)
-        for fixture, home, away, kickoff, deadline in conn.execute(
+    candidates = conn.execute(
             """
-            select f.id, th.code, ta.code, f.kickoff_time, g.deadline_time
+            select f.id, th.code, ta.code, f.kickoff_time, g.deadline_time, f.gameweek
             from fixtures f
             join teams th on th.season = f.season and th.id = f.team_h
             join teams ta on ta.season = f.season and ta.id = f.team_a
@@ -237,25 +290,33 @@ def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
             """,
             (season,),
         ).fetchall()
-    }
+    pair_counts = Counter((home, away) for _, home, away, *_ in candidates)
+    fixtures = {(home, away): (fixture, kickoff, deadline, gameweek)
+                for fixture, home, away, kickoff, deadline, gameweek in candidates if pair_counts[(home, away)] == 1}
     matched = [(fixtures[(r["home_code"], r["away_code"])][0], r) for r in rows
                if (r["home_code"], r["away_code"]) in fixtures]
-    if not matched:
-        return {"season": season, "stored": 0, "snapshots": 0, "unmatched": len(rows),
-                "issues": quality(rows, [], fixtures, ([], []))}
-    home, away = implied_rates([r["p_home"] for _, r in matched], [r["p_away"] for _, r in matched],
-                               [r["p_over"] for _, r in matched])
-    latest = {r[0]: tuple(round(float(v), 3) for v in r[1:]) for r in conn.execute(
-        """select distinct on (fixture_id) fixture_id, odds_home, odds_draw, odds_away, odds_over, odds_under
-           from odds_snapshots where season = %s and source = %s order by fixture_id, retrieved_at desc""",
+    valid = [(fixture, row) for fixture, row in matched if market_issue(row) is None]
+    home, away = implied_rates([r["p_home"] for _, r in valid], [r["p_away"] for _, r in valid],
+                               [r["p_over"] for _, r in valid]) if valid else ([], [])
+    issues, rejected = audit(rows, valid, fixtures, (home, away))
+    accepted = [((fixture, row), h, a) for (fixture, row), h, a in zip(valid, home, away)
+                if (row["home_code"], row["away_code"]) not in rejected]
+    matched, home, away = map(list, zip(*accepted)) if accepted else ([], [], [])
+    latest = {r[0]: (tuple(map(float, r[1:6])), *r[6:]) for r in conn.execute(
+        """select distinct on (fixture_id) fixture_id, odds_home, odds_draw, odds_away, odds_over, odds_under,
+                  match_date, fixture_gameweek, kickoff_time, deadline_time
+           from odds_snapshots where season = %s and source = %s and time_basis = 'inferred'
+           order by fixture_id, retrieved_at desc""",
         (season, SOURCE)).fetchall()}
     snapshots = snapshot_rows(season, matched, (home, away), fixtures, latest, retrieved_at, url, sha)
     if snapshots:
         conn.cursor().executemany(
             """INSERT INTO odds_snapshots (season, fixture_id, source, retrieved_at, market, published_at,
                    estimated_at, time_basis, deadline_time, file_url, file_sha256, match_date, odds_home, odds_draw,
-                   odds_away, odds_over, odds_under, p_home, p_draw, p_away, p_over_2_5, home_goals, away_goals)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   odds_away, odds_over, odds_under, p_home, p_draw, p_away, p_over_2_5, home_goals, away_goals,
+                   fixture_gameweek, kickoff_time, source_kickoff_time)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       %s, %s, %s)
                ON CONFLICT DO NOTHING""", snapshots)
     conn.cursor().executemany(
         """
@@ -278,10 +339,10 @@ def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
           round(float(h), 4), round(float(a), 4))
          for (fixture, r), h, a in zip(matched, home, away)],
     )
-    issues = quality(rows, matched, fixtures, (home, away))
     return {"season": season, "stored": len(matched), "snapshots": len(snapshots),
             "observed": sum(1 for s in snapshots if s[7] == "observed"),
-            "unmatched": len(rows) - len(matched), "issues": issues}
+            "unmatched": issues.get("unmatched_fixture", {}).get("count", 0),
+            "rejected": len(rows) - len(matched), "issues": issues}
 
 
 def ingest(conn, seasons: list[str], current: str, log=print) -> list[dict]:

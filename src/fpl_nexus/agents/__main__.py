@@ -128,16 +128,28 @@ def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+    import os
+
     from fpl_nexus.agents.brief import build_brief, save
     from fpl_nexus.db.connection import get_connection
 
     state = json.loads(Path(args.state).read_text(encoding="utf-8-sig")) if args.state else None
+    run_id = os.environ.get("FPL_PIPELINE_RUN_ID")
     with get_connection() as conn:
-        brief = build_brief(conn, state, sensitivity=args.sensitivity)
+        brief = build_brief(conn, state, sensitivity=args.sensitivity, published_only=bool(run_id))
         if args.critique and brief.get("gameweek"):
             brief["critique"] = critique(brief)
         if args.debate and brief.get("gameweek"):
             brief["debate"] = debate(brief)
+        if args.save and run_id:
+            if brief.get("state_verified"):
+                brief["decision_state"] = state
+            conn.execute(
+                "insert into pipeline_brief_drafts values (%s, %s) on conflict (run_id) do update set brief = excluded.brief",
+                (run_id, json.dumps(brief, default=str)))
+            conn.commit()
+            print("  [brief] draft saved for pipeline verification")
+            return
         if args.save and brief.get("gameweek"):
             save(conn, brief)
             print("  [brief] saved")

@@ -64,7 +64,7 @@ def load_context(conn) -> Context:
     from fpl_nexus.models.players import load_rows
 
     settings = Settings()
-    matches = match.load_matches(conn)
+    matches = match.load_matches(conn, match.odds.RECONSTRUCTED)
     rows = load_rows(conn, matches)
     single = nexus.features(rows, settings)
     return Context(matches, rows, single[single["fixture_count"] == 1], settings)
@@ -126,7 +126,7 @@ def forecasts_at(ctx: Context, season: str, target: int, owned: list[int], horiz
     home_rate, away_rate = np.empty(len(index)), np.empty(len(index))
     for mask, weight in ((this_week, match.CONFIG["odds_weight"]), (~this_week, 0.0)):
         if mask.any():
-            home_rate[mask], away_rate[mask] = match.expected_goals(model, matches, index[mask], weight)
+            home_rate[mask], away_rate[mask] = match.expected_goals(model, matches, index[mask], weight, cutoff=now)
 
     frame = players_at(ctx, season, target, owned)
     queries = pd.DataFrame({"query_id": frame.index, "player_code": frame["player_code"], "time": now})

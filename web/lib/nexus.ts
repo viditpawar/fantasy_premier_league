@@ -5,6 +5,17 @@
 
 export type LedgerSource = "nexus" | "ensemble" | "learned" | "fpl-ep";
 
+export function currentBrief(
+  brief: { deadline: string; generated_at: string },
+  deadline: string,
+  now: number,
+): boolean {
+  const due = Date.parse(deadline);
+  const generated = Date.parse(brief.generated_at);
+  return due > now && Date.parse(brief.deadline) === due
+    && generated <= now && now - generated <= 6 * 60 * 60 * 1000;
+}
+
 export const SOURCE_LABELS: Record<LedgerSource, string> = {
   nexus: "Nexus",
   ensemble: "Nexus ensemble",

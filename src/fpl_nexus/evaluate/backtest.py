@@ -357,7 +357,7 @@ def buy_pool(week: pd.DataFrame, forecast: pd.Series, owned, first: bool) -> lis
     return pool
 
 
-def replay(table: pd.DataFrame, source: str, transfers: bool = True) -> dict:
+def replay(table: pd.DataFrame, source: str, transfers: bool = True, *, strict: bool = False) -> dict:
     """One season managed on `source`'s forecasts, scored on actual points.
 
     GW1 builds a £100m squad with the advisor's optimizer; each later week
@@ -372,6 +372,11 @@ def replay(table: pd.DataFrame, source: str, transfers: bool = True) -> dict:
     last: dict[int, dict] = {}          # player code -> last price, club and position seen
     bank, free, log = START_BUDGET, 0, []
     for gameweek, week in table.groupby("gameweek", sort=True):
+        if strict and squad:
+            supplied = set(week.loc[week["comparison_forecasts_complete"], "player_code"])
+            missing = sorted(set(squad) - supplied)
+            if missing:
+                return {"unavailable_week": int(gameweek), "owned_without_forecast": [int(c) for c in missing]}
         for row in week[["player_code", "value", "team_id", "position"]].to_dict("records"):
             last[row["player_code"]] = row
         forecast = (week[source].fillna(0.0) * week["fixture_count"]).where(week["core"], 0.0)
@@ -380,6 +385,8 @@ def replay(table: pd.DataFrame, source: str, transfers: bool = True) -> dict:
         if not squad:
             chosen = solve_squad([], buy_pool(week, forecast, (), first=True), [gameweek], bank, None)
             if chosen is None:
+                if strict:
+                    return {"unavailable_week": int(gameweek), "reason": "no affordable opening squad in the common pool"}
                 raise RuntimeError(f"No legal opening squad for {source} in GW{gameweek}.")
             for player in chosen:
                 squad[player["player_id"]] = player["now_cost"]
@@ -552,8 +559,8 @@ def results_digest(conn, season: str) -> str:
             """select f.season, count(*), sum(f.team_h_score), sum(f.team_a_score), max(f.kickoff_time)
                from fixtures f join gameweeks g on g.season = f.season and g.id = f.gameweek
                where f.season <= %s and g.finished group by f.season order by f.season""",
-            """select o.season, count(*), sum(o.home_goals), sum(o.away_goals), max(o.collected_at)
-               from fixture_odds o join fixtures f on f.season = o.season and f.id = o.fixture_id
+            """select o.season, count(*), max(o.snapshot_id)
+               from odds_snapshots o join fixtures f on f.season = o.season and f.id = o.fixture_id
                join gameweeks g on g.season = f.season and g.id = f.gameweek
                where o.season <= %s and g.finished group by o.season order by o.season""",
             """select season, count(*), max(deadline_time) from gameweeks where season <= %s and finished

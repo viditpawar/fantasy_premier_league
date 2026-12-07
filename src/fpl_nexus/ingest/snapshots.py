@@ -116,6 +116,12 @@ def record_transfers(conn, season: str, bootstrap: dict, taken_at: datetime | No
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (season, player_code, taken_at) DO NOTHING""",
         [(season, taken_at, r["player_code"], r["transfers_in"], r["transfers_out"], r["now_cost"],
           r["selected_by_percent"], r["cost_change_event"]) for r in rows])
+    event = next((e for e in bootstrap.get("events", []) if e.get("is_next")), None)
+    if rows and TRANSFER_PLAYERS is None and event and event.get("deadline_time"):
+        conn.execute(
+            """insert into transfer_flow_batches (season, taken_at, gameweek, deadline_time, player_count)
+               values (%s, %s, %s, %s, %s) on conflict do nothing""",
+            (season, taken_at, event["id"], event["deadline_time"], len(rows)))
     return len(rows)
 
 
@@ -126,9 +132,10 @@ def main() -> None:
 
     season = current_season()
     bootstrap = FPLClient().bootstrap_static()
+    taken_at = datetime.now(UTC)
     with get_connection() as conn:
-        result = record(conn, season, bootstrap)
-        flow = record_transfers(conn, season, bootstrap)
+        result = record(conn, season, bootstrap, taken_at)
+        flow = record_transfers(conn, season, bootstrap, taken_at)
         conn.commit()
     print(f"Snapshots: {result['recorded']} of {result['players']} players changed and were recorded; "
           f"transfer flow for {flow}.")

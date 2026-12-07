@@ -200,6 +200,8 @@ CREATE TABLE IF NOT EXISTS data_refresh_status (
     started_at TIMESTAMPTZ NOT NULL,
     completed_at TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE data_refresh_status ADD COLUMN IF NOT EXISTS open_gameweek INT;
+ALTER TABLE data_refresh_status ADD COLUMN IF NOT EXISTS open_deadline TIMESTAMPTZ;
 
 -- Every classic/h2h league the manager belongs to, with their own current
 -- and previous rank in it (from the FPL entry endpoint).
@@ -719,6 +721,25 @@ CREATE TABLE IF NOT EXISTS gameweek_briefs (
     brief JSONB NOT NULL,
     PRIMARY KEY (season, gameweek, generated_at)
 );
+ALTER TABLE gameweek_briefs ADD COLUMN IF NOT EXISTS recorded_at TIMESTAMPTZ;
+ALTER TABLE gameweek_briefs ALTER COLUMN recorded_at SET DEFAULT clock_timestamp();
+CREATE TABLE IF NOT EXISTS brief_decision_details (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    detail JSONB NOT NULL,
+    PRIMARY KEY (season, gameweek, generated_at),
+    FOREIGN KEY (season, gameweek, generated_at) REFERENCES gameweek_briefs (season, gameweek, generated_at)
+);
+ALTER TABLE brief_decision_details ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS news_collection_runs (
+    season TEXT NOT NULL,
+    completed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    sources JSONB NOT NULL,
+    PRIMARY KEY (season, completed_at)
+);
+ALTER TABLE news_collection_runs ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN
@@ -904,6 +925,69 @@ CREATE TABLE IF NOT EXISTS odds_snapshots (
     away_goals NUMERIC NOT NULL,
     PRIMARY KEY (season, fixture_id, source, retrieved_at)
 );
+-- Older snapshots have no captured fixture schedule and cannot establish strict eligibility.
+ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS snapshot_id BIGINT GENERATED ALWAYS AS IDENTITY;
+ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS fixture_gameweek INT;
+ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS kickoff_time TIMESTAMPTZ;
+ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS source_kickoff_time TIMESTAMPTZ;
+ALTER TABLE odds_snapshots ADD COLUMN IF NOT EXISTS recorded_at TIMESTAMPTZ;
+ALTER TABLE odds_snapshots ALTER COLUMN recorded_at SET DEFAULT clock_timestamp();
+CREATE UNIQUE INDEX IF NOT EXISTS odds_snapshots_id ON odds_snapshots (snapshot_id);
+ALTER TABLE match_forecasts ADD COLUMN IF NOT EXISTS odds_snapshot_id BIGINT REFERENCES odds_snapshots (snapshot_id);
+
+-- Complete forecast runs. Content-addressed, compressed inputs and outputs
+-- can be reused by later runs even when the versions or timestamps differ.
+CREATE TABLE IF NOT EXISTS forecast_payloads (
+    digest TEXT PRIMARY KEY,
+    content BYTEA NOT NULL
+);
+CREATE TABLE IF NOT EXISTS forecast_runs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    season TEXT NOT NULL,
+    source TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    pipeline_run_id TEXT,
+    deadline_gw INT NOT NULL,
+    target_gameweeks INT[] NOT NULL,
+    deadline_time TIMESTAMPTZ NOT NULL,
+    information_cutoff TIMESTAMPTZ NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    model_version TEXT,
+    artifact_version TEXT,
+    code_commit TEXT,
+    configuration JSONB NOT NULL,
+    input_digest TEXT NOT NULL REFERENCES forecast_payloads (digest),
+    output_digest TEXT NOT NULL REFERENCES forecast_payloads (digest),
+    odds_snapshot_ids BIGINT[] NOT NULL,
+    CHECK (information_cutoff <= generated_at AND generated_at < deadline_time AND recorded_at < deadline_time)
+);
+CREATE INDEX IF NOT EXISTS forecast_runs_lookup ON forecast_runs (season, deadline_gw, source, recorded_at DESC);
+ALTER TABLE forecast_payloads ENABLE ROW LEVEL SECURITY;
+ALTER TABLE forecast_runs ENABLE ROW LEVEL SECURITY;
+
+-- Provenance for complete transfer-flow readings collected after this migration.
+CREATE TABLE IF NOT EXISTS transfer_flow_batches (
+    season TEXT NOT NULL,
+    taken_at TIMESTAMPTZ NOT NULL,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    gameweek INT NOT NULL,
+    deadline_time TIMESTAMPTZ NOT NULL,
+    player_count INT NOT NULL CHECK (player_count > 0),
+    PRIMARY KEY (season, taken_at)
+);
+CREATE INDEX IF NOT EXISTS transfer_flow_batches_week ON transfer_flow_batches (season, gameweek, taken_at DESC);
+ALTER TABLE transfer_flow_batches ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS player_transfer_flow_batch ON player_transfer_flow (season, taken_at);
+
+CREATE TABLE IF NOT EXISTS price_outcomes (
+    forecast_id UUID PRIMARY KEY REFERENCES forecast_runs (id),
+    start_taken_at TIMESTAMPTZ NOT NULL,
+    end_taken_at TIMESTAMPTZ NOT NULL,
+    actual_digest TEXT NOT NULL REFERENCES forecast_payloads (digest),
+    scored_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+ALTER TABLE price_outcomes ENABLE ROW LEVEL SECURITY;
 
 -- Every change to a ledger forecast before its deadline (audit R10). `ledger_runs`
 -- and `ledger_predictions` keep the last forecast per deadline, which is what is
@@ -971,7 +1055,9 @@ DO $$
 DECLARE
     t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches', 'field_samples', 'field_eo'] LOOP
+    FOREACH t IN ARRAY ARRAY['minutes_forecasts', 'odds_snapshots', 'ledger_history', 'club_coaches', 'field_samples', 'field_eo',
+                             'forecast_payloads', 'forecast_runs', 'transfer_flow_batches', 'price_outcomes',
+                             'news_collection_runs', 'brief_decision_details'] LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS append_only ON %I', t);
         EXECUTE format('CREATE TRIGGER append_only BEFORE UPDATE OR DELETE ON %I '
                        'FOR EACH ROW EXECUTE FUNCTION forbid_change()', t);
@@ -1022,3 +1108,8 @@ CREATE TABLE IF NOT EXISTS pipeline_stages (
 
 ALTER TABLE pipeline_runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_stages ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS pipeline_brief_drafts (
+    run_id TEXT PRIMARY KEY REFERENCES pipeline_runs (run_id),
+    brief JSONB NOT NULL
+);
+ALTER TABLE pipeline_brief_drafts ENABLE ROW LEVEL SECURITY;

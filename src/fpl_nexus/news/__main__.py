@@ -45,10 +45,12 @@ def main() -> None:
             conn.commit()
         if args.command == "run":
             if not llm.available():
-                print("  [news] Ollama is not running: extraction and embeddings skipped.")
-                return
-            print(f"  [extract] {extract.extract(conn, season, limit=args.limit)}")
+                raise SystemExit("Ollama is unavailable: extraction and embeddings skipped.")
+            extracted = extract.extract(conn, season, limit=args.limit)
+            print(f"  [extract] {extracted}")
             print(f"  [embed] {retrieve.embed_pending(conn, season)}")
+            if extracted["failed"]:
+                raise SystemExit("News extraction did not complete.")
             return
         if args.command == "recheck":
             print(f"  [recheck] {extract.recheck(conn, season)}")
