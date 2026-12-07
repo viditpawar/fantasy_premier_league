@@ -646,6 +646,22 @@ Phase 5 replayed every source through the advisor's one-week optimizer, with no 
   - The as-of forecasts reproduce the walk-forward Nexus forecasts (correlation 0.9994 on a sample deadline).
   - **Chip timing is a weakness.** Chips are chosen only once the 4-week horizon reaches the end of their window, so all four land in the last four weeks of each half (GW16-19 and GW35-38), including a Wildcard in GW38. A longer horizon or a season-level chip plan is the next thing to test.
 
+## Mini-league simulation (audit R6; plan fixed 7 December 2026, before any run)
+
+The brief asks for mini-league predictions that simulate whole rival squads on correlated player outcomes, use known selections after a deadline, and treat rival transfers and captaincy as uncertain before it.
+
+- **Scoring:** each manager's gameweek points in every simulated draw, by the shared FPL rules (`evaluate/team_points.py`): automatic substitutions, the armband (vice-captain if the captain does not play), Bench Boost and Triple Captain, minus hits. All managers are scored on the same draws, so shared players and matches move together.
+- **Draws:** the Nexus simulator (position-ordered line-ups), walk-forward as of each deadline, 2,000 draws. Historically there is no injury news, so availability comes from the minutes model only.
+- **Pairs:** the manager against every rival `advisor/field.py` selects from his stored classic leagues, each rival once per gameweek, this season.
+- **Two modes:**
+  - *After the deadline:* both teams as picked, chips and hits included.
+  - *Before the deadline:* the manager's own team as picked (he knows it), each rival's team from his previous gameweek (the one before a Free Hit), no chip and no hit. His captain is uncertain: with chance k he repeats last week's captain if that player is in his XI, otherwise he captains his XI's highest simulated mean. k is the share of earlier rival-weeks that repeated a captain, using only gameweeks before the one predicted (0.5 when there are none). Transfers are not modelled.
+- **Baseline:** an independent normal approximation from the same simulated means and spreads, P = Φ((μ₁ − μ₂) / √(σ₁² + σ₂²)), which ignores the correlation the simulation adds.
+- **Outcome:** the manager beats the rival if his points net of hits are higher; a tie counts as half.
+- **Measures, GW2-14 of this season:** the Brier score of P(beat), and calibration in five bins of width 0.2 (bins with at least 30 pairs).
+- **A mode passes only if** its Brier score is lower than the baseline's on the same pairs, and every qualifying bin's observed rate is within 0.10 of its mean predicted chance.
+- **Use if passed:** `python -m fpl_nexus.advisor.minileague` shows the chance of beating each rival for a planned team, on this computer only. It is personal strategy, so it is written to no database table and no web page (audit V7). A failed mode is not shown.
+
 ## Position-aware line-up sampling (audit R7; plan fixed 6 December 2026, before the candidate's run)
 
 - **Problem, measured first (diagnosis, nothing changed).** The simulator draws each club's 60-minute appearances by ordered systematic sampling over all outfield players together (keepers apart), so every player keeps his own chance but the mix of positions is left to chance. On 2025-26 (740 club-matches, 400 draws each), the means match what clubs fielded (defenders 3.97 simulated against 3.98 observed, forwards 1.00 against 1.00), but the counts are too spread out:

@@ -15,6 +15,7 @@ data/raw/
 data/warehouse/
 data/models/
 data/elite/
+data/private/
 grafana/data/
 postgres-data/
 public/
