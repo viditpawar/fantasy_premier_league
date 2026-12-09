@@ -26,7 +26,7 @@ export default async function ComparePage(props: PageProps<"/players/compare">) 
     .filter((c, index, all) => all.indexOf(c) === index)
     .slice(0, 4);
 
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb);
   const teamId = await getTeamId(sb).catch(() => null);
 

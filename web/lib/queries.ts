@@ -42,10 +42,11 @@ export async function getCurrentSeason(sb: SupabaseClient): Promise<string> {
   return data.season;
 }
 
+/** The owner's team id; 0 when the session cannot read the private manager table. */
 export async function getTeamId(sb: SupabaseClient): Promise<number> {
-  const { data, error } = await sb.from("managers").select("team_id").limit(1).single();
+  const { data, error } = await sb.from("managers").select("team_id").limit(1).maybeSingle();
   if (error) throw error;
-  return data.team_id;
+  return data?.team_id ?? 0;
 }
 
 export async function getLatestGameweek(

@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata(props: PageProps<"/leagues/[id]">): Promise<Metadata> {
   const { id } = await props.params;
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb).catch(() => null);
   if (!season) return { title: "League" };
   const teamId = await getTeamId(sb).catch(() => null);
@@ -36,7 +36,7 @@ export default async function LeagueDetailPage(props: PageProps<"/leagues/[id]">
   const leagueId = Number(id);
   if (!Number.isFinite(leagueId)) notFound();
 
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb);
   const teamId = await getTeamId(sb);
   const [leagues, standings] = await Promise.all([

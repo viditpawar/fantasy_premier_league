@@ -23,7 +23,7 @@ export default async function FixturesPage(props: PageProps<"/fixtures">) {
   const { team } = await props.searchParams;
   const teamFilter = team ? Number(team) : null;
 
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb);
   const teamId = await getTeamId(sb).catch(() => null);
   const nextWeek = await getPlanningGameweek(sb, season);
