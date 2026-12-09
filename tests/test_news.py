@@ -1,8 +1,9 @@
 """News intelligence: parsing, linking, FPL rules, claim checks, credibility and citations."""
 
 from datetime import UTC, date, datetime
+from unittest.mock import Mock
 
-from fpl_nexus.news import collect, extract, retrieve
+from fpl_nexus.news import collect, extract, llm, retrieve
 from fpl_nexus.news.sources import fold, strip_instructions
 
 RSS = """<?xml version="1.0"?><rss><channel>
@@ -19,6 +20,21 @@ ATOM = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
 PLAYERS = [(1, "Saka", "Bukayo", "Saka", 3), (2, "Haaland", "Erling", "Haaland", 43),
            (3, "Thomas", "Luke", "Thomas", 9), (4, "Thomas-Asante", "Brandon", "Thomas-Asante", 9),
            (5, "Gabriel", "Gabriel", "dos Santos Magalhães", 3), (6, "Gabriel", "Gabriel", "Jesus", 6)]
+
+
+def test_ollama_starts_a_local_server_when_requested_and_cleans_it_up(monkeypatch):
+    monkeypatch.setattr(llm, "OLLAMA_URL", llm.LOCAL_OLLAMA_URL)
+    monkeypatch.setattr(llm, "available", Mock(side_effect=[False, True]))
+    monkeypatch.setattr(llm.shutil, "which", Mock(return_value="ollama"))
+    process = Mock()
+    process.poll.return_value = None
+    start = Mock(return_value=process)
+    monkeypatch.setattr(llm.subprocess, "Popen", start)
+    with llm.local_server(start=True):
+        process.terminate.assert_not_called()
+    assert start.call_args.args[0] == ["ollama", "serve"]
+    assert start.call_args.kwargs["env"]["OLLAMA_HOST"] == "127.0.0.1:11434"
+    process.terminate.assert_called_once()
 
 
 def test_rss_and_atom_entries_are_parsed_and_cleaned():

@@ -611,11 +611,10 @@ DECLARE
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         FOR t IN SELECT unnest(ARRAY['teams', 'players', 'gameweeks', 'fixtures',
-            'player_gameweek_stats', 'managers', 'manager_gameweek_history', 'manager_picks',
-            'advisor_suggestions', 'manager_leagues', 'league_standings', 'data_refresh_status',
+            'player_gameweek_stats', 'data_refresh_status',
             'prediction_runs', 'player_predictions', 'ledger_runs', 'ledger_predictions',
             'match_forecasts', 'nexus_outlook', 'fixture_odds', 'player_snapshots', 'nexus_minutes', 'news_items', 'news_signals',
-            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'league_rival_eo', 'experiment_log', 'club_matches', 'price_outlook'])
+            'player_transfer_flow', 'club_rotation', 'player_profiles', 'club_finishing', 'analysis_checks', 'experiment_log', 'club_matches', 'price_outlook'])
         LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
@@ -624,7 +623,7 @@ BEGIN
         GRANT SELECT ON data_refresh_status TO anon;
         GRANT SELECT ON prediction_runs, player_predictions, ledger_runs, ledger_predictions,
             match_forecasts, nexus_outlook, fixture_odds, player_snapshots, nexus_minutes, news_items, news_signals,
-            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, league_rival_eo, experiment_log, club_matches, price_outlook TO anon;
+            player_transfer_flow, club_rotation, player_profiles, club_finishing, analysis_checks, experiment_log, club_matches, price_outlook TO anon;
     END IF;
 END $$;
 
@@ -741,15 +740,7 @@ CREATE TABLE IF NOT EXISTS news_collection_runs (
 );
 ALTER TABLE news_collection_runs ENABLE ROW LEVEL SECURITY;
 
-DO $$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        ALTER TABLE gameweek_briefs ENABLE ROW LEVEL SECURITY;
-        DROP POLICY IF EXISTS public_read ON gameweek_briefs;
-        CREATE POLICY public_read ON gameweek_briefs FOR SELECT TO anon USING (true);
-        GRANT SELECT ON gameweek_briefs TO anon;
-    END IF;
-END $$;
+ALTER TABLE gameweek_briefs ENABLE ROW LEVEL SECURITY;   -- owner-only: see the end of this file
 
 -- Why each forecast is what it is (python -m fpl_nexus.evaluate.explain publish):
 -- the champion's SHAP contributions and Nexus's scoring parts per player for
@@ -847,7 +838,7 @@ DECLARE
     t TEXT;
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-        FOREACH t IN ARRAY ARRAY['ledger_scores', 'decision_scores', 'monitor_runs'] LOOP
+        FOREACH t IN ARRAY ARRAY['ledger_scores', 'monitor_runs'] LOOP
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
             EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
             EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
@@ -1113,3 +1104,42 @@ CREATE TABLE IF NOT EXISTS pipeline_brief_drafts (
     brief JSONB NOT NULL
 );
 ALTER TABLE pipeline_brief_drafts ENABLE ROW LEVEL SECURITY;
+
+-- Owner-only personal data (audit V7, approved 9 December 2026). The squad,
+-- recommendations, decision scores and mini-league tables are readable only by
+-- a signed-in Supabase Auth user listed in private_owners; the anon key reads
+-- nothing from them. The pipeline connects as the table owner and is
+-- unaffected. The owner's user id is inserted directly in the database, never
+-- in this file. Without Supabase Auth (a local Postgres) no read policy is
+-- created at all, so these tables stay closed to every API role.
+CREATE TABLE IF NOT EXISTS private_owners (
+    user_id UUID PRIMARY KEY,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE private_owners ENABLE ROW LEVEL SECURITY;
+
+DO $$
+DECLARE
+    t TEXT;
+    personal TEXT[] := ARRAY['managers', 'manager_gameweek_history', 'manager_picks', 'advisor_suggestions',
+                             'manager_leagues', 'league_standings', 'league_rival_eo', 'gameweek_briefs',
+                             'decision_scores'];
+    has_auth BOOLEAN := EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
+                        AND to_regprocedure('auth.uid()') IS NOT NULL;
+BEGIN
+    IF has_auth THEN
+        DROP POLICY IF EXISTS owner_self ON private_owners;
+        CREATE POLICY owner_self ON private_owners FOR SELECT TO authenticated USING (user_id = auth.uid());
+        GRANT SELECT ON private_owners TO authenticated;
+    END IF;
+    FOREACH t IN ARRAY personal LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
+        IF has_auth THEN
+            EXECUTE format('DROP POLICY IF EXISTS owner_read ON %I', t);
+            EXECUTE format('CREATE POLICY owner_read ON %I FOR SELECT TO authenticated '
+                           'USING (EXISTS (SELECT 1 FROM private_owners o WHERE o.user_id = auth.uid()))', t);
+            EXECUTE format('GRANT SELECT ON %I TO authenticated', t);
+        END IF;
+    END LOOP;
+END $$;

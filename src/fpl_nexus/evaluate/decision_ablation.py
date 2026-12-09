@@ -35,29 +35,30 @@ def signature(fixtures: list[dict], weeks: list[int]) -> tuple:
                         for r in fixtures if r["gameweek"] in weeks))
 
 
-def load_cases(conn, season: str) -> tuple[list[dict], dict]:
+def load_cases(conn, season: str, *, include_pending: bool = False, preview: bool = False) -> tuple[list[dict], dict]:
     """Find same-run forecast archives, schedules and verified original squad state."""
     from fpl_nexus.advisor.gameweeks import COMPLETED
 
     candidates = conn.execute(
-        f"""select p.run_id, p.gameweek, p.deadline, d.brief->'decision_state'
-            from pipeline_runs p join pipeline_brief_drafts d on d.run_id = p.run_id
+        f"""select distinct on (p.gameweek) p.run_id,p.gameweek,d.brief->'decision_state',
+                   p.detail->>'verdict',({COMPLETED}) as results_complete
+            from pipeline_runs p left join pipeline_brief_drafts d on d.run_id = p.run_id
             join gameweeks g on g.season = p.season and g.id = p.gameweek
-            where p.season = %s and p.pipeline = 'deadline' and p.finished_at < p.deadline
-              and p.deadline = g.deadline_time and p.detail->>'verdict' = 'READY'
-              and d.brief->'decision_state' is not null and {COMPLETED}
-            order by p.gameweek, p.finished_at desc""", (season,)).fetchall()
-    cases, excluded, seen = [], {}, set()
-    for run_id, gw, _, state in candidates:
-        if gw in seen:
+            where p.season = %s and p.pipeline = any(%s) and p.finished_at < p.deadline
+              and p.deadline = g.deadline_time and (%s or {COMPLETED})
+            order by p.gameweek, p.finished_at desc""", (season, ["preview"] if preview else ["deadline", "private_deadline"],
+                                                        include_pending)).fetchall()
+    cases, excluded = [], {}
+    for run_id, gw, state, verdict, complete in candidates:
+        if verdict != "READY" or not state:
+            excluded[gw] = "latest deadline run lacks a READY brief with verified squad state"
             continue
-        seen.add(gw)
         weeks = list(range(gw, min(gw + HORIZON, 39)))
         archives = {
             source: (forecast_runs.read_payload(conn, inputs), forecast_runs.read_payload(conn, outputs))
             for source, inputs, outputs in conn.execute(
                 """select distinct on (source) source, input_digest, output_digest from forecast_runs
-                   where pipeline_run_id = %s and deadline_gw = %s and source = any(%s)
+                   where pipeline_run_id = %s and deadline_gw = %s and source = any(%s) and recorded_at < deadline_time
                    order by source, recorded_at desc""", (run_id, gw, list(SOURCES)))
         }
         if set(archives) != set(SOURCES):
@@ -88,10 +89,11 @@ def load_cases(conn, season: str) -> tuple[list[dict], dict]:
             continue
         actual = conn.execute(
             """select player_code, sum(total_points), sum(minutes) from player_gameweek_stats
-               where season = %s and gameweek = %s group by player_code""", (season, gw)).fetchall()
+               where season = %s and gameweek = %s group by player_code""", (season, gw)).fetchall() if complete else []
         start = Start(gw, sorted(selling), selling, int(transitions["bank"]),
                       max(0, int(transitions["limit"]) - int(transitions["made"])), {})
-        cases.append({"weeks": weeks, "players": players, "start": start, "values": values, "actual": actual})
+        cases.append({"weeks": weeks, "players": players, "start": start, "values": values, "actual": actual,
+                      "results_complete": complete})
     return sorted(cases, key=lambda r: r["weeks"][0]), excluded
 
 

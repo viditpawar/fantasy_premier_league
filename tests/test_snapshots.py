@@ -1,8 +1,11 @@
 """Player snapshots: a row only when a tracked field changes."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
+from fpl_nexus.evaluate import forecast_runs, ledger
 from fpl_nexus.ingest import snapshots
+from fpl_nexus.models import prices
 
 
 def element(code=1, **changes):
@@ -61,3 +64,62 @@ def test_transfer_flow_keeps_every_player_by_default():
     rows = transfer_rows({"elements": elements})
     assert len(rows) == 400                                # no sample of the biggest movers (audit V11)
     assert rows[0]["player_code"] == 400
+
+
+def test_deadline_capture_records_the_completed_official_read(monkeypatch):
+    due = datetime(2026, 12, 12, 13, 30, tzinfo=UTC)
+    before, observed = due - timedelta(minutes=40), due - timedelta(minutes=39)
+    monkeypatch.setattr(ledger, "open_deadline", lambda *_: (15, due))
+    monkeypatch.setattr(prices, "endpoint", lambda *_: None)
+    rows = {"events": [{"id": 15, "is_next": True, "deadline_time": due.isoformat()}],
+            "elements": [element(1), element(2)]}
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = (True,)
+    client = Mock()
+    client.bootstrap_static.return_value = rows
+    record = Mock(return_value=2)
+    monkeypatch.setattr(snapshots, "record_transfers", record)
+    assert snapshots.capture_deadline_transfers(conn, client, "2026-27", Mock(side_effect=[before, observed]))[0]
+    record.assert_called_once_with(conn, "2026-27", rows, observed)
+
+
+def test_deadline_capture_skips_stale_reads_and_reuses_recent_complete_batches(monkeypatch):
+    due = datetime(2026, 12, 12, 13, 30, tzinfo=UTC)
+    before = due - timedelta(minutes=1)
+    monkeypatch.setattr(ledger, "open_deadline", lambda *_: (15, due))
+    endpoint = Mock(return_value=None)
+    monkeypatch.setattr(prices, "endpoint", endpoint)
+    conn = Mock()
+    conn.execute.return_value.fetchone.return_value = (True,)
+    client = Mock()
+    client.bootstrap_static.return_value = {
+        "events": [{"id": 15, "is_next": True, "deadline_time": due.isoformat()}], "elements": [element()]
+    }
+    record = Mock()
+    monkeypatch.setattr(snapshots, "record_transfers", record)
+    assert not snapshots.capture_deadline_transfers(conn, client, "2026-27", lambda: due - timedelta(hours=3))[0]
+    client.bootstrap_static.assert_not_called()
+    assert not snapshots.capture_deadline_transfers(conn, client, "2026-27", Mock(side_effect=[before, due]))[0]
+    client.bootstrap_static.assert_called_once()
+    endpoint.return_value = (before, {1: 145})
+    assert snapshots.capture_deadline_transfers(conn, client, "2026-27", lambda: before)[0]
+    client.bootstrap_static.assert_called_once()
+    record.assert_not_called()
+
+
+def test_official_price_progress_archives_the_raw_evening_snapshot(monkeypatch):
+    observed = datetime(2026, 12, 9, 20, 30, tzinfo=UTC)
+    due = (15, datetime(2026, 12, 12, 13, 30, tzinfo=UTC))
+    projections = [{"offset": 0, "projected_percent": "105.1", "likelihood": 2}]
+    bootstrap = {"elements": [element(4, price_change_percent="92.1", price_change_hourly_rate=4,
+                                      price_change_projections=projections, price_change_calibrating=False),
+                              element(2)]}
+    write = Mock(return_value="archive")
+    monkeypatch.setattr(forecast_runs, "append", write)
+    conn = Mock()
+    assert snapshots.record_price_progress(conn, "2026-27", due, bootstrap, observed) == 1
+    assert write.call_args.args == (
+        conn, "2026-27", snapshots.OFFICIAL_PRICE_SOURCE, due, [15], [[4, 145, "92.1", 4, projections, None, False]]
+    )
+    assert write.call_args.kwargs["input_details"] == {"price_update_uk": "2026-12-10T00:00:00+00:00"}
+    assert write.call_args.kwargs["information_cutoff"] == observed

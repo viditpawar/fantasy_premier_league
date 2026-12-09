@@ -96,6 +96,15 @@ def test_the_deadline_pipeline_makes_data_champion_and_brief_mandatory():
     assert "--if-stale" in pipeline.train_stages(True)[1].args
 
 
+def test_quick_deadline_keeps_verification_and_checks_schema_without_ddl():
+    stages = {s.name: s for s in pipeline.deadline_stages("state.json", quick=True)}
+    assert set(stages) == {"schema", "ingest", "odds", "news", "news_extract", "champion", "starts", "brief"}
+    assert stages["schema"].args == ("fpl_nexus.db.connection", "--check")
+    assert stages["brief"].depends == ("champion", "starts")
+    assert "--sensitivity" not in stages["brief"].args
+    assert "--no-collect" in stages["news_extract"].args
+
+
 # --- database ---------------------------------------------------------------------------------------------
 
 URL = os.environ.get("FPL_TEST_DATABASE_URL")
@@ -213,7 +222,8 @@ def test_actual_stage_process_runs_with_the_fence(factory):
 
 
 @needs_db
-def test_failed_deadline_stage_publishes_blocked_revision_instead_of_leaving_old_advice(factory):
+@pytest.mark.parametrize("mode", ["deadline", "preview", "private_deadline"])
+def test_failed_deadline_stage_only_supersedes_public_advice_for_a_public_run(factory, mode):
     season = "2098-99"
     deadline = datetime.now(UTC) + timedelta(days=1)
     with factory() as conn:
@@ -222,13 +232,18 @@ def test_failed_deadline_stage_publishes_blocked_revision_instead_of_leaving_old
                         values (%s,15,now() - interval '1 hour','ready','Earlier','{}')""", (season,))
     try:
         runner, _ = fake_runner({"m.ingest": ["fail"]})
-        result = pipeline.run(factory, "deadline", STAGES, season=season, runner=runner, log=lambda *_: None)
+        result = pipeline.run(factory, mode, STAGES, season=season, runner=runner, log=lambda *_: None)
         assert result["status"] == "failed"
         with factory() as conn:
             revisions = conn.execute(
                 "select status, brief->>'pipeline_run_id' from gameweek_briefs where season = %s"
                 " order by recorded_at", (season,)).fetchall()
-            assert revisions == [("ready", None), ("blocked", result["run_id"])]
+            expected = [("ready", None)]
+            if mode == "deadline":
+                expected.append(("blocked", result["run_id"]))
+            assert revisions == expected
+            assert conn.execute("select detail->>'verdict' from pipeline_runs where run_id=%s",
+                                (result["run_id"],)).fetchone() == ("NOT READY",)
     finally:
         with factory() as conn:
             conn.execute("delete from gameweek_briefs where season = %s", (season,))

@@ -97,7 +97,7 @@ def judge(weeks: list[dict]) -> dict:
             "passed": brier_base - brier_news >= GAIN and error < CALIBRATION, "weeks": judged}
 
 
-def pre_deadline_starts(conn, season: str, gameweek: int, deadline) -> dict[int, dict]:
+def pre_deadline_starts(conn, season: str, gameweek: int, deadline, as_of=None) -> dict[int, dict]:
     """Per player, the last start chance generated and recorded before `deadline`."""
     from fpl_nexus.models.starts import latest_before
 
@@ -108,7 +108,31 @@ def pre_deadline_starts(conn, season: str, gameweek: int, deadline) -> dict[int,
             """select player_code, generated_at, recorded_at, p_start, fixture_count, model, artifact
                from minutes_forecasts where season = %s and gameweek = %s and deadline_time = %s""",
             (season, gameweek, deadline)).fetchall()],
-        deadline)
+        min(deadline, as_of) if as_of is not None else deadline)
+
+
+def news_coverage(conn, season: str, deadline, as_of=None) -> dict:
+    """Count qualifying sweeps and extracted items using the evaluation's frozen window."""
+    from fpl_nexus.news.sources import FEEDS
+
+    cutoff = min(deadline, as_of) if as_of is not None else deadline
+    since = deadline - timedelta(days=NEWS_DAYS)
+    required = {feed.key for feed in FEEDS}
+    collection = conn.execute(
+        "select completed_at, sources from news_collection_runs where season = %s and completed_at >= %s "
+        "and completed_at < %s", (season, since, cutoff)).fetchall()
+    covered = sorted({int((deadline - moment).total_seconds() // 86400) for moment, sources in collection
+                      if sources.get("fpl") and sum(bool(sources.get(key)) for key in required)
+                      >= MIN_FEED_SHARE * len(required)})
+    count, extracted = conn.execute(
+        """select count(*), count(*) filter (where extracted_at >= retrieved_at and extracted_at < %s)
+           from news_items where season = %s and source <> 'fpl' and cardinality(player_codes) > 0
+             and retrieved_at >= %s and retrieved_at < %s and published_at >= %s and published_at < %s
+             and published_at <= retrieved_at""",
+        (cutoff, season, since, cutoff, since, cutoff)).fetchone()
+    return {"covered_days": covered, "sweeps": len(collection), "items": count, "extracted": extracted,
+            "collection_ok": len(covered) >= MIN_COLLECTION_DAYS and 0 in covered,
+            "extraction_ok": bool(count and extracted / count >= EXTRACTION_COVERAGE)}
 
 
 def load_weeks(conn, season: str, excluded: dict | None = None) -> list[dict]:
@@ -116,7 +140,6 @@ def load_weeks(conn, season: str, excluded: dict | None = None) -> list[dict]:
     from fpl_nexus.advisor.gameweeks import COMPLETED
     from fpl_nexus.models.starts import MODEL_NAME
     from fpl_nexus.news.extract import player_signals
-    from fpl_nexus.news.sources import FEEDS
 
     gameweeks = conn.execute(
         f"select g.id, g.deadline_time from gameweeks g where g.season = %s and g.id >= %s and {COMPLETED} order by g.id",
@@ -136,23 +159,11 @@ def load_weeks(conn, season: str, excluded: dict | None = None) -> list[dict]:
         if not actual or len(rows) / len(actual) < FORECAST_COVERAGE:
             excluded[gameweek] = "insufficient comparable start forecasts with valid single-fixture labels"
             continue
-        since = deadline - timedelta(days=NEWS_DAYS)
-        required = {feed.key for feed in FEEDS}
-        collection = conn.execute(
-            "select completed_at, sources from news_collection_runs where season = %s and completed_at >= %s "
-            "and completed_at < %s", (season, since, deadline)).fetchall()
-        covered = {int((deadline - moment).total_seconds() // 86400) for moment, sources in collection
-                   if sources.get("fpl") and sum(bool(sources.get(key)) for key in required) >= MIN_FEED_SHARE * len(required)}
-        if len(covered) < MIN_COLLECTION_DAYS or 0 not in covered:
+        coverage = news_coverage(conn, season, deadline)
+        if not coverage["collection_ok"]:
             excluded[gameweek] = "incomplete feed collection in the four days before the deadline"
             continue
-        count, extracted = conn.execute(
-            """select count(*), count(*) filter (where extracted_at >= retrieved_at and extracted_at < %s)
-               from news_items where season = %s and source <> 'fpl' and cardinality(player_codes) > 0
-                 and retrieved_at between %s and %s and published_at between %s and %s
-                 and published_at <= retrieved_at""",
-            (deadline, season, since, deadline, since, deadline)).fetchone()
-        if not count or extracted / count < EXTRACTION_COVERAGE:
+        if not coverage["extraction_ok"]:
             excluded[gameweek] = "insufficient timestamped article extraction"
             continue
         signals = {}

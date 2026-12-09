@@ -260,17 +260,35 @@ def near_deadline(observed: datetime, deadline: datetime) -> bool:
             and observed.astimezone(UK).date() == deadline.astimezone(UK).date())
 
 
-def live(conn, client, season: str, log=print) -> dict | None:
+def live(conn, client, season: str, log=print, *, prepare_artifact: bool = False, once: bool = False) -> dict | None:
     """Produce a shadow forecast only near the end of the live transfer window."""
     from fpl_nexus.evaluate.ledger import open_deadline
     from fpl_nexus.ingest.snapshots import record_transfers
 
-    bootstrap = client.bootstrap_static()
-    observed = datetime.now(UTC)
     deadline = open_deadline(conn, season)
     if deadline is None:
         return None
     target, start_at = deadline
+    if not near_deadline(datetime.now(UTC), start_at):
+        log(f"  [prices] GW{target}: collect shadow forecasts within {MAX_LEAD.total_seconds() / 3600:g} hours of the deadline")
+        return None
+    if once:
+        if not conn.execute("select pg_try_advisory_xact_lock(1302614092, 4)").fetchone()[0]:
+            return None
+        if conn.execute(
+                """select 1 from forecast_runs where season = %s and source = 'prices' and deadline_gw = %s
+                   and deadline_time = %s limit 1""", (season, target, start_at)).fetchone():
+            return None
+    archive = build(load(conn))
+    try:
+        artifact = historical_artifact(archive)
+    except ValueError:
+        if not prepare_artifact:
+            raise
+        check(conn, log=log)
+        artifact = historical_artifact(archive)
+    bootstrap = client.bootstrap_static()
+    observed = datetime.now(UTC)
     events = {int(e["id"]): e for e in bootstrap["events"]}
     event, following = events.get(target, {}), events.get(target + 1, {})
     if not event.get("is_next") or not following.get("deadline_time"):
@@ -281,8 +299,6 @@ def live(conn, client, season: str, log=print) -> dict | None:
     if not near_deadline(observed, start_at):
         log(f"  [prices] GW{target}: collect shadow forecasts within {MAX_LEAD.total_seconds() / 3600:g} hours of the deadline")
         return None
-    archive = build(load(conn))
-    artifact = historical_artifact(archive)
     completed = load(conn, season, first_season=season)
     completed = completed[completed["gameweek"] < target].copy()
     # The live warehouse can retain ownership as a percentage. Use the current
@@ -386,13 +402,15 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["check", "publish", "score"])
+    parser.add_argument("--prepare-artifact", action="store_true", help="run the fixed historical check when needed")
+    parser.add_argument("--once", action="store_true", help="record one scheduled forecast for each verified deadline")
     args = parser.parse_args()
     if args.command == "publish":
         from fpl_nexus.api.fpl_client import FPLClient
 
         season = season_now()
         with get_connection() as conn:
-            result = live(conn, FPLClient(), season)
+            result = live(conn, FPLClient(), season, prepare_artifact=args.prepare_artifact, once=args.once)
             if result is None:
                 return
             run_id = publish(conn, season, result)

@@ -13,11 +13,13 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import requests
 
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434")
+LOCAL_OLLAMA_URL = "http://127.0.0.1:11434"
+OLLAMA_URL = os.environ.get("OLLAMA_URL", LOCAL_OLLAMA_URL)
 CHAT_MODEL = os.environ.get("FPL_NEWS_MODEL", "qwen2.5:3b")
 EMBED_MODEL = os.environ.get("FPL_EMBED_MODEL", "nomic-embed-text")
 EMBED_DIMENSIONS = 768
@@ -46,6 +48,37 @@ def available() -> bool:
         return requests.get(f"{OLLAMA_URL}/api/tags", timeout=5).ok
     except requests.RequestException:
         return False
+
+
+@contextmanager
+def local_server(start: bool = False):
+    """Use the running service or start the installed server for this batch."""
+    if available():
+        yield
+        return
+    executable = shutil.which("ollama") if start and OLLAMA_URL == LOCAL_OLLAMA_URL else None
+    if not executable:
+        raise ModelUnavailable("Ollama is unavailable: extraction and embeddings skipped.")
+    server = subprocess.Popen(
+        [executable, "serve"], env={**os.environ, "OLLAMA_HOST": "127.0.0.1:11434"},
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while not available():
+            if server.poll() is not None or time.monotonic() >= deadline:
+                raise ModelUnavailable("The local Ollama service did not start.")
+            time.sleep(0.5)
+        yield
+    finally:
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
 
 
 def chat_json(system: str, user: str, schema: dict, model: str = CHAT_MODEL, timeout: float = 180) -> dict:

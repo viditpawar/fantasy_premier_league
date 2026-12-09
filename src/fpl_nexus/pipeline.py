@@ -62,19 +62,19 @@ def train_stages(if_stale: bool) -> list[Stage]:
     """The training workflow, in order. Only the champion's retrain-and-publish is mandatory."""
     train = ("fpl_nexus.advisor", "--train") + (("--if-stale",) if if_stale else ())
     return [
-        Stage("schema", ("fpl_nexus.db.connection",), mandatory=True, timeout_minutes=5),
+        Stage("schema", ("fpl_nexus.db.connection", "--check"), mandatory=True, timeout_minutes=5),
         Stage("champion", train, mandatory=True, depends=("schema",), timeout_minutes=25,
               note="retrain if stale, gate, publish"),
-        Stage("odds", ("fpl_nexus.ingest.odds", "--current"), retries=1, note="coming fixtures' odds"),
         Stage("news", ("fpl_nexus.news", "collect"), retries=1, note="RSS and FPL status"),
         Stage("match_ledger", ("fpl_nexus.models.match", "predict", "--save"), note="shadow forecast to the ledger"),
         Stage("nexus_ledger", ("fpl_nexus.models.nexus", "predict", "--save"), note="shadow forecast to the ledger"),
         Stage("ensemble_ledger", ("fpl_nexus.models.ensemble", "predict", "--save"), depends=("nexus_ledger",),
               timeout_minutes=25, note="shadow forecast to the ledger"),
         Stage("starts", ("fpl_nexus.models.starts", "publish"), note="start chances (ledger + website)"),
+        Stage("joint_xi", ("fpl_nexus.models.joint_xi", "publish"), depends=("starts",), timeout_minutes=3),
         Stage("coaches", ("fpl_nexus.ingest.coaches",), retries=1, note="football-data.org; skipped without a key"),
         Stage("rotation", ("fpl_nexus.models.rotation", "publish")),
-        Stage("prices", ("fpl_nexus.models.prices", "publish"), timeout_minutes=15),
+        Stage("prices", ("fpl_nexus.models.prices", "publish", "--prepare-artifact", "--once"), timeout_minutes=15),
         Stage("price_outcomes", ("fpl_nexus.models.prices", "score")),
         Stage("profiles", ("fpl_nexus.models.profiles", "publish"), timeout_minutes=15),
         Stage("explain", ("fpl_nexus.evaluate.explain", "publish"), depends=("champion",)),
@@ -85,18 +85,21 @@ def train_stages(if_stale: bool) -> list[Stage]:
     ]
 
 
-def deadline_stages(state: str | None, critique: bool = False) -> list[Stage]:
+def deadline_stages(state: str | None, critique: bool = False, *, quick: bool = False) -> list[Stage]:
     """Everything a deadline decision needs, freshest first, ending with the saved, verified brief."""
-    brief = ("fpl_nexus.agents", "brief", "--save", "--sensitivity") + (("--state", state) if state else ()) \
+    brief = ("fpl_nexus.agents", "brief", "--save") + (() if quick else ("--sensitivity",)) \
+        + (("--state", state) if state else ()) \
         + (("--critique",) if critique else ())
-    return [
-        Stage("schema", ("fpl_nexus.db.connection",), mandatory=True, timeout_minutes=5, note="additive migrations"),
+    stages = [
+        Stage("schema", ("fpl_nexus.db.connection", "--check"), mandatory=True, timeout_minutes=5),
         Stage("ingest", ("fpl_nexus.ingest.live",), mandatory=True, depends=("schema",), timeout_minutes=20,
               retries=1, note="FPL data"),
-        Stage("odds", ("fpl_nexus.ingest.odds", "--current"), retries=1,
-              note="observed odds need a download before the deadline"),
+        Stage("odds", ("fpl_nexus.ingest.odds", "--current", "--alert"), retries=1,
+              note="observed odds need a download before the deadline; fails only if published odds were not stored"),
         Stage("news", ("fpl_nexus.news", "collect"), retries=1),
-        Stage("news_extract", ("fpl_nexus.news", "run"), depends=("news",), timeout_minutes=20,
+        Stage("news_extract", ("fpl_nexus.news", "run", "--no-collect", "--no-embed", "--start-ollama", "--limit",
+                               "15" if quick else "150"),
+              depends=("news",), timeout_minutes=6 if quick else 20,
               note="local Ollama; skipped claims stay unread"),
         Stage("champion", ("fpl_nexus.advisor", "--train", "--if-stale"), mandatory=True, depends=("ingest",),
               timeout_minutes=25, note="champion predictions published"),
@@ -105,13 +108,18 @@ def deadline_stages(state: str | None, critique: bool = False) -> list[Stage]:
         Stage("ensemble_ledger", ("fpl_nexus.models.ensemble", "predict", "--save"), depends=("nexus_ledger",),
               timeout_minutes=25),
         Stage("starts", ("fpl_nexus.models.starts", "publish"), mandatory=True, depends=("ingest",)),
+        Stage("joint_xi", ("fpl_nexus.models.joint_xi", "publish"), depends=("starts",), timeout_minutes=3),
         Stage("coaches", ("fpl_nexus.ingest.coaches",), depends=("ingest",), retries=1,
               note="football-data.org; skipped without a key"),
         Stage("rotation", ("fpl_nexus.models.rotation", "publish"), depends=("ingest",)),
-        Stage("prices", ("fpl_nexus.models.prices", "publish"), depends=("ingest",), timeout_minutes=15),
+        Stage("prices", ("fpl_nexus.models.prices", "publish", "--prepare-artifact", "--once"),
+              depends=("ingest",), timeout_minutes=15),
         Stage("brief", brief, mandatory=True, depends=("champion", "starts"), timeout_minutes=20,
               note="decision, checks and verification, saved"),
     ]
+    if quick:
+        return [stage for stage in stages if stage.mandatory or stage.name in {"news", "news_extract", "odds"}]
+    return stages
 
 
 # --- running ---------------------------------------------------------------------------------------------
@@ -440,15 +448,16 @@ def run_locked(conn_factory, guard, pipeline: str, stages: list[Stage], season: 
             conn.commit()
         raise
     status = outcome(results)
+    decision_run = pipeline in {"deadline", "private_deadline", "preview"}
     with conn_factory() as conn:
         try:
-            snap = snapshot(conn, season, run_id if pipeline == "deadline" else None)
+            snap = snapshot(conn, season, run_id if decision_run else None)
         except Exception as exc:  # noqa: BLE001 - a snapshot failure must not hide the run's status
             conn.rollback()
             snap = {"error": f"{type(exc).__name__}: {exc}"}
-        problems = readiness(status, snap, datetime.now(UTC), started=now, stages=results) if pipeline == "deadline" else []
-        label = verdict(problems, snap)[0] if pipeline == "deadline" else None
-        if label:
+        problems = readiness(status, snap, datetime.now(UTC), started=now, stages=results) if decision_run else []
+        label = verdict(problems, snap)[0] if decision_run else None
+        if pipeline == "deadline":
             finalize_brief(conn, season, run_id, snap, problems, label)
         conn.execute(
             """update pipeline_runs set finished_at = %s, status = %s, gameweek = %s, deadline = %s, detail = %s
@@ -479,8 +488,16 @@ def main() -> None:
     go.add_argument("--if-stale", action="store_true", help="train: retrain only when a gameweek finished")
     go.add_argument("--state", help="deadline: the confirmed current-state JSON")
     go.add_argument("--critique", action="store_true", help="deadline: add a model's critique to the brief")
+    visibility = go.add_mutually_exclusive_group()
+    visibility.add_argument("--preview", dest="deadline_mode", action="store_const", const="preview",
+                            help="deadline: smoke-test the full readiness path")
+    visibility.add_argument("--private", dest="deadline_mode", action="store_const", const="private_deadline",
+                            help="deadline: render locally and keep the brief private")
+    go.add_argument("--quick", action="store_true", help="deadline: skip challenger forecasts and extra analyses")
     sub.add_parser("show", help="the latest runs and their stages")
     args = parser.parse_args()
+    if args.command == "run" and (args.deadline_mode or args.quick) and args.pipeline != "deadline":
+        parser.error("--preview, --private and --quick require the deadline pipeline")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     # A cancelled or timed-out CI job sends SIGTERM: exit through `run`, which closes the run as failed.
@@ -508,10 +525,10 @@ def main() -> None:
     if args.pipeline == "train":
         stages = train_stages(args.if_stale)
     elif args.pipeline == "deadline":
-        stages = deadline_stages(args.state, args.critique)
+        stages = deadline_stages(args.state, args.critique, quick=args.quick)
     else:
         stages = [
-            Stage("schema", ("fpl_nexus.db.connection",), mandatory=True, timeout_minutes=5),
+            Stage("schema", ("fpl_nexus.db.connection", "--check"), mandatory=True, timeout_minutes=5),
             Stage("ingest", ("fpl_nexus.ingest.live",), mandatory=True, depends=("schema",), timeout_minutes=25,
                   retries=1),
             Stage("rivals", ("fpl_nexus.advisor.field", "league"), depends=("ingest",), timeout_minutes=15),
@@ -520,7 +537,8 @@ def main() -> None:
     if os.environ.get("GITHUB_RUN_ID"):
         trigger = f"github {os.environ['GITHUB_RUN_ID']} attempt {os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
     started = time.time()
-    result = run(get_connection, args.pipeline, stages, season=season, trigger=trigger)
+    mode = args.deadline_mode or args.pipeline
+    result = run(get_connection, mode, stages, season=season, trigger=trigger)
     if result["status"] == "refused":
         print(f"Refused: {result['reason']}")
         sys.exit(2)
@@ -544,6 +562,13 @@ def main() -> None:
             print("NOT READY: do not act on this brief until these are fixed:")
         for item in items:
             print(f"  - {item}")
+        if mode == "private_deadline" and label != "NOT READY":
+            from fpl_nexus.agents.__main__ import render
+
+            with get_connection() as conn:
+                brief = conn.execute("select brief from pipeline_brief_drafts where run_id=%s",
+                                     (result["run_id"],)).fetchone()
+            print(render(brief[0]))
     sys.exit(1 if result["status"] == "failed" or (args.pipeline == "deadline" and label == "NOT READY") else 0)
 
 

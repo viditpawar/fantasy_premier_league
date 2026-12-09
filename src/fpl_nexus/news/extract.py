@@ -170,7 +170,8 @@ def extract(conn, season: str, limit: int = 200, model: str = llm.CHAT_MODEL, lo
                 (item["id"], season, claim["player_code"], claim["kind"], claim["status"],
                  claim["expected_return"], claim["confirmed"], claim["quote"], model))
         stored += len(kept)
-        conn.execute("update news_items set extracted_at = clock_timestamp() where id = %s", (item["id"],))
+        conn.execute("update news_items set extracted_at = clock_timestamp() where id = %s and extracted_at is null",
+                     (item["id"],))
         conn.commit()
     return {"items": len(items), "claims": stored, "dropped": dropped, "failed": failed}
 

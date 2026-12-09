@@ -7,6 +7,8 @@ import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict
 
+from fpl_nexus.db.connection import check_schema
+
 
 @pytest.mark.skipif(
     not os.environ.get("FPL_TEST_DATABASE_URL"),
@@ -27,6 +29,11 @@ def test_schema_is_repeatable_and_refresh_status_is_public_read_only():
             )
             conn.execute(schema)
             conn.execute(schema)
+            check_schema(conn)
+            with conn.transaction(force_rollback=True):
+                conn.execute("alter table match_forecasts drop column odds_snapshot_id")
+                with pytest.raises(ValueError, match=r"match_forecasts\.odds_snapshot_id"):
+                    check_schema(conn)
             conn.execute(
                 "INSERT INTO data_refresh_status VALUES ('test', now(), now())"
             )

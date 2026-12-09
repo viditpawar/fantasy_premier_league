@@ -23,6 +23,9 @@ def main() -> None:
     run_cmd = sub.add_parser("run", help="collect, then extract and embed with the local model")
     run_cmd.add_argument("--days", type=int, default=14)
     run_cmd.add_argument("--limit", type=int, default=150, help="most items to read per run")
+    run_cmd.add_argument("--no-collect", action="store_true", help="process already collected news with local Ollama")
+    run_cmd.add_argument("--no-embed", action="store_true", help="extract claims without refreshing search embeddings")
+    run_cmd.add_argument("--start-ollama", action="store_true", help="start the installed local server if needed")
     signals_cmd = sub.add_parser("signals", help="combined availability signals")
     signals_cmd.add_argument("--days", type=int, default=4)
     sub.add_parser("recheck", help="apply the current evidence rule to stored claims")
@@ -40,15 +43,22 @@ def main() -> None:
 
     season = current_season()
     with get_connection() as conn:
-        if args.command in ("collect", "run"):
+        if args.command == "collect" or (args.command == "run" and not args.no_collect):
             collect.collect(conn, season, datetime.now(UTC) - timedelta(days=args.days))
             conn.commit()
         if args.command == "run":
-            if not llm.available():
-                raise SystemExit("Ollama is unavailable: extraction and embeddings skipped.")
-            extracted = extract.extract(conn, season, limit=args.limit)
-            print(f"  [extract] {extracted}")
-            print(f"  [embed] {retrieve.embed_pending(conn, season)}")
+            with get_connection() as guard:
+                if not guard.execute("select pg_try_advisory_xact_lock(1302614092, 5)").fetchone()[0]:
+                    print("  [news] Another batch is processing the pending articles.")
+                    return
+                try:
+                    with llm.local_server(args.start_ollama):
+                        extracted = extract.extract(conn, season, limit=args.limit)
+                        print(f"  [extract] {extracted}")
+                        if not args.no_embed:
+                            print(f"  [embed] {retrieve.embed_pending(conn, season)}")
+                except llm.ModelUnavailable as exc:
+                    raise SystemExit(str(exc)) from exc
             if extracted["failed"]:
                 raise SystemExit("News extraction did not complete.")
             return

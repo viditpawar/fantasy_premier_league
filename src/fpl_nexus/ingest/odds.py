@@ -198,7 +198,7 @@ def quality(rows: list[dict], matched: list[tuple[int, dict]], fixtures: dict, r
 
 
 def snapshot_rows(season: str, matched: list[tuple[int, dict]], rates: tuple, fixtures: dict, latest: dict,
-                  retrieved_at: datetime, url: str, sha: str) -> list[tuple]:
+                  retrieved_at: datetime, url: str, sha: str, source: str = SOURCE) -> list[tuple]:
     """Keep live observations and deduplicate repeated archive readings."""
     out = []
     for (fixture, row), home, away in zip(matched, *rates):
@@ -206,7 +206,7 @@ def snapshot_rows(season: str, matched: list[tuple[int, dict]], rates: tuple, fi
         basis = time_basis(retrieved_at, deadline) if row.get("source_kickoff") else "inferred"
         if basis == "inferred" and latest.get(fixture) == (row["odds"], row["match_date"], gameweek, kickoff, deadline):
             continue
-        out.append((season, fixture, SOURCE, retrieved_at, MARKET, None, row["collected_at"],
+        out.append((season, fixture, source, retrieved_at, MARKET, row.get("published_at"), row["collected_at"],
                     basis, deadline, url, sha, row["match_date"], *row["odds"],
                     round(row["p_home"], 5), round(row["p_draw"], 5), round(row["p_away"], 5),
                     round(row["p_over"], 5), round(float(home), 4), round(float(away), 4), gameweek, kickoff,
@@ -274,7 +274,7 @@ def strict_odds(conn, season: str, cutoff: datetime | None = None) -> dict[int, 
 
 
 def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
-          retrieved_at: datetime | None = None) -> dict:
+          retrieved_at: datetime | None = None, *, source: str = SOURCE, target_gameweek: int | None = None) -> dict:
     """Match by club pair and UK kickoff date, then store accepted observations."""
     from fpl_nexus.models.match import implied_rates
 
@@ -293,6 +293,9 @@ def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
     pair_counts = Counter((home, away) for _, home, away, *_ in candidates)
     fixtures = {(home, away): (fixture, kickoff, deadline, gameweek)
                 for fixture, home, away, kickoff, deadline, gameweek in candidates if pair_counts[(home, away)] == 1}
+    if target_gameweek is not None:
+        fixtures = {pair: item for pair, item in fixtures.items() if item[3] == target_gameweek}
+        rows = [row for row in rows if (row["home_code"], row["away_code"]) in fixtures]
     matched = [(fixtures[(r["home_code"], r["away_code"])][0], r) for r in rows
                if (r["home_code"], r["away_code"]) in fixtures]
     valid = [(fixture, row) for fixture, row in matched if market_issue(row) is None]
@@ -307,8 +310,13 @@ def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
                   match_date, fixture_gameweek, kickoff_time, deadline_time
            from odds_snapshots where season = %s and source = %s and time_basis = 'inferred'
            order by fixture_id, retrieved_at desc""",
-        (season, SOURCE)).fetchall()}
-    snapshots = snapshot_rows(season, matched, (home, away), fixtures, latest, retrieved_at, url, sha)
+        (season, source)).fetchall()}
+    snapshots = snapshot_rows(season, matched, (home, away), fixtures, latest, retrieved_at, url, sha, source)
+    if target_gameweek is not None:
+        snapshots = [row for row in snapshots if row[7] == "observed"]
+        eligible = {row[1] for row in snapshots}
+        retained = [(pair, h, a) for pair, h, a in zip(matched, home, away) if pair[0] in eligible]
+        matched, home, away = map(list, zip(*retained)) if retained else ([], [], [])
     if snapshots:
         conn.cursor().executemany(
             """INSERT INTO odds_snapshots (season, fixture_id, source, retrieved_at, market, published_at,
@@ -334,7 +342,7 @@ def store(conn, season: str, rows: list[dict], url: str = "", sha: str = "",
             away_goals = EXCLUDED.away_goals,
             fetched_at = EXCLUDED.fetched_at
         """,
-        [(season, fixture, SOURCE, r["match_date"], r["collected_at"], round(r["p_home"], 5),
+        [(season, fixture, source, r["match_date"], r["collected_at"], round(r["p_home"], 5),
           round(r["p_draw"], 5), round(r["p_away"], 5), round(r["p_over"], 5),
           round(float(h), 4), round(float(a), 4))
          for (fixture, r), h, a in zip(matched, home, away)],
@@ -354,7 +362,8 @@ def ingest(conn, seasons: list[str], current: str, log=print) -> list[dict]:
         retrieved_at = datetime.now(UTC)
         rows, incomplete = parse(text)
         sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        result = {**store(conn, season, rows, url, sha, retrieved_at), "incomplete": incomplete, "file": label}
+        result = {**store(conn, season, rows, url, sha, retrieved_at), "incomplete": incomplete, "file": label,
+                  "listed": [(row["home_code"], row["away_code"]) for row in rows]}
         log(f"  [odds] {label}: {result['stored']} fixtures, {result['snapshots']} new snapshot(s) "
             f"({result['observed']} before their deadline), {result['unmatched']} unmatched, "
             f"{incomplete} without full odds")
@@ -368,20 +377,67 @@ def ingest(conn, seasons: list[str], current: str, log=print) -> list[dict]:
     return results
 
 
+def coverage_status(listed: int, incomplete: int, observed: int, fixtures: int, hours_left: float) -> tuple[str, str]:
+    """Classify the open gameweek's strict odds: (level, message), level ok/notice/warning/error.
+
+    Published but not stored as a deadline-eligible observation is a collection
+    failure (error). Not yet published is the source's timing: a notice, or a
+    warning in the last 24 hours, when the forecast will use the statistical
+    fallback for the missing fixtures.
+    """
+    if fixtures and observed >= fixtures:
+        return "ok", f"{observed}/{fixtures} fixtures have deadline-eligible odds."
+    if listed > observed:
+        return "error", (f"The source lists {listed} of {fixtures} fixtures with full odds but only {observed} are "
+                         "stored as deadline-eligible observations: a collection or matching failure.")
+    if incomplete:
+        return "warning", f"The source lists {incomplete} fixture(s) without full odds; {observed}/{fixtures} usable."
+    level = "warning" if hours_left <= 24 else "notice"
+    return level, (f"The source has not published odds for {fixtures - observed} of {fixtures} fixtures yet "
+                   f"({hours_left:.0f} h to the deadline); missing fixtures use the statistical fallback.")
+
+
+def report_coverage(conn, season: str, coming: dict, now: datetime) -> int:
+    """Print the open gameweek's odds coverage as a GitHub annotation; 1 on a collection failure."""
+    open_week = conn.execute(
+        "select id, deadline_time from gameweeks where season = %s and deadline_time > %s order by deadline_time limit 1",
+        (season, now)).fetchone()
+    if open_week is None:
+        print("No open gameweek.")
+        return 0
+    week, deadline = open_week
+    pairs = {(home, away) for home, away in conn.execute(
+        """select th.code, ta.code from fixtures f
+           join teams th on th.season = f.season and th.id = f.team_h
+           join teams ta on ta.season = f.season and ta.id = f.team_a
+           where f.season = %s and f.gameweek = %s""", (season, week)).fetchall()}
+    listed = len(pairs & set(coming.get("listed", [])))
+    observed = sum(1 for record in strict_odds(conn, season, now).values() if record.get("gameweek") == week)
+    level, message = coverage_status(listed, coming.get("incomplete", 0), observed, len(pairs),
+                                     (deadline - now).total_seconds() / 3600)
+    prefix = {"ok": "", "notice": "::notice::", "warning": "::warning::", "error": "::error::"}[level]
+    print(f"{prefix}GW{week} odds: {message}")
+    return 1 if level == "error" else 0
+
+
 def main() -> None:
     from fpl_nexus.config import current_season
     from fpl_nexus.db.connection import get_connection
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--current", action="store_true", help="this season and the coming fixtures only")
+    parser.add_argument("--alert", action="store_true",
+                        help="report the open gameweek's odds coverage; exit 1 if published odds were not stored")
     args = parser.parse_args()
     season = current_season()
     with get_connection() as conn:
         known = [s for (s,) in conn.execute(
             "select distinct season from fixtures where season >= %s order by season", (FIRST_SEASON,)
         ).fetchall()]
-        ingest(conn, [season] if args.current else known, season)
+        results = ingest(conn, [season] if args.current else known, season)
         conn.commit()
+        if args.alert:
+            raise SystemExit(report_coverage(conn, season, results[-1], datetime.now(UTC)))
 
 
 if __name__ == "__main__":

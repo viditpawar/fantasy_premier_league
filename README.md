@@ -401,34 +401,30 @@ One run gathers the champion's recommendation (transfers, XI, captain, chips) an
 
 Only the champion decides. The other steps raise flags. A confirmed absence triggers a champion rerun with a deterministic availability constraint. The brief preserves the original call and only uses a replacement that passes verification. Uncertain news stays a warning. `--critique` adds ChatGPT's (or the local model's) review, stored as opinion. `--debate` adds a two-round model debate (the case against, then the answer from the data), also opinion. `--sensitivity` (about three minutes) puts each starter through three what-ifs: misses the week, out long-term, rotation risk. Each one reruns the champion's decision and shows the points lost after its best response. Saved briefs appear at `/nexus/decision`. See [docs/decision-engine.md](docs/decision-engine.md).
 
-### Deadline readiness (one command)
+### Deadline readiness
 
-```bash
-python -m fpl_nexus.pipeline run deadline --state current-state.json [--critique]
-python -m fpl_nexus.pipeline show        # the latest runs, stage by stage
+```powershell
+.\.venv\Scripts\python.exe -m fpl_nexus.pipeline run deadline --state .\current-state.json --private
+.\.venv\Scripts\python.exe -m fpl_nexus.evaluate.evidence
 ```
 
-This runs everything a deadline decision needs, in order, each stage in its own process with a timeout and a retry limit:
-- the database schema (additive migrations only);
-- FPL ingest;
-- bookmaker odds;
-- news collection and extraction;
-- the champion's predictions;
-- the shadow forecasts for the ledger;
-- start chances;
-- the saved, verified brief.
+Refresh the state file from My Team within 24 hours of the run. Start the full run two to three hours before the deadline so a queued training job can finish and the provider can publish odds. The command prints the recommendation locally and stores the draft in the private warehouse. A full `READY` run with matched forecasts can count for the paired forecast × optimizer evaluation. Add `--quick` if time is short. Use `--preview` in place of `--private` to test readiness. Running without either flag retains the website brief.
 
-The schema, ingest, champion and brief stages are mandatory. If one fails, the stages that need it are skipped and the run fails. Every run and stage is recorded in `pipeline_runs` and `pipeline_stages`, which are not publicly readable. A second run while one is active is refused.
+Schema, ingest, champion forecasts, start chances and the brief are mandatory. The private `pipeline_runs` and `pipeline_stages` tables record outcomes. If the warehouse is busy, use `python -m fpl_nexus.pipeline show` and rerun when the active job finishes. A hosted training smoke test took about 21 minutes, and cold runs can take longer. Apply migrations separately with `python -m fpl_nexus.db.connection`.
 
-The run ends with one of three verdicts, also stored with the run:
-- **READY:** every stage succeeded, the inputs are fresh and the brief has nothing to look at.
-- **CHECK FIRST:** every stage succeeded and the inputs are fresh, but the brief has flags (for example a challenger that would make a different call, or a starter with a low start chance). They are listed; act after looking at each one.
-- **NOT READY:** do not act yet. The list names every problem:
-  - a failed stage;
-  - a blocked brief, or none saved;
-  - FPL data more than 6 hours old;
-  - odds for the round not yet observed before the deadline;
-  - a ledger source with no forecast.
+- **READY** means the mandatory stages passed, the inputs are current and the brief cleared verification.
+- **CHECK FIRST** lists news, minutes and verification flags that need review.
+- **NOT READY** gives the blockers, such as stale data, incomplete forecast coverage, unverified squad state or a failed mandatory stage.
+
+Run the command from a laptop with Ollama installed. Strict bookmaker inputs appear in the evidence scoreboard when the source supplies them before the cutoff. Until then the forecast uses the statistical fallback.
+
+If a scheduled run is delayed, these commands work independently of the main warehouse pipeline. Run price capture in the final two hours of the deadline's UK calendar day.
+
+```powershell
+.\.venv\Scripts\python.exe -m fpl_nexus.ingest.snapshots --deadline-only
+.\.venv\Scripts\python.exe -m fpl_nexus.models.prices publish --prepare-artifact --once
+.\.venv\Scripts\python.exe -m fpl_nexus.news run --start-ollama
+```
 
 The training workflow runs its own stages the same way (`python -m fpl_nexus.pipeline run train`), so a failed optional step shows as a warning on the run instead of a silent green tick.
 
@@ -779,8 +775,9 @@ Add repository secrets:
 
 | Workflow | Runs | Does |
 | --- | --- | --- |
-| [Live ingest](.github/workflows/ingest.yml) | Scheduled every two hours (GitHub often runs it later), or manually | Builds the Docker image, applies the schema and ingests the current season |
+| [Live ingest](.github/workflows/ingest.yml) | Scheduled every two hours (GitHub often runs it later), or manually | Builds the Docker image, checks the schema and ingests the current season |
 | [Train points model](.github/workflows/train.yml) | After a successful ingest, daily at 05:30 UTC, or manually | Retrains, evaluates and publishes predictions. Automatic runs skip training while the published predictions are current. Then records the FPL Nexus match forecasts and expected points for the open deadline and publishes the simulated outlook for the website (shadow; a failure there never blocks training). Models and full reports are kept as artifacts for 30 days |
+| [Deadline evidence](.github/workflows/evidence.yml) | Every 30 minutes for deadline prices, twice daily for overnight prices, three times daily for feeds | Runs separate collectors. ML dependencies install only within the deadline price window. News extraction runs on the local Ollama machine |
 | [Quality checks](.github/workflows/checks.yml) | On pushes to `main` or `master`, and on pull requests | Runs the Python and web tests, linting and the production web build, with the ML dependencies and an isolated test database |
 
 Training needs only `DATABASE_URL`. Run the historical backfill separately before the first training run.
