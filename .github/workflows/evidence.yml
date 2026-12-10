@@ -3,14 +3,18 @@ name: Deadline evidence
 # Hosted collectors that do not depend on the laptop. GitHub may start a
 # scheduled run late or skip it under load, so every collector has several
 # slots before the moment it matters, and each one is idempotent:
-# - prices: every 30 minutes; captures only inside the deadline price window;
+# - prices: every 30 minutes, but a standard-library gate skips installing
+#   anything or touching the database outside the deadline price window;
 # - overnight: UK evening and morning official price indications;
-# - odds: hourly, so the Friday (or Tuesday) bookmaker file is caught well
-#   before the deadline; fails only if published odds were not stored;
-# - feeds: news collection, the post-deadline effective-ownership sample, and
-#   an alert check that fails the run (GitHub emails the workflow's owner)
-#   when time-critical evidence is missing.
+# - hourly: bookmaker odds (so the Friday or Tuesday file is caught well before
+#   the deadline), the post-deadline effective-ownership sample (once per
+#   gameweek), and the collection-window alerts, which fail the run (GitHub
+#   emails the workflow's owner) when time-critical evidence was missed or
+#   the deadline is near without a decision run;
+# - news: feed collection three times a day.
 # News extraction (Ollama) and the private deadline decision stay local.
+# Each writer commits atomically and deduplicates, so overlapping runs (or the
+# laptop's own collectors) cannot leave a partial batch.
 on:
   schedule:
     - cron: "17,47 * * * *"
@@ -34,12 +38,18 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
+      - name: Is the deadline price window open? (no installs)
+        id: gate
+        run: PYTHONPATH=src python3 -m fpl_nexus.ingest.deadline_gate
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.price_window == 'true' || github.event_name == 'workflow_dispatch'
         with:
           python-version: "3.12"
-      - run: pip install -e .
+      - if: steps.gate.outputs.price_window == 'true' || github.event_name == 'workflow_dispatch'
+        run: pip install -e .
       - name: Capture a deadline price observation
         id: prices
+        if: steps.gate.outputs.price_window == 'true' || github.event_name == 'workflow_dispatch'
         run: python -m fpl_nexus.ingest.snapshots --deadline-only
       - uses: actions/cache@v4
         if: steps.prices.outputs.price_window == 'true'
@@ -84,17 +94,8 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -m fpl_nexus.news collect
-      - name: Sample the field's effective ownership after a deadline (once per gameweek)
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -m fpl_nexus.advisor.field record
-      - name: Alert on missing time-critical evidence
-        if: always()
-        env:
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
-        run: python -m fpl_nexus.evaluate.evidence --alert
 
-  odds:
+  hourly:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -111,3 +112,9 @@ jobs:
       - run: pip install -e .
       - name: Collect bookmaker odds and report the open gameweek's coverage
         run: python -m fpl_nexus.ingest.odds --current --alert
+      - name: Sample the field's effective ownership after a deadline (once per gameweek)
+        if: always()
+        run: python -m fpl_nexus.advisor.field record
+      - name: Alert on missed or at-risk collection windows
+        if: always()
+        run: python -m fpl_nexus.evaluate.evidence --alert

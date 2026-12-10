@@ -7,7 +7,7 @@ import json
 import sys
 from datetime import UTC, datetime, timedelta
 
-from fpl_nexus.evaluate import ablation, decision_ablation, prospective
+from fpl_nexus.evaluate import ablation, decision_ablation, prospective, windows
 from fpl_nexus.ingest.odds import strict_odds
 from fpl_nexus.ingest.snapshots import OFFICIAL_PRICE_SOURCE
 from fpl_nexus.models import joint_xi, prices
@@ -141,59 +141,29 @@ def scoreboard(conn, season: str, now: datetime | None = None) -> dict:
         fixtures = conn.execute("select count(*) from fixtures where season=%s and gameweek=%s",
                                 (season, week)).fetchone()[0]
         observed = sum(row["gameweek"] == week for row in strict_odds(conn, season, now).values())
-        add("Strict bookmaker inputs", "collecting" if observed else "missing",
+        add("Strict bookmaker inputs", "collecting" if observed else "pending",
             f"{observed}/{fixtures} GW{week} fixtures have deadline-eligible market inputs.")
-        starts = ablation.pre_deadline_starts(conn, season, week, due, as_of=now)
-        add("Minutes forecasts", "collecting" if starts else "missing", f"{len(starts)} player archives for GW{week}.")
-        news = ablation.news_coverage(conn, season, due, as_of=now)
-        result["open_news_window"] = news
-        news_state = "collecting" if news["sweeps"] else "pending" if now < due - timedelta(days=ablation.NEWS_DAYS) else "missing"
-        add("News feed and extraction window", news_state,
-            f"{len(news['covered_days'])}/{ablation.MIN_COLLECTION_DAYS} qualifying collection days. "
-            f"{news['extracted']}/{news['items']} linked items extracted. "
-            + ("Extraction coverage threshold reached." if news["extraction_ok"] else "Extraction threshold outstanding."))
-        endpoint = prices.endpoint(conn, season, week, due, due - prices.MAX_LEAD)
-        state = "collecting" if endpoint else "pending" if now < due - prices.MAX_LEAD else "missing"
-        add("Open price observation window", state,
-            f"Opens {(due - prices.MAX_LEAD).isoformat()}. "
-            + (f"Latest qualifying batch {endpoint[0].isoformat()}." if endpoint else "No eligible batch yet."))
+    result["windows"] = [{"gameweek": w.gameweek, "evidence": w.evidence, "state": windows.state(w, now),
+                          "opens": w.opens, "closes": w.closes, "observed": w.observed}
+                         for w in windows.collect(conn, season, now)]
+    for row in result["windows"]:
+        add(f"GW{row['gameweek']} {row['evidence']}", row["state"],
+            f"Window {row['opens']:%a %d %b %H:%M} to {row['closes']:%a %d %b %H:%M} UTC. "
+            + (f"Observed {row['observed']:%a %d %b %H:%M} UTC." if row["observed"] else "No qualifying observation."))
     return result
 
 
-EO_GRACE = timedelta(hours=8)          # the field sample is due this long after a deadline
-PREPARE_BEFORE = timedelta(hours=3)    # a deadline decision run should exist by this long before the deadline
+def alerts(conn, season: str, now: datetime) -> list[tuple[str, str]]:
+    """Missing time-critical evidence as (level, message), from the collection windows alone.
 
-
-def alerts(result: dict, now: datetime, last_deadline: tuple[int, datetime] | None, eo_sampled: set[int]) -> list[tuple[str, str]]:
-    """Missing time-critical observations, as (level, message): error for hosted collection, warning otherwise.
-
-    Evidence that is only waiting for more gameweeks is not an alert.
+    Only the windows are read, not the research scoreboard, so the hourly check stays cheap. Evidence that
+    is only waiting for more gameweeks never alerts.
     """
-    rows = {row["dataset"]: row for row in result["rows"]}
-    out = []
-
-    def state(name):
-        return rows.get(name, {}).get("state")
-
-    if state("Warehouse schema") == "missing":
-        out.append(("error", rows["Warehouse schema"]["evidence"]))
-    if state("Open price observation window") == "missing":
-        out.append(("error", "Deadline price window passed without an eligible batch: "
-                             + rows["Open price observation window"]["evidence"]))
-    if state("Minutes forecasts") == "missing":
-        out.append(("error", "No start-chance archive for the open gameweek."))
-    if last_deadline and now - last_deadline[1] > EO_GRACE and last_deadline[0] not in eo_sampled:
-        hours = EO_GRACE.total_seconds() / 3600
-        out.append(("error", f"GW{last_deadline[0]} effective ownership not sampled {hours:.0f} h after its deadline."))
-    if state("News feed and extraction window") == "missing":
-        out.append(("warning", "News window: " + rows["News feed and extraction window"]["evidence"]))
-    open_deadline = result.get("open_deadline")
-    if open_deadline and open_deadline[1] - now < PREPARE_BEFORE and state("Deadline preparation") not in ("ready", "check"):
-        hours = PREPARE_BEFORE.total_seconds() / 3600
-        message = (f"GW{open_deadline[0]} deadline is under {hours:.0f} h away with no READY or CHECK FIRST "
-                   "decision run (run it on the laptop).")
-        out.append(("warning", message))
-    return out
+    missing = [name for name in REQUIRED_TABLES
+               if conn.execute("select to_regclass(%s)", (f"public.{name}",)).fetchone()[0] is None]
+    if missing:
+        return [("error", f"Warehouse schema: missing tables {', '.join(missing)}.")]
+    return windows.alerts(windows.collect(conn, season, now), now)
 
 
 def main() -> None:
@@ -208,21 +178,18 @@ def main() -> None:
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    with get_connection() as conn:
-        conn.execute("set transaction read only")
-        result = scoreboard(conn, args.season)
-        now = result["as_of"]
-        last = conn.execute("""select id, deadline_time from gameweeks where season = %s and deadline_time <= %s
-                               order by deadline_time desc limit 1""", (args.season, now)).fetchone()
-        sampled = {week for (week,) in conn.execute(
-            "select distinct gameweek from field_samples where season = %s", (args.season,)).fetchall()}
     if args.alert:
-        found = alerts(result, now, last, sampled)
+        with get_connection() as conn:
+            conn.execute("set transaction read only")
+            found = alerts(conn, args.season, datetime.now(UTC))
         for level, message in found:
             print(f"::{level}::{message}")
         if not found:
             print("No missing time-critical evidence.")
         raise SystemExit(1 if any(level == "error" for level, _ in found) else 0)
+    with get_connection() as conn:
+        conn.execute("set transaction read only")
+        result = scoreboard(conn, args.season)
     if args.json:
         print(json.dumps(result, default=str, indent=2))
         return
