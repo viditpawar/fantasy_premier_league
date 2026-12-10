@@ -6,8 +6,11 @@ import { isPublicPath } from "@/lib/auth-paths";
  * Refresh the Supabase session cookie on every page request and send visitors
  * without a session to /login. This is the optimistic check only: the data is
  * protected by row-level security in the database, which returns private rows
- * to the owner's session alone.
+ * to the owner's session alone. Everything that passes through here is marked
+ * private and uncacheable, redirects included, so no shared cache keeps it.
  */
+const PRIVATE = "private, no-cache, no-store, max-age=0, must-revalidate";
+
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
@@ -26,8 +29,11 @@ export async function proxy(request: NextRequest) {
     const login = request.nextUrl.clone();
     login.pathname = "/login";
     login.search = path === "/" ? "" : `?next=${encodeURIComponent(path + request.nextUrl.search)}`;
-    return NextResponse.redirect(login);
+    const redirect = NextResponse.redirect(login);
+    redirect.headers.set("Cache-Control", PRIVATE);
+    return redirect;
   }
+  response.headers.set("Cache-Control", PRIVATE);
   return response;
 }
 
