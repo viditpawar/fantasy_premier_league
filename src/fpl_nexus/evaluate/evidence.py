@@ -39,7 +39,7 @@ def scoreboard(conn, season: str, now: datetime | None = None) -> dict:
            where season=%s group by source order by source""", (season,)).fetchall()
     archived = {name: {"runs": count, "weeks": weeks, "latest": last} for name, count, weeks, last in archives}
     result["forecast_archives"] = archived
-    for name in ("learned", "fpl-ep", "match", "nexus", "ensemble", "simulation", joint_xi.SOURCE, "prices",
+    for name in ("learned", "fpl-ep", "match", "nexus", "ensemble", "simulation", joint_xi.SOURCE, joint_xi.SOURCE_V2, "prices",
                  OFFICIAL_PRICE_SOURCE):
         item = archived.get(name)
         add(f"Archive {name}", "collecting" if item else "missing",
