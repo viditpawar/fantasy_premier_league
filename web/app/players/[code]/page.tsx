@@ -35,7 +35,7 @@ const STATUS_LABELS: Record<string, string> = {
 
 export async function generateMetadata(props: PageProps<"/players/[code]">): Promise<Metadata> {
   const { code } = await props.params;
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb).catch(() => null);
   if (!season) return { title: "Player" };
   const detail = await getPlayerDetail(sb, season, Number(code)).catch(() => null);
@@ -47,7 +47,7 @@ export default async function PlayerDetailPage(props: PageProps<"/players/[code]
   const playerCode = Number(code);
   if (!Number.isFinite(playerCode)) notFound();
 
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb);
   const teamId = await getTeamId(sb).catch(() => null);
 

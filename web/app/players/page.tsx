@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Players" };
 
 export default async function PlayersPage() {
-  const sb = getSupabase();
+  const sb = await getSupabase();
   const season = await getCurrentSeason(sb);
   const teamId = await getTeamId(sb).catch(() => null);
 
