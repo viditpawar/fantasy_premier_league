@@ -20,6 +20,8 @@ from math import isnan, nan
 
 from psycopg.rows import dict_row
 
+from fpl_nexus.db import cache as query_cache
+
 from .gameweeks import COMPLETED
 from .rules import POSITIONS
 
@@ -469,11 +471,8 @@ NUMERIC = ("expected_goals", "expected_assists", "ict_index", "threat", "creativ
 
 
 def load_season(conn, season: str) -> tuple[list[dict], list[dict]]:
-    with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(STATS_QUERY, (season,))
-        rows = cur.fetchall()
-        cur.execute(FIXTURES_QUERY, (season,))
-        fixtures = cur.fetchall()
+    rows = query_cache.fetch_dicts(conn, STATS_QUERY, (season,))
+    fixtures = query_cache.fetch_dicts(conn, FIXTURES_QUERY, (season,))
     for r in rows:
         r["position"] = POSITIONS[r.pop("element_type")]
         for key in NUMERIC:
@@ -497,12 +496,12 @@ def load_season(conn, season: str) -> tuple[list[dict], list[dict]]:
 
 def suspension_weeks(conn, season: str) -> set[tuple[int, int]]:
     """(player_code, gameweek) pairs a ban explains, for one season (`mark_suspensions`)."""
+    rows = query_cache.fetch_dicts(
+        conn,
+        """select s.player_code, s.gameweek, s.fixture_id, s.team_id, s.was_home, s.minutes,
+               s.yellow_cards, s.red_cards, coalesce(s.fixture_count, 1) as fixture_count
+           from player_gameweek_stats s where s.season = %s""", (season,))
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """select s.player_code, s.gameweek, s.fixture_id, s.team_id, s.was_home, s.minutes,
-                   s.yellow_cards, s.red_cards, coalesce(s.fixture_count, 1) as fixture_count
-               from player_gameweek_stats s where s.season = %s""", (season,))
-        rows = cur.fetchall()
         cur.execute("select id, gameweek, team_h, team_a, kickoff_time from fixtures where season = %s", (season,))
         fixtures = cur.fetchall()
     mark_suspensions(rows, fixtures, suspended_at_deadline(conn, season))

@@ -42,6 +42,16 @@ jobs:
           path: data/models/backtest-*-nexus.pkl
           key: nexus-frames-${{ hashFiles('src/fpl_nexus/models/components.py', 'src/fpl_nexus/models/players.py', 'src/fpl_nexus/models/match.py', 'src/fpl_nexus/models/nexus.py', 'src/fpl_nexus/models/scoring.py') }}-${{ github.run_id }}
           restore-keys: nexus-frames-${{ hashFiles('src/fpl_nexus/models/components.py', 'src/fpl_nexus/models/players.py', 'src/fpl_nexus/models/match.py', 'src/fpl_nexus/models/nexus.py', 'src/fpl_nexus/models/scoring.py') }}-
+      # Large history reads are kept between runs (db/cache.py). The database
+      # confirms each copy with a one-row fingerprint before it is used, so a
+      # finished season is not downloaded again (Supabase egress). Only public
+      # football tables go through this cache, never personal ones.
+      - name: Restore query copies
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/query-cache
+          key: query-cache-${{ github.run_id }}
+          restore-keys: query-cache-
       # Every stage runs through the pipeline manifest (audit V6): each one in
       # its own process with a timeout and retry limit, recorded in
       # pipeline_runs / pipeline_stages. The champion's retrain, gate and
@@ -54,6 +64,7 @@ jobs:
       - name: Train, evaluate, publish and record (pipeline)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FPL_QUERY_CACHE: ${{ runner.temp }}/query-cache
           IF_STALE: ${{ github.event_name != 'workflow_dispatch' && '--if-stale' || '' }}
         run: python -m fpl_nexus.pipeline run train $IF_STALE
       - name: Save model and full evaluation report

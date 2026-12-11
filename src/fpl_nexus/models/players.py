@@ -27,6 +27,7 @@ from math import exp, log
 import numpy as np
 import pandas as pd
 
+from fpl_nexus.db import cache as query_cache
 from fpl_nexus.models.match import RESULT_DELAY_DAYS, Matches
 
 LN2 = log(2)
@@ -40,7 +41,7 @@ select s.season, s.player_code, s.gameweek, s.fixture_id, s.was_home,
     p.element_type as position, p.team_id as season_team, p.web_name
 from player_gameweek_stats s
 join players p on p.season = s.season and p.code = s.player_code
-where p.element_type between 1 and 4
+where p.element_type between 1 and 4 and s.season = %s
 """
 
 
@@ -51,7 +52,11 @@ def load_rows(conn, matches: Matches) -> pd.DataFrame:
     gameweek totals) uses his season club, its last kickoff that week, and
     both fixtures' team totals.
     """
-    frame = pd.DataFrame(conn.execute(ROWS_QUERY).fetchall(), columns=[
+    # One query per season: a finished season's copy stays valid (db.cache).
+    seasons = [season for (season,) in conn.execute(
+        "select distinct season from player_gameweek_stats order by season").fetchall()]
+    rows = [row for season in seasons for row in query_cache.fetch(conn, ROWS_QUERY, (season,))[1]]
+    frame = pd.DataFrame(rows, columns=[
         "season", "player_code", "gameweek", "fixture_id", "was_home", "fixture_count", "minutes",
         "starts", "goals", "assists", "clean_sheets", "goals_conceded", "saves", "bonus", "bps",
         "yellow", "red", "own_goals", "penalties_saved", "penalties_missed", "defensive",
