@@ -96,6 +96,8 @@ def deadline_stages(state: str | None, critique: bool = False, *, quick: bool = 
               retries=1, note="FPL data"),
         Stage("odds", ("fpl_nexus.ingest.odds", "--current", "--alert"), retries=1,
               note="observed odds need a download before the deadline; fails only if published odds were not stored"),
+        Stage("live_odds", ("fpl_nexus.ingest.live_odds", "--if-due", "--min-hours", "2"), retries=1,
+              note="The Odds API, recorded as its own source (not a model input); skipped without a key"),
         Stage("news", ("fpl_nexus.news", "collect"), retries=1),
         Stage("news_extract", ("fpl_nexus.news", "run", "--no-collect", "--no-embed", "--start-ollama", "--limit",
                                "15" if quick else "150"),
@@ -276,6 +278,11 @@ def snapshot(conn, season: str, run_id: str | None = None) -> dict:
         (gameweek, deadline_time, STARTS_VERSION, out["fpl_data_at"], now, deadline_time, gameweek, season)).fetchone()
     out["start_chances"] = {"covered": start_count, "expected": players}
     out["odds"] = {"observed": sum(row["gameweek"] == gameweek for row in strict_odds(conn, season, now).values())}
+    # The Odds API is recorded beside football-data but no model reads it yet: shown, never a readiness input.
+    out["odds"]["the_odds_api"] = conn.execute(
+        """select count(distinct fixture_id) from odds_snapshots where season = %s and source = 'the-odds-api'
+           and fixture_gameweek = %s and time_basis = 'observed' and retrieved_at < %s""",
+        (season, gameweek, now)).fetchone()[0]
     out["shadow_sources"] = [r[0] for r in conn.execute(
         "select source from ledger_runs where season = %s and deadline_gw = %s order by source", (season, gameweek))]
     news_count, pending = conn.execute(

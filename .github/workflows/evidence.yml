@@ -112,6 +112,13 @@ jobs:
       - run: pip install -e .
       - name: Collect bookmaker odds and report the open gameweek's coverage
         run: python -m fpl_nexus.ingest.odds --current --alert
+      # Four credits of the free 500 a month per call; only in the 30 hours
+      # before a deadline, at most every 6 hours. Does nothing without the key.
+      - name: Record The Odds API prices near a deadline (own source, not a model input)
+        if: always()
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: python -m fpl_nexus.ingest.live_odds --if-due
       - name: Sample the field's effective ownership after a deadline (once per gameweek)
         if: always()
         run: python -m fpl_nexus.advisor.field record
