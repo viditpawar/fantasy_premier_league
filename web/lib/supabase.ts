@@ -1,25 +1,12 @@
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { createClient } from "@supabase/supabase-js";
 
 /**
- * A per-request Supabase client that carries the signed-in session from cookies.
- *
- * Signed in as the owner, row-level security also returns the private tables
- * (squad, briefs, leagues); anonymously, only public football data. The key is
- * the public anon key: the service-role key is never used by the website.
+ * The website's Supabase client, used only on the server. It reads with the
+ * public anon key; the site has no sign-in (removed 11 December 2026 at the
+ * owner's request), so everything it shows is readable with that key.
  */
 export async function getSupabase() {
-  const cookieStore = await cookies();
-  return createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-    cookies: {
-      getAll: () => cookieStore.getAll(),
-      setAll: (items) => {
-        try {
-          for (const { name, value, options } of items) cookieStore.set(name, value, options);
-        } catch {
-          // Server components cannot set cookies; proxy.ts refreshes the session instead.
-        }
-      },
-    },
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 }

@@ -1105,42 +1105,31 @@ CREATE TABLE IF NOT EXISTS pipeline_brief_drafts (
 );
 ALTER TABLE pipeline_brief_drafts ENABLE ROW LEVEL SECURITY;
 
--- Owner-only personal data (audit V7, approved 9 December 2026). The squad,
--- recommendations, decision scores and mini-league tables are readable only by
--- a signed-in Supabase Auth user listed in private_owners; the anon key reads
--- nothing from them. The pipeline connects as the table owner and is
--- unaffected. The owner's user id is inserted directly in the database, never
--- in this file. Without Supabase Auth (a local Postgres) no read policy is
--- created at all, so these tables stay closed to every API role.
+-- Personal data is readable by the website without signing in (11 December 2026).
+-- V7 (10 December) made these nine tables owner-only behind a sign-in. The
+-- owner asked for the sign-in to be removed, and the website has no
+-- server-only key, so they are readable with the site's public key again, as
+-- before 9 December. private_owners is kept, unused, so that cutover can be
+-- re-applied from git history if wanted.
 CREATE TABLE IF NOT EXISTS private_owners (
     user_id UUID PRIMARY KEY,
     added_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE private_owners ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS owner_self ON private_owners;
 
 DO $$
 DECLARE
     t TEXT;
-    personal TEXT[] := ARRAY['managers', 'manager_gameweek_history', 'manager_picks', 'advisor_suggestions',
-                             'manager_leagues', 'league_standings', 'league_rival_eo', 'gameweek_briefs',
-                             'decision_scores'];
-    has_auth BOOLEAN := EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated')
-                        AND to_regprocedure('auth.uid()') IS NOT NULL;
 BEGIN
-    IF has_auth THEN
-        DROP POLICY IF EXISTS owner_self ON private_owners;
-        CREATE POLICY owner_self ON private_owners FOR SELECT TO authenticated USING (user_id = auth.uid());
-        GRANT SELECT ON private_owners TO authenticated;
-    END IF;
-    FOREACH t IN ARRAY personal LOOP
+    FOREACH t IN ARRAY ARRAY['managers', 'manager_gameweek_history', 'manager_picks', 'advisor_suggestions',
+                             'manager_leagues', 'league_standings', 'league_rival_eo', 'gameweek_briefs',
+                             'decision_scores'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+        EXECUTE format('DROP POLICY IF EXISTS owner_read ON %I', t);
         EXECUTE format('DROP POLICY IF EXISTS public_read ON %I', t);
-        IF has_auth THEN
-            EXECUTE format('DROP POLICY IF EXISTS owner_read ON %I', t);
-            EXECUTE format('CREATE POLICY owner_read ON %I FOR SELECT TO authenticated '
-                           'USING (EXISTS (SELECT 1 FROM private_owners o WHERE o.user_id = auth.uid()))', t);
-            EXECUTE format('GRANT SELECT ON %I TO authenticated', t);
-        END IF;
+        EXECUTE format('CREATE POLICY public_read ON %I FOR SELECT TO anon USING (true)', t);
+        EXECUTE format('GRANT SELECT ON %I TO anon', t);
     END LOOP;
 END $$;
 

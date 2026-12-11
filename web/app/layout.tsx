@@ -9,7 +9,6 @@ import { PageTransition } from "@/components/PageTransition";
 import { getWorkspace } from "@/lib/workspace";
 import { getGameweekMeta, getPlayers } from "@/lib/queries";
 import Link from "next/link";
-import { signOut } from "./login/actions";
 import "./globals.css";
 
 // Bundled variable fonts (SIL Open Font License, see app/fonts): builds never depend on a font download.
@@ -49,7 +48,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <Nav season={shell.season} manager={shell.manager} />
         <div id="main-content" tabIndex={-1} className="pb-20 outline-none md:pb-0">
           <PageTransition>{children}</PageTransition>
-          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Nexus</span><span>An independent fan project, not affiliated with the Premier League or Fantasy Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link><span className="mx-2 text-border-strong">·</span><form action={signOut} className="inline"><button type="submit" className="hover:text-fg">Sign out</button></form></span></div></footer>
+          <footer className="page-container !pt-0"><div className="app-footer"><span><DataFreshness compact /><br />Made for the love of the game.<span className="mx-2 text-border-strong">·</span>FPL Nexus</span><span>An independent fan project, not affiliated with the Premier League or Fantasy Premier League.<span className="mx-2 text-border-strong">·</span><Link href="/settings" className="hover:text-fg">Data & information ↗</Link></span></div></footer>
         </div>
       </div>
       <BottomNav /><CommandPalette items={shell.commandItems} />
