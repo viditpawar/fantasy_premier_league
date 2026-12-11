@@ -21,14 +21,23 @@ on:
     - cron: "23 1,9,17 * * *"
     - cron: "27 5,20 * * *"
     - cron: "37 * * * *"
-  workflow_dispatch: {}
+  # Supabase's pg_cron starts these on time through the API (src/fpl_nexus/db/
+  # dispatch.sql), choosing one job; a manual run with the default runs all.
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Which collector to run
+        type: choice
+        default: all
+        options: [all, prices, overnight, news, hourly]
 
 permissions:
   contents: read
 
 jobs:
   prices:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17,47 * * * *'
+    if: (github.event_name == 'workflow_dispatch' && (inputs.job == 'all' || inputs.job == 'prices'))
+      || github.event.schedule == '17,47 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     concurrency:
@@ -63,7 +72,8 @@ jobs:
           python -m fpl_nexus.models.prices publish --prepare-artifact --once
 
   overnight:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '27 5,20 * * *'
+    if: (github.event_name == 'workflow_dispatch' && (inputs.job == 'all' || inputs.job == 'overnight'))
+      || github.event.schedule == '27 5,20 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -78,7 +88,8 @@ jobs:
         run: python -m fpl_nexus.ingest.snapshots --overnight
 
   news:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 1,9,17 * * *'
+    if: (github.event_name == 'workflow_dispatch' && (inputs.job == 'all' || inputs.job == 'news'))
+      || github.event.schedule == '23 1,9,17 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -96,7 +107,8 @@ jobs:
         run: python -m fpl_nexus.news collect
 
   hourly:
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '37 * * * *'
+    if: (github.event_name == 'workflow_dispatch' && (inputs.job == 'all' || inputs.job == 'hourly'))
+      || github.event.schedule == '37 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
