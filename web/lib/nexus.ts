@@ -16,6 +16,16 @@ export function currentBrief(
     && generated <= now && now - generated <= 6 * 60 * 60 * 1000;
 }
 
+/** A brief for the open deadline, however old: older than six hours, the page shows it with a warning. */
+export function briefForDeadline(
+  brief: { deadline: string; generated_at: string },
+  deadline: string,
+  now: number,
+): boolean {
+  const due = Date.parse(deadline);
+  return due > now && Date.parse(brief.deadline) === due && Date.parse(brief.generated_at) <= now;
+}
+
 export const SOURCE_LABELS: Record<LedgerSource, string> = {
   nexus: "Nexus",
   ensemble: "Nexus ensemble",

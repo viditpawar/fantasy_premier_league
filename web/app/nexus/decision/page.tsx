@@ -70,7 +70,7 @@ export default async function DecisionPage() {
     </main>;
   }
 
-  const { brief, history } = data;
+  const { brief, history, stale, ageHours } = data;
   const champ = (brief.steps.champion ?? { status: "error", summary: "No decision" }) as ChampionStep;
   const flagged = ORDER.filter((name) => ["warn", "fail", "error"].includes(brief.steps[name]?.status ?? ""));
   const challengers = (brief.steps.challengers?.players as ChallengerRow[] | undefined) ?? [];
@@ -110,6 +110,8 @@ export default async function DecisionPage() {
         { value: flagged.length, label: "checks to look at" },
       ]}
     />
+
+    {stale && <section className="card workspace-panel mt-6" role="status"><strong>This advice is {ageHours} hours old.</strong> News, prices and odds may have changed since. Run the deadline pipeline again before acting.</section>}
 
     <section className="nx-section nx-grid-2">
       <div className="card nx-call" aria-label="Recommendation">

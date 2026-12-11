@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPlayers } from "./queries";
 import type { PlayerSeasonRow } from "./types";
-import { afterAvailability, combineClaims, currentBrief, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
+import { afterAvailability, briefForDeadline, combineClaims, currentBrief, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
 
 /** Supabase returns NUMERIC columns as numbers or strings depending on size; read both. */
 const num = (value: unknown): number | null => (value == null || value === "" ? null : Number(value));
@@ -271,7 +271,7 @@ export interface Brief {
 }
 
 /** The latest saved gameweek brief, with earlier briefs for the same gameweek. */
-export async function getLatestBrief(sb: SupabaseClient, season: string): Promise<{ brief: Brief; championModel: string | null; history: Array<{ generatedAt: string; status: string; headline: string }> } | null> {
+export async function getLatestBrief(sb: SupabaseClient, season: string): Promise<{ brief: Brief; stale: boolean; ageHours: number; championModel: string | null; history: Array<{ generatedAt: string; status: string; headline: string }> } | null> {
   const now = new Date();
   const { data: open, error: deadlineError } = await sb.from("gameweeks").select("id, deadline_time")
     .eq("season", season).gt("deadline_time", now.toISOString()).order("deadline_time").limit(1).maybeSingle();
@@ -282,11 +282,14 @@ export async function getLatestBrief(sb: SupabaseClient, season: string): Promis
     .order("generated_at", { ascending: false }).limit(1).maybeSingle();
   if (error || !latest) return null;
   const brief = latest.brief as Brief;
-  if (!currentBrief(brief, open.deadline_time, now.getTime())) return null;
+  if (!briefForDeadline(brief, open.deadline_time, now.getTime())) return null;
+  const stale = !currentBrief(brief, open.deadline_time, now.getTime());
   const { data: history } = await sb.from("gameweek_briefs").select("generated_at, status, headline")
     .eq("season", season).eq("gameweek", latest.gameweek).order("generated_at", { ascending: false }).limit(12);
   return {
     brief,
+    stale,
+    ageHours: Math.floor((now.getTime() - Date.parse(brief.generated_at)) / 3_600_000),
     championModel: latest.champion_model,
     history: (history ?? []).map((row) => ({ generatedAt: row.generated_at, status: row.status, headline: row.headline })),
   };
