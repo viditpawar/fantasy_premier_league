@@ -68,3 +68,17 @@ def test_personal_tables_are_closed_to_anon_and_strangers_and_open_to_the_owner(
 def test_public_football_data_stays_readable_anonymously(conn):
     assert visible(conn, "anon", "gameweeks") >= 1
     assert visible(conn, "anon", "private_owners") == 0
+
+
+@needs_db
+def test_signed_in_users_can_still_read_public_football_data(conn):
+    """A signed-in session uses the authenticated role, not anon: every public table must cover both.
+
+    Regression: on 10 December the owner's signed-in site read nothing at all from public tables.
+    """
+    assert visible(conn, "authenticated", "gameweeks", OWNER) >= 1
+    assert visible(conn, "authenticated", "gameweeks", STRANGER) >= 1
+    anon_only = conn.execute(
+        """select tablename from pg_policies where schemaname = 'public' and policyname = 'public_read'
+           and not ('authenticated' = any(roles))""").fetchall()
+    assert anon_only == [], f"public tables closed to signed-in users: {anon_only}"

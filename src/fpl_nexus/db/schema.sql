@@ -1143,3 +1143,25 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- Public football data is readable by signed-in sessions too (10 December 2026).
+-- A Supabase session runs as `authenticated`, not `anon`, so the anon-only
+-- public_read policies above returned nothing to the signed-in owner. This
+-- extends every public_read policy (personal tables no longer have one) and the
+-- public view to that role. Runs last; skipped where the role does not exist.
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        FOR t IN SELECT tablename FROM pg_policies
+                 WHERE schemaname = 'public' AND policyname = 'public_read' AND NOT ('authenticated' = ANY (roles))
+        LOOP
+            EXECUTE format('ALTER POLICY public_read ON %I TO anon, authenticated', t);
+            EXECUTE format('GRANT SELECT ON %I TO authenticated', t);
+        END LOOP;
+        IF to_regclass('public.v_player_season') IS NOT NULL THEN
+            EXECUTE 'GRANT SELECT ON v_player_season TO authenticated';
+        END IF;
+    END IF;
+END $$;
