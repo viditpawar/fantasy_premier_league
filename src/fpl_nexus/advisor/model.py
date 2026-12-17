@@ -215,10 +215,9 @@ def ban_share(player: dict, gameweek: int) -> float:
 def weekly_availability(player: dict, gameweek: int) -> float:
     """Availability for one gameweek: FPL's status, lowered by checked team news.
 
-    Without a return date the current status applies to every week, as before.
-    With one, fixtures before it count as missed and later ones as available,
-    so a one-match ban no longer zeroes the following weeks. Team news can only
-    reduce the result (see ``news.py``).
+    A next-round doubt only discounts that round. Later weeks revert to the
+    model's usual minutes risk. A confirmed absence persists until a known
+    return date, and checked team news can only reduce availability further.
     """
     override = player.get("news_override")
     fpl = {**player, **override["fpl"]} if override else player
@@ -226,10 +225,27 @@ def weekly_availability(player: dict, gameweek: int) -> float:
     return base * (1 - ban_share(player, gameweek))
 
 
+def _doubt_expired(player: dict, gameweek: int) -> bool:
+    """Do not turn a next-round flag into a multiweek absence."""
+    if player.get("status") not in ("a", "d") or not available(player):
+        return False
+    if player["status"] == "a" and player.get("chance_of_playing_next_round") in (None, 100):
+        return False
+    target = player.get("for_gameweek")
+    if target is None:
+        # A forecast includes explicit blanks. Prefer its first gameweek to
+        # the club's first fixture, which may be after the flagged round.
+        points = (player.get("performance") or {}).get("predicted_points")
+        target = min(points) if points else min(
+            (f["gameweek"] for f in player.get("upcoming_fixtures", [])), default=gameweek
+        )
+    return gameweek > target
+
+
 def _fpl_availability(player: dict, gameweek: int) -> float:
     current = availability_risk(player)
     if available(player):
-        return current
+        return 1.0 if _doubt_expired(player, gameweek) else current
     back = return_date(player)
     if back is None:
         return current
@@ -320,6 +336,8 @@ def apply_ranking_policy(
     if policy["selected"] == "experimental":
         return profile
     if policy["selected"] == "learned" and prediction is not None:
+        if prediction["points"] and player.get("for_gameweek") is None:
+            player = {**player, "for_gameweek": min(prediction["points"])}
         points = {
             gw: round(max(0.0, value) * weekly_availability(player, gw), 4)
             for gw, value in prediction["points"].items()
@@ -372,8 +390,10 @@ def reliable_minutes(player: dict, gameweek: int) -> bool:
     """Conservative cover classification, not an appearance probability."""
     profile = player.get("performance") or performance_profile(player)
     return (
-        player.get("status") == "a"
-        and player.get("chance_of_playing_next_round") in (None, 100)
+        (
+            (player.get("status") == "a" and player.get("chance_of_playing_next_round") in (None, 100))
+            or (_doubt_expired(player, gameweek) and news_factor(player, gameweek) == 1.0)
+        )
         and profile["sample_matches"] >= 3
         and (profile["recent_minutes"] or 0) >= 60
         and week_score(player, gameweek) > 0
@@ -586,7 +606,7 @@ def fixture_exposure(starters: list[dict], gameweek: int) -> dict:
 
 
 def captain_order(squad: list[dict], starters: set[int], target: int) -> list[dict]:
-    """Available starters by target-week score; prefer established minutes."""
+    """Rank eligible starters, honouring an optional preference in close calls."""
     captains = sorted(
         (
             p
@@ -598,10 +618,15 @@ def captain_order(squad: list[dict], starters: set[int], target: int) -> list[di
     reliable = [
         p
         for p in captains
-        if p["performance"]["sample_matches"] >= 3
-        and (p["performance"]["recent_minutes"] or 0) >= 60
+        if ((p.get("performance") or {}).get("sample_matches") or 0) >= 3
+        and ((p.get("performance") or {}).get("recent_minutes") or 0) >= 60
     ]
-    return reliable if len(reliable) >= 2 else captains
+    order = reliable if len(reliable) >= 2 else captains
+    for p in order:
+        if (p.get("preferred_captain") and reliable_minutes(p, target)
+                and week_score(order[0], target) - week_score(p, target) <= CAPTAIN_DIFFERENTIAL_MARGIN):
+            return [p, *(other for other in order if other is not p)]
+    return order
 
 
 def differential_picks(
@@ -690,11 +715,9 @@ def differential_picks(
 
 
 def armband(by_id: dict[int, dict], lineup: dict, gameweek: int) -> float:
-    """The captain's second score: the best available starter that week."""
-    return max(
-        (week_score(by_id[i], gameweek) for i in lineup["starters"] if available(by_id[i])),
-        default=0.0,
-    )
+    """Count the extra score of the captain the manager would actually be shown."""
+    order = captain_order(list(by_id.values()), set(lineup["starters"]), gameweek)
+    return week_score(order[0], gameweek) if order else 0.0
 
 
 def decision_context(

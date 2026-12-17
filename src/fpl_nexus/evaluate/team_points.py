@@ -75,18 +75,39 @@ def lineup_points(starters: list[int], bench: list[int], captain: int | None, vi
 
 
 def best_xi(squad: list[int], position: dict[int, str], points: dict[int, int], multiplier: int = 2,
-            bench_boost: bool = False) -> dict:
-    """The highest-scoring legal XI and captain from 15 players, in hindsight (all 15 with Bench Boost)."""
+            bench_boost: bool = False, *, minutes: dict[int, int] | None = None,
+            preferred: tuple[int, ...] = ()) -> dict:
+    """Best legal XI in hindsight. Break ties by retaining as many fielded players as possible.
+
+    With minutes available, a non-player cannot keep a negative-scoring player
+    on the bench if FPL would automatically substitute him. Within each position
+    fill with players who appeared first. Any remaining forced substitution
+    changes formation to another one considered below.
+    """
+    def played(i):
+        return minutes is None or minutes.get(i, 0) > 0
+
+    def score(xi, formation):
+        captain = max((i for i in xi if played(i)), key=lambda i: points.get(i, 0), default=None)
+        total = sum(points.get(i, 0) for i in xi) + (multiplier - 1) * points.get(captain, 0)
+        return {"points": total, "xi": xi, "formation": formation, "captain": captain}
+
     if bench_boost:
-        return {"points": sum(points.get(i, 0) for i in squad) + (multiplier - 1) * max(points.get(i, 0) for i in squad),
-                "xi": list(squad), "formation": "bench boost"}
-    by_position = {p: sorted((i for i in squad if position[i] == p), key=lambda i: -points.get(i, 0)) for p in LIMITS}
+        return score(list(squad), "bench boost")
+    by_position = {
+        p: sorted((i for i in squad if position[i] == p),
+                  key=lambda i: (not played(i), -points.get(i, 0), i not in preferred))
+        for p in LIMITS
+    }
     best = {"points": -math.inf, "xi": []}
     for d, m, f in product(range(3, 6), range(2, 6), range(1, 4)):
         if 1 + d + m + f != 11 or len(by_position["DEF"]) < d or len(by_position["MID"]) < m or len(by_position["FWD"]) < f:
             continue
         xi = by_position["GKP"][:1] + by_position["DEF"][:d] + by_position["MID"][:m] + by_position["FWD"][:f]
-        total = sum(points.get(i, 0) for i in xi) + (multiplier - 1) * max(points.get(i, 0) for i in xi)
-        if total > best["points"]:
-            best = {"points": total, "xi": xi, "formation": f"{d}-{m}-{f}"}
+        if minutes is not None and autosub(xi, [i for i in squad if i not in xi], position, minutes) != xi:
+            continue
+        candidate = score(xi, f"{d}-{m}-{f}")
+        if (candidate["points"], len(set(xi).intersection(preferred))) > (
+                best["points"], len(set(best["xi"]).intersection(preferred))):
+            best = candidate
     return best

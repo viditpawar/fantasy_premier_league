@@ -35,7 +35,7 @@ The same rules as the advisor, applied without a chat model:
    - single transfers that gain at least 1.5 predicted points over the horizon (four gameweeks) and at least 0.25 next gameweek;
    - free-transfer plans that gain at least 1.5 per transfer and at least 0.25 next gameweek.
    The evidence check has already removed unsupported buys, and points hits are never proposed. A gain is the best XI plus the captain's second score, summed over the horizon, against keeping the squad: selling the captain loses his armband, and buying a better captain gains one. (Before 6 Dec, single transfers left the armband out while plans counted it, so selling the captain looked about 3.8 points better over four weeks than it was.)
-2. The largest gain wins. Options within 1.5 points of it (the transfer tie margin) go to the fewest transfers, then to the advisor's own order, which prefers usable bench cover.
+2. Compare the candidates across transfer counts. Each extra transfer must add more than the existing 1.5-point margin to justify using it. This ranking rule leaves the reported forecast unchanged. The four-week comparison holds both squads fixed and gives no projected value to making later transfers, so the brief shows the gain for the coming gameweek separately.
 3. With no candidate, roll the free transfers.
 4. The XI, bench and captain are the advisor's for the chosen squad. Chips are the advisor's chip advice.
 
@@ -109,6 +109,8 @@ The challengers spread their forecasts more widely than the champion, so a model
 Table `gameweek_briefs` keeps one row per saved run: season, gameweek, generation time, status, champion model, headline and the brief as JSON. Earlier briefs for a gameweek stay as the decision history. The table holds no account identifiers. It has public read access, like the advisor's saved suggestions, for the website.
 
 After each gameweek, `python -m fpl_nexus.evaluate.monitor run` (daily in CI) scores the last brief saved before the deadline. It stores the recommended XI's points with automatic substitutions, the hindsight best XI from the same 15, the regret between them, and the manager's actual score, in `decision_scores`. This is the decision ledger shown at `/nexus/decision`.
+
+For a read-only review, run `python -m fpl_nexus.evaluate.monitor review --gameweek 15`. The review compares the saved lineups and, where eligible, replays them with the manager's actual captain. Conditional final briefs can be replayed for review. Only actionable final briefs count toward the model's performance record.
 
 ## Inputs a person must supply
 

@@ -15,6 +15,7 @@ from .learned import LEARNED_VERSION, load_active, load_published, predict_upcom
 from .model import (
     MODEL_VERSION,
     apply_ranking_policy,
+    armband,
     ban_risk,
     best_lineup,
     club_form,
@@ -24,7 +25,7 @@ from .model import (
     week_score,
 )
 from .news import apply_news, validate_news
-from .optimizer import DIFFERENTIAL_TILT, squad_plans
+from .optimizer import DIFFERENTIAL_TILT, ranked_transfers, squad_plans
 from .rules import (
     CHIPS,
     POSITIONS,
@@ -210,6 +211,12 @@ def confirmed_state(
         squad.append(player)
     squad.sort(key=lambda p: p["squad_position"])
     validate_squad(squad)
+    if state.get("preferred_captain") is not None:
+        preferred = integer(state["preferred_captain"], "preferred captain ID", 1)
+        if preferred not in {p["player_id"] for p in squad}:
+            raise ValueError("The preferred captain must be in the confirmed squad.")
+        for player in squad:
+            player["preferred_captain"] = player["player_id"] == preferred
     transfers = state.get("transfers")
     if (
         not isinstance(transfers, dict)
@@ -285,10 +292,7 @@ def bench_strength(squad: list[dict], gameweek: int) -> float:
 
 
 def captain_strength(squad: list[dict], gameweek: int, starters: set[int]) -> float:
-    return max(
-        (week_score(p, gameweek) for p in squad if p["player_id"] in starters and available(p)),
-        default=0.0,
-    )
+    return armband({p["player_id"]: p for p in squad}, {"starters": starters}, gameweek)
 
 
 def better_week(
@@ -350,6 +354,7 @@ def compute_chip_advice(
     lineup: dict | None = None,
     after_transfer: list[dict] | None = None,
     plans: list[dict] | None = None,
+    captain_id: int | None = None,
 ) -> dict:
     """Conservative planning signals, gated on confirmed chip availability.
 
@@ -384,16 +389,17 @@ def compute_chip_advice(
         else ""
     )
     starter_ids = set(lineup["starters"]) if lineup else {p["player_id"] for p in squad if p["squad_position"] <= 11}
+    captain_squad = after_transfer if after_transfer is not None else squad
+    candidates = [p for p in captain_squad if p["player_id"] == captain_id] if captain_id is not None else [
+        p for p in captain_squad if p["player_id"] in starter_ids]
     captain_double = any(
         available(p)
-        and p["player_id"] in starter_ids
         and p["next_gameweek_fixture_count"] >= 2
         and p["form_score"] >= 5
-        for p in squad
+        for p in candidates
     )
     easy_home_captain = pressured and any(
         available(p)
-        and p["player_id"] in starter_ids
         and p["next_gameweek_fixture_count"] == 1
         and ((p.get("performance") or {}).get("recent_minutes") or 0) >= 60
         and any(
@@ -401,13 +407,19 @@ def compute_chip_advice(
             for f in p.get("upcoming_fixtures", [])
         )
         and p["position"] in ("MID", "FWD")
-        for p in squad
+        for p in candidates
     )
-    boost_squad = after_transfer if ready_after and not squad_ready else squad
+    boost_squad = after_transfer if after_transfer is not None else squad
     boost_wait = better_week(lambda gw: bench_strength(boost_squad, gw), target, weeks_left, unused)
-    captain_wait = better_week(
-        lambda gw: captain_strength(squad, gw, starter_ids), target, weeks_left, unused
-    )
+
+    def captain_score(gw):
+        if captain_id is None:
+            return captain_strength(captain_squad, gw, starter_ids)
+        if gw == target:
+            return week_score(candidates[0], gw)
+        return captain_strength(captain_squad, gw, set(best_lineup(captain_squad, gw)["starters"]))
+
+    captain_wait = better_week(captain_score, target, weeks_left, unused)
 
     wildcard_plan = next((p for p in plans or [] if p["kind"] == "wildcard"), None)
 
@@ -439,7 +451,8 @@ def compute_chip_advice(
             f"At most {playable} available players fit a starting formation in GW{target}; compare a temporary Free Hit with longer-term repairs.",
         ),
         "bench_boost": (
-            ((squad_ready and len(fit) == 15) or (pressured and ready_after)) and not boost_wait,
+            ((squad_ready and len(fit) == 15 and (after_transfer is None or ready_after))
+             or (pressured and ready_after)) and not boost_wait,
             "Assess all four substitutes' likely minutes. Bench Boost can work in a single or double gameweek."
             + (
                 " All 15 have two recent 60-minute appearances only after the top eligible transfer."
@@ -674,6 +687,7 @@ def build_context(
 
     # Checked team news lowers availability before any score is computed.
     for p in players + squad:
+        p["for_gameweek"] = target
         p["upcoming_fixtures"] = fixtures.get(p["team_id"], [])
     # Yellow-card ban risk also lowers the expected availability of later weeks.
     cards = {
@@ -751,6 +765,7 @@ def build_context(
             for p in players
             if p["position"] == position
             and p["player_id"] not in owned
+            and p.get("team") not in avoid_clubs
             and p["status"] == "a"
             and (
                 p["chance_of_playing_next_round"] is None
@@ -790,23 +805,28 @@ def build_context(
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
         candidates[position] = [p for index, p in enumerate(pool) if index < 12 or p["player_id"] in selected_ids]
-    top = next((o for o in decision["transfer_options"] if o["eligible"]), None)
+    if transfers is not None and transfers["remaining"] == 0:
+        for option in decision["transfer_options"]:
+            option["eligible"] = False
+        decision["differential"] = differential_picks(squad, {}, [], target)
+    ranked = ranked_transfers(decision)
+    top = ranked[0] if ranked else None
     after_transfer = None
     if top is not None:
-        incoming = next(
-            (p for pool in candidates.values() for p in pool if p["player_id"] == top["in_id"]),
-            None,
-        )
-        if incoming is not None:
-            after_transfer = [incoming if p["player_id"] == top["out_id"] else p for p in squad]
+        by_id = {p["player_id"]: p for p in players}
+        incoming = {m["out_id"]: by_id[m["in_id"]] for m in top["moves"]}
+        after_transfer = [incoming.get(p["player_id"], p) for p in squad]
+        decision["action"] = "consider_transfer"
+    chosen = top or decision
     chip_advice = compute_chip_advice(
         squad,
         target,
         state.get("available_chips") if state else None,
         state.get("active_chip") if state else None,
-        decision["lineup"],
+        chosen["lineup"],
         after_transfer,
         decision["squad_plans"]["plans"],
+        captain_id=next(iter(chosen["captain_candidates"]), None),
     )
     warnings.append(
         "Form and fixtures are warehouse snapshots; refresh ingestion and team news before using advice. "
@@ -858,8 +878,5 @@ def build_context(
     if transfers is not None and transfers["remaining"] == 0:
         context["decision"]["action"] = "roll"
         context["decision"]["reason"] = "No free transfers remain. Use the best existing XI; paid hits are disabled."
-        for option in context["decision"]["transfer_options"]:
-            option["eligible"] = False
-        context["decision"]["differential"] = differential_picks(squad, {}, [], target)
     context["context_id"] = context_fingerprint(context)
     return context

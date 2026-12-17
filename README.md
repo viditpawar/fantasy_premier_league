@@ -249,7 +249,8 @@ A reply is tied to the exact context it was written for. Changing the squad, the
 | `active_chip` | A chip already confirmed for this gameweek, or `null` |
 | `available_chips` | Chips you can still play: `wildcard`, `freehit`, `bboost`, `3xc`. Omit if unconfirmed |
 | `strategy` | `standard` (default) or [`differential`](#differential-strategy-optional) |
-| `avoid_clubs` | Clubs that squad plans must not buy from, such as `["MUN"]` |
+| `avoid_clubs` | Clubs to exclude from all purchases, such as `["MUN"]` |
+| `preferred_captain` | Optional FPL player ID from your squad. An eligible regular starter keeps the armband when within one forecast point of the top candidate |
 
 Money is in tenths of a million: `52` means **£5.2m**. With `limit: 2` and `made: 2`, no free transfers remain.
 
@@ -257,7 +258,7 @@ Money is in tenths of a million: `52` means **£5.2m**. With `limit: 2` and `mad
 
 Single moves can't show combinations where one sale funds another purchase, or where two problems are fixed together. The context therefore also includes `decision.squad_plans`. An integer program picks the best legal 15 (budget, three per club, squad shape and a legal XI in each of the next four gameweeks):
 
-- **Free-transfer plans** (`ft-1` is the best of up to three) use at most your remaining free transfers. A plan is eligible when it gains at least 1.5 per transfer over the horizon and at least 0.25 in the coming gameweek.
+- **Free-transfer plans** use at most your remaining free transfers. The search also checks smaller allowances from two transfers upward. The separate single-transfer search covers one move. A plan is eligible when it gains at least 1.5 per transfer over the horizon and at least 0.25 in the coming gameweek.
 - **The Wildcard plan** has no transfer limit. It is eligible only when it beats the best eligible free-transfer plan by `wildcard_margin` (5.0).
 - **When a Wildcard or Free Hit is already active**, there is one unlimited plan from the current squad, plus a differential version under that strategy. A Free Hit squad is optimized for its single gameweek.
 
@@ -280,7 +281,7 @@ The first set of chips expires after GW19 and the second after GW38. When at lea
 
 ### Availability and ban risk
 
-FPL's current status scales every score. When FPL gives a return date, only fixtures before it count as missed, so a one-match ban does not zero the following weeks.
+An FPL doubt for the next round discounts only that gameweek. Confirmed absences retain their discount until a known return. When FPL gives a return date, fixtures before it count as missed and fixtures from that date onward count as available.
 
 Yellow cards count too. A player on four yellows up to GW19, or nine up to GW32, has later gameweeks reduced by the chance that his next booking brings a ban. His booking rate is blended with a typical one, because short records are noisy.
 

@@ -496,6 +496,42 @@ def test_no_return_date_keeps_the_player_out_every_week():
     assert [weekly_availability(p, gw) for gw in (14, 15)] == [0.0, 1.0]
 
 
+@pytest.mark.parametrize(("chance", "next_points"), [(50, 2.0), (None, 3.0)])
+def test_next_round_doubt_expires_for_both_points_and_reserve_cover(chance, next_points):
+    from fpl_nexus.advisor.model import reliable_minutes
+
+    p = player()
+    p.update(status="d", chance_of_playing_next_round=chance, for_gameweek=6)
+    p["performance"] = apply_ranking_policy(
+        p, {"selected": "learned"}, {"points": {gw: 4.0 for gw in range(6, 10)}}
+    )
+    assert [week_score(p, gw) for gw in range(6, 10)] == [next_points, 4.0, 4.0, 4.0]
+    assert not reliable_minutes(p, 6)
+    assert reliable_minutes(p, 7)
+    assert p["status"] == "d"  # no change to the current flag or buy eligibility
+
+
+def test_doubt_expires_after_a_blank_even_with_no_fixture_in_the_target_week():
+    from fpl_nexus.advisor.model import reliable_minutes
+
+    p = player()
+    p.update(status="d", chance_of_playing_next_round=25, upcoming_fixtures=[{"gameweek": 7}])
+    p["performance"] = apply_ranking_policy(p, {"selected": "learned"}, {"points": {7: 4.0, 6: 0.0}})
+    assert week_score(p, 6) == 0
+    assert week_score(p, 7) == 4.0 and reliable_minutes(p, 7)
+
+
+def test_expired_doubt_does_not_erase_persistent_news_or_later_ban_risk():
+    from fpl_nexus.advisor.model import ban_risk, reliable_minutes, weekly_availability
+
+    p = player()
+    p.update(status="d", chance_of_playing_next_round=50, ban_risk=ban_risk(4, 12, 6))
+    p["news_override"] = {"scope": "horizon", "availability": 0.6, "fpl": {"status": "d"}}
+    assert weekly_availability(p, 6) == 0.5
+    assert weekly_availability(p, 7) == pytest.approx(0.6 * 0.75)
+    assert not reliable_minutes(p, 7)
+
+
 def test_club_form_uses_the_last_six_results():
     from fpl_nexus.advisor.model import club_form
 

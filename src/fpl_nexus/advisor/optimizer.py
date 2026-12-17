@@ -15,11 +15,14 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from scipy.sparse import coo_matrix
 
 from .model import (
+    CAPTAIN_DIFFERENTIAL_MARGIN,
     MIN_GAIN,
+    TRANSFER_TIE_MARGIN,
     armband,
     best_lineup,
     captain_order,
     lineup_evidence,
+    reliable_minutes,
     week_score,
 )
 from .rules import available
@@ -105,7 +108,8 @@ def solve_squad(
     """
     players = squad + pool
     n, g = len(players), len(weeks)
-    scores = np.array([[week_score(p, gw) for gw in weeks] for p in players])
+    forecasts = np.array([[week_score(p, gw) for gw in weeks] for p in players])
+    scores = forecasts
     if tilt:
         owned_share = np.array([(p.get("ownership") or 0.0) / 100 for p in players])
         scores = np.clip(scores - tilt * owned_share[:, None], 0.0, None)
@@ -157,6 +161,13 @@ def solve_squad(
         add([(armband + i, 1) for i in range(n)], 1, 1)
         for i in range(n):
             add([(armband + i, 1), (base + i, -1)], -np.inf, 0)
+        # If the preferred captain starts, only a clear upgrade can take
+        # the armband. Use raw forecasts even in a differential search.
+        for i, player in enumerate(players):
+            if player.get("preferred_captain") and reliable_minutes(player, weeks[w]):
+                close = [(armband + j, 1) for j in range(n) if j != i
+                         and forecasts[j, w] <= forecasts[i, w] + CAPTAIN_DIFFERENTIAL_MARGIN]
+                add([(base + i, 1), *close], 0, 1)
 
     matrix = coo_matrix((vals, (rows, cols)), shape=(len(lower), size)).tocsr()
     result = milp(
@@ -275,6 +286,47 @@ def incoming_detail(player: dict, weeks: list[int]) -> dict:
     }
 
 
+def ranked_transfers(decision: dict) -> list[dict]:
+    """Eligible moves in choice order, including one contender per smaller budget.
+
+    Use the existing transfer margin once for each *additional* move. Otherwise
+    a large first upgrade can hide several marginal transfers. This is a
+    tie-break, never a deduction from the reported forecast or an FPL hit.
+    """
+    unique = {}
+    for option in decision.get("transfer_options", []):
+        if option.get("eligible"):
+            move = {k: option[k] for k in ("player_out", "player_in", "out_id", "in_id")}
+            unique[(move["out_id"], move["in_id"])] = {
+                **option, "kind": "transfer", "transfers": 1, "moves": [move]}
+    for plan in (decision.get("squad_plans") or {}).get("plans", []):
+        if plan["kind"] == "free_transfers" and plan.get("eligible"):
+            key = tuple(sorted(plan["squad_ids"])) if "squad_ids" in plan else plan["plan_id"]
+            if plan["transfers"] == 1:
+                move = plan["moves"][0]
+                key = (move["out_id"], move["in_id"])
+            unique.setdefault(key, {**plan, "kind": "plan"})
+    if not unique:
+        return []
+    options = list(unique.values())
+    best = max(options, key=lambda o: (round(o["horizon_gain"] - TRANSFER_TIE_MARGIN * o["transfers"], 3),
+                                       -o["transfers"]))
+    # Single moves already prefer reliable cover inside their own tie margin.
+    if best["transfers"] == 1:
+        best = next(o for o in options if o["transfers"] == 1
+                    and o["horizon_gain"] >= best["horizon_gain"] - TRANSFER_TIE_MARGIN)
+    # Show the best option at each other transfer count before variants of
+    # the same spend. Keep full lineups for scoring after the deadline.
+    seen = {best["transfers"]}
+    ranked, variants = [best], []
+    for option in sorted(options, key=lambda o: -o["horizon_gain"]):
+        if option is best:
+            continue
+        (variants if option["transfers"] in seen else ranked).append(option)
+        seen.add(option["transfers"])
+    return ranked + variants[:max(0, PLAN_ALTERNATIVES + 1 - len(ranked))]
+
+
 def squad_plans(
     squad: list[dict],
     players: list[dict],
@@ -331,21 +383,31 @@ def squad_plans(
     baseline = [best_lineup(squad, gw) for gw in weeks]
     plans = []
     if free_transfers:
-        found = []
-        for index in range(PLAN_ALTERNATIVES):
-            new_squad = solve_squad(squad, pool, weeks, bank, free_transfers, found)
-            if new_squad is None:
-                break
-            incoming = {p["player_id"] for p in new_squad} - owned
-            if not incoming:
-                break
-            found.append(incoming)
-            plan = describe_plan(f"ft-{index + 1}", "free_transfers", squad, new_squad, weeks, baseline, bank)
-            plan["eligible"] = (
-                plan["horizon_gain"] >= MIN_GAIN * plan["transfers"]
-                and plan["next_gameweek_gain"] >= 0.25
-            )
-            plans.append(plan)
+        seen_squads = set()
+        # Excluding a three-buy package can just produce another three-buy
+        # package. Search the lower allowances independently, without bans
+        # on players who appeared in the larger plans.
+        # All legal single moves are already compared by decision_context.
+        for limit in [free_transfers, *range(free_transfers - 1, 1, -1)]:
+            found = []
+            for _ in range(PLAN_ALTERNATIVES if limit == free_transfers else 1):
+                new_squad = solve_squad(squad, pool, weeks, bank, limit, found)
+                if new_squad is None:
+                    break
+                ids = frozenset(p["player_id"] for p in new_squad)
+                incoming = ids - owned
+                if not incoming:
+                    break
+                found.append(incoming)
+                if ids in seen_squads:
+                    continue
+                seen_squads.add(ids)
+                plan = describe_plan(f"ft-{len(plans) + 1}", "free_transfers", squad, new_squad, weeks, baseline, bank)
+                plan["eligible"] = (
+                    plan["horizon_gain"] >= MIN_GAIN * plan["transfers"]
+                    and plan["next_gameweek_gain"] >= 0.25
+                )
+                plans.append(plan)
     if wildcard_available:
         new_squad = solve_squad(squad, pool, weeks, bank, None)
         if new_squad is not None:

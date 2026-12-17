@@ -651,7 +651,7 @@ def publish(conn, bundle: dict, horizon: int = PUBLISH_HORIZON) -> dict:
             "learned",
             {code: row["points"] for code, row in predictions.items()},
             p60={code: row["p60_by_gameweek"] for code, row in predictions.items()},
-            availability=ledger.current_availability(conn, season),
+            availability=ledger.forecast_availability(conn, season, target, target + horizon - 1),
             model_version=meta["version"],
             trained_through=meta["trained_through"],
             gate_passed=passed,

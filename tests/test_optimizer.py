@@ -43,6 +43,14 @@ def test_two_free_transfers_take_the_two_best_affordable_upgrades():
     assert best["eligible"] and best["bank_after"] == 0
 
 
+def test_three_free_transfers_still_compare_a_two_transfer_plan():
+    owned = squad()
+    pool = [make(100 + i, "MID", 10.0 - i / 10) for i in range(5)]
+    plans = squad_plans(owned, owned + pool, 6, 4, 0, 3, False)["plans"]
+    assert [p["transfers"] for p in plans[:3]] == [3, 3, 3]
+    assert {m["in_id"] for p in plans if p["transfers"] == 2 for m in p["moves"]} == {100, 101}
+
+
 def test_a_sale_can_fund_a_purchase_that_no_single_move_affords():
     owned = squad()
     owned[14]["selling_price"] = owned[14]["now_cost"] = 70  # pricey, weak forward

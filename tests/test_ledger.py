@@ -18,6 +18,24 @@ def test_rows_drop_gameweeks_before_the_deadline_and_keep_availability():
     assert [row[3] for row in rows] == [15, 16]
     assert rows[0] == ("2026-27", 15, "learned", 15, 100, 4.1235, 0.91, 0.75)
     assert rows[1][6] is None  # no playing-time chance for that week
+    assert rows[1][7] is None  # the scalar next-round flag has no information about GW16
+
+
+def test_forecast_availability_distinguishes_a_doubt_from_a_confirmed_absence():
+    conn = MagicMock()
+    fixtures = [(15, 1, 2, "2026-12-12"), (16, 2, 1, "2026-12-19"), (16, 1, 3, "2026-12-22")]
+    players = [(10, "d", 50, "Knock - 50% chance of playing", 1),
+               (20, "s", 0, "Suspended until 20 Dec", 1),
+               (30, "i", 0, "Unknown return date", 2),
+               (40, "d", 25, "", 3)]
+    conn.execute.return_value.fetchall.side_effect = [fixtures, players]
+    availability = ledger.forecast_availability(conn, "2026-27", 15, 16)
+    assert availability == {
+        10: {15: 0.5, 16: 1.0},
+        20: {15: 0.0, 16: 0.5},  # back for the second fixture only
+        30: {15: 0.0, 16: 0.0},
+        40: {15: 0.25, 16: 1.0},  # the club's blank cannot extend a doubt
+    }
 
 
 def test_rows_reject_non_finite_predictions():
@@ -109,7 +127,7 @@ def test_published_forecast_is_recorded_only_for_the_open_deadline():
             elif "from player_predictions" in sql:
                 result.__iter__.return_value = iter([(100, 15, 4.0, 0.9), (100, 16, 3.0, None)])
             elif "from players" in sql:
-                result.fetchall.return_value = [(100, "d", 50)]
+                result.fetchall.return_value = [(100, "d", 50, "Knock", 1)]
             elif "from forecast_runs" in sql:
                 result.fetchone.return_value = None
             elif "returning id" in sql:
@@ -124,3 +142,4 @@ def test_published_forecast_is_recorded_only_for_the_open_deadline():
     assert ledger.record_published(conn, "2026-27")["recorded"] == 2
     _, rows = conn.cursor.return_value.executemany.call_args.args
     assert rows[0] == ("2026-27", 15, "learned", 15, 100, 4.0, 0.9, 0.5)
+    assert rows[1] == ("2026-27", 15, "learned", 16, 100, 3.0, None, 1.0)

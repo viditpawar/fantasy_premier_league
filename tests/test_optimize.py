@@ -13,6 +13,17 @@ POSITION = np.array([1] * 4 + [2] * 8 + [3] * 8 + [4] * 5)
 OWNED = [0, 1, 4, 5, 6, 7, 8, 12, 13, 14, 15, 16, 20, 21, 22]
 
 
+def test_next_round_doubt_expires_for_a_club_with_a_blank():
+    import pandas as pd
+
+    from fpl_nexus.optimize.problem import entry_availability
+
+    entries = pd.DataFrame({"gameweek": [15, 16, 16], "kickoff": [20000, 20007, 20008]}, index=[0, 0, 1])
+    frame = pd.DataFrame({"player_code": [101, 102]})
+    info = {code: ("d", "", 50, None) for code in (101, 102)}
+    assert entry_availability(entries, frame, info, target=15).tolist() == [0.5, 1.0, 1.0]
+
+
 def build(weeks=3, free=1, bank=0, chips=None, mean=None, sims=400, seed=0) -> Problem:
     """25 players, 15 owned (owned worth 3 a week, the rest 2), all priced 5.0m."""
     n = len(POSITION)

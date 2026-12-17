@@ -129,12 +129,8 @@ def start_from_state(state: dict, target: int, free_transfers: int | None = None
     return Start(target, squad, selling, bank, int(free_transfers), chips, active, notes)
 
 
-def entry_availability(entries: pd.DataFrame, frame: pd.DataFrame, info: dict) -> np.ndarray:
-    """Each fixture's playing chance by the advisor's weekly rule.
-
-    FPL's flag applies to every week unless the news gives a return date,
-    when fixtures from that date on count as available.
-    """
+def entry_availability(entries: pd.DataFrame, frame: pd.DataFrame, info: dict, target: int) -> np.ndarray:
+    """Use the open deadline even if a player's club blanks that week."""
     kickoffs: dict = {}
     for row, gameweek, kickoff in zip(entries.index, entries["gameweek"], entries["kickoff"]):
         moment = datetime.fromtimestamp(float(kickoff) * 86400, UTC).isoformat()
@@ -146,7 +142,7 @@ def entry_availability(entries: pd.DataFrame, frame: pd.DataFrame, info: dict) -
         if key not in cache:
             status, news, playing, _ = info.get(int(frame.loc[row, "player_code"]), ("a", None, None, None))
             player = {"status": status or "a", "news": news, "chance_of_playing_next_round": playing,
-                      "upcoming_fixtures": kickoffs[row]}
+                      "upcoming_fixtures": kickoffs[row], "for_gameweek": target}
             cache[key] = weekly_availability(player, int(gameweek))
         chance[k] = cache[key]
     return chance
@@ -204,7 +200,7 @@ def load(conn, state: dict, horizon: int, sims: int, seed: int = 0, free_transfe
     entries = inputs.entries
     info = {int(code): (status, news, playing, selected) for code, status, news, playing, selected
             in conn.execute(PLAYER_INFO, (state["season"],)).fetchall()}
-    chance = entry_availability(entries, frame, info)
+    chance = entry_availability(entries, frame, info, state["target"])
     expected = expected_points(entries, inputs.rates, inputs.minutes, inputs.prior, inputs.rules)["points"]
     params = apply_availability(engine.parameters(inputs, bps.fit(state["rows"], state["now"])), chance)
     draws = engine.simulate(params, sims, inputs.rules, seed=seed)

@@ -35,6 +35,14 @@ def render(brief: dict) -> str:
                        for p in champ["starters"])
         lines.append(f"XI {champ['formation']}: {xi}")
         lines.append("Bench: " + ", ".join(p["player"] for p in champ["bench"]))
+        if champ.get("captain_note"):
+            lines.append(champ["captain_note"])
+        for swap in champ.get("close_calls", []):
+            lines.append(f"Close call: {swap['starter']} vs {swap['reserve']} ({swap['gap']:+.2f} for the starter).")
+        for option in champ.get("alternatives", []):
+            moves = ", ".join(f"{m['player_out']} → {m['player_in']}" for m in option["moves"])
+            lines.append(f"Alternative: {moves} ({option['next_gameweek_gain']:+.2f} this GW, "
+                         f"{option['horizon_gain']:+.2f} over the transfer horizon).")
     for name, s in brief["steps"].items():
         lines.append(f"- {name}: {s['status']}. {s['summary']}")
         for flag in s.get("flags", []) + s.get("failures", []) + s.get("warnings", []):
@@ -52,7 +60,8 @@ def _compact(brief: dict) -> dict:
     """The brief as the models see it: the decision, the starters and every check."""
     compact = {k: brief[k] for k in ("gameweek", "headline", "status", "to_check") if k in brief}
     champ = brief["steps"].get("champion", {})
-    compact["recommendation"] = {k: champ.get(k) for k in ("action", "moves", "horizon_gain", "formation",
+    compact["recommendation"] = {k: champ.get(k) for k in ("action", "moves", "next_gameweek_gain", "horizon",
+                                                           "horizon_gain", "formation", "captain_note", "close_calls",
                                                            "captain", "vice_captain", "chips", "alternatives")}
     compact["starters"] = [{k: p[k] for k in ("player", "team", "position", "predicted")} for p in champ.get("starters", [])]
     compact["checks"] = {name: {"status": s["status"], "summary": s["summary"],

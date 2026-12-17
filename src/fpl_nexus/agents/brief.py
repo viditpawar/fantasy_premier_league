@@ -25,7 +25,13 @@ import math
 from collections import Counter
 from datetime import UTC, datetime
 
-from fpl_nexus.advisor.model import TRANSFER_TIE_MARGIN, best_lineup, week_score
+from fpl_nexus.advisor.model import (
+    FORMATIONS,
+    LINEUP_TIE_MARGIN,
+    best_lineup,
+    week_score,
+)
+from fpl_nexus.advisor.optimizer import ranked_transfers
 from fpl_nexus.advisor.rules import available, validate_lineup, validate_squad
 
 STEPS = ("freshness", "champion", "challengers", "decisions", "market", "news", "minutes", "verify")
@@ -67,42 +73,43 @@ def _hours(now: datetime, moment: datetime | None) -> float | None:
 
 
 def choose(decision: dict) -> dict:
-    """The option the champion recommends, by the advisor's own rules.
-
-    Candidates are the single moves and the free-transfer plans that pass the
-    advisor's bar (a 1.5-point gain per transfer over the horizon and a gain
-    next gameweek). The largest gain wins; options within the transfer tie
-    margin of it go to the fewest transfers, then to the advisor's own order
-    (which prefers usable bench cover). With no candidate, roll.
-    """
-    options = []
-    for o in decision.get("transfer_options", []):
-        if o.get("eligible"):
-            options.append({"kind": "transfer", "transfers": 1, "horizon_gain": o["horizon_gain"],
-                            "next_gameweek_gain": o["next_gameweek_gain"], "bank_after": o["bank_after"],
-                            "moves": [{k: o[k] for k in ("player_out", "player_in", "out_id", "in_id")}],
-                            "lineup": o["lineup"], "captain_candidates": o["captain_candidates"]})
-    for p in (decision.get("squad_plans") or {}).get("plans", []):
-        if p.get("eligible") and p.get("kind") == "free_transfers":
-            options.append({"kind": "plan", "plan_id": p["plan_id"], "transfers": p["transfers"],
-                            "horizon_gain": p["horizon_gain"], "next_gameweek_gain": p["next_gameweek_gain"],
-                            "bank_after": p["bank_after"],
-                            "moves": [{k: m[k] for k in ("player_out", "player_in", "out_id", "in_id")}
-                                      for m in p["moves"]],
-                            "lineup": p["lineup"], "captain_candidates": p["captain_candidates"]})
+    """Keep lineups for the decision ledger, including the no-transfer alternative."""
+    options = ranked_transfers(decision)
     roll = {"kind": "roll", "transfers": 0, "horizon_gain": 0.0, "next_gameweek_gain": 0.0, "moves": [],
             "lineup": decision["lineup"], "captain_candidates": decision["captain_candidates"]}
     if not options:
         return {**roll, "alternatives": [], "roll": None}
-    best = max(o["horizon_gain"] for o in options)
-    close = [o for o in options if o["horizon_gain"] >= best - TRANSFER_TIE_MARGIN]
-    pick = min(close, key=lambda o: (o["transfers"], options.index(o)))
-    others = sorted((o for o in options if o is not pick), key=lambda o: -o["horizon_gain"])[:3]
-    # Lineups and captain candidates are kept so the decision ledger can score
-    # what rolling and each rejected option would have earned (audit V5).
-    return {**pick, "roll": roll,
-            "alternatives": [{k: o[k] for k in ("kind", "transfers", "horizon_gain", "next_gameweek_gain", "moves",
-                                                "lineup", "captain_candidates")} for o in others]}
+
+    def compact(option):
+        moves = [{k: m[k] for k in ("player_out", "player_in", "out_id", "in_id")} for m in option["moves"]]
+        return {k: option[k] for k in ("kind", "transfers", "horizon_gain", "next_gameweek_gain", "lineup",
+                                       "bank_after", "plan_id", "captain_candidates") if k in option} | {"moves": moves}
+
+    return {**compact(options[0]), "roll": roll, "alternatives": [compact(o) for o in options[1:]]}
+
+
+def close_calls(starters: list[dict], bench: list[dict], captain_id: int | None) -> list[dict]:
+    """Closest legal swap for each fit reserve, considered separately with the same captain."""
+    counts = Counter(p["position"] for p in starters)
+    swaps = []
+    for reserve in bench:
+        if reserve["status"] != "a" or reserve["chance"] not in (None, 100) or (reserve["predicted"] or 0) <= 0:
+            continue
+        choices = []
+        for starter in starters:
+            if starter["player_id"] == captain_id or starter["predicted"] is None:
+                continue
+            shape = counts.copy()
+            shape[starter["position"]] -= 1
+            shape[reserve["position"]] += 1
+            if shape["GKP"] != 1 or (shape["DEF"], shape["MID"], shape["FWD"]) not in FORMATIONS:
+                continue
+            gap = round(starter["predicted"] - reserve["predicted"], 2)
+            if abs(gap) <= LINEUP_TIE_MARGIN:
+                choices.append({"starter": starter["player"], "reserve": reserve["player"], "gap": gap})
+        if choices:
+            swaps.append(min(choices, key=lambda row: row["gap"]))
+    return sorted(swaps, key=lambda row: row["gap"])
 
 
 def stored_option(option: dict, players: dict[int, dict], known: dict[int, dict]) -> dict:
@@ -156,9 +163,11 @@ def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]
     return squad
 
 
-def champion(context: dict, players: dict[int, dict]) -> dict:
+def champion(context: dict, players: dict[int, dict], *, hold_reason: str | None = None) -> dict:
     decision = context["decision"]
     pick = choose(decision)
+    if hold_reason and pick["kind"] != "roll":
+        pick = {**pick["roll"], "roll": None, "alternatives": [pick, *pick["alternatives"]]}
     plans = (decision.get("squad_plans") or {}).get("plans", [])
     active = {"wildcard": "wildcard", "freehit": "free_hit", "bboost": "bench_boost", "3xc": "triple_captain"}.get(
         context.get("active_chip"))
@@ -166,6 +175,8 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
              if isinstance(advice, dict) and advice.get("recommended")}
     if active:
         chips = {active: {"reason": "Already active in the confirmed squad snapshot."}}
+    elif hold_reason:
+        chips = {}
     chip = next(iter(chips), None)
     chip_plan = next((p for p in plans if p["kind"] == chip and p.get("eligible")), None)
     if chip_plan:
@@ -193,15 +204,27 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
 
     captains = [c for c in pick["captain_candidates"] if c in lineup["starters"]]
     free = context.get("free_transfers")
+    horizon = 1 if chip == "free_hit" else decision["horizon"]
     if pick["kind"] == "roll":
         headline = "Roll the free transfer" + ("s" if (free or 0) > 1 else "") + "."
+        if hold_reason:
+            headline += " " + hold_reason
     else:
         moves = "; ".join(f"{m['player_out']} → {m['player_in']}" for m in pick["moves"])
-        headline = f"{moves} (+{pick['horizon_gain']:.2f} predicted over {decision['horizon']} gameweeks)."
+        estimate = f"{pick['next_gameweek_gain']:+.2f} in GW{target}"
+        if horizon > 1:
+            estimate += f", {pick['horizon_gain']:+.2f} over {horizon} GWs with no further transfers"
+        headline = f"{moves}. Estimated change vs keeping the squad is {estimate}."
     captain = describe(captains[0]) if captains else None
     vice = describe(captains[1]) if len(captains) > 1 else None
+    captain_note = None
     if captain:
         headline += f" Captain {captain['player']}" + (f", vice {vice['player']}." if vice else ".")
+        if by_id[captains[0]].get("preferred_captain") and vice and vice["predicted"] is not None:
+            gap = vice["predicted"] - captain["predicted"]
+            if gap > 0:
+                captain_note = (f"{vice['player']} projects {gap:.2f} higher. Your close-call preference keeps "
+                                f"{captain['player']} as captain in the lineup and the transfer comparison.")
     for name in chips:
         headline += f" Play {name.replace('_', ' ')}."
     chip_record = None
@@ -240,19 +263,21 @@ def champion(context: dict, players: dict[int, dict]) -> dict:
 
             horizon = min(4, 39 - target)
             chip_record["roll_path"] = [roll_week(gw) for gw in range(target, target + horizon)]
+    starters = [describe(i) for i in lineup["starters"]]
+    bench = [describe(i) for i in lineup["bench"]]
     return step(
         "ok", headline,
         model=context.get("ranking_policy", {}).get("learned_version") or context.get("model_version"),
         score_units=decision.get("score_units"),
         action=pick["kind"], transfers=pick["transfers"], moves=pick["moves"],
-        horizon=decision["horizon"], horizon_gain=pick["horizon_gain"],
+        horizon=horizon, horizon_gain=pick["horizon_gain"],
         next_gameweek_gain=pick["next_gameweek_gain"],
         bank_after=pick.get("bank_after", (context.get("budget") or {}).get("bank")),
-        free_transfers=free, free_transfers_after=None if free is None else free - pick["transfers"],
+        free_transfers=free, free_transfers_after=free if chip_plan or free is None else free - pick["transfers"],
         formation=lineup["formation"],
-        starters=[describe(i) for i in lineup["starters"]],
-        bench=[describe(i) for i in lineup["bench"]],
-        captain=captain, vice_captain=vice,
+        starters=starters, bench=bench,
+        close_calls=[] if "bench_boost" in chips else close_calls(starters, bench, captains[0] if captains else None),
+        captain=captain, vice_captain=vice, captain_note=captain_note,
         chips={name: advice.get("reason") for name, advice in chips.items()},
         chip_squad=chip_record,
         chip_notes={name: advice.get("reason") for name, advice in (context.get("chip_advice") or {}).items()
@@ -760,7 +785,7 @@ def fixed_squad_outlook(conn, context: dict, chosen: dict, players: list[dict]) 
 
 
 def build_brief(conn, state: dict | None = None, now: datetime | None = None, log=print,
-                sensitivity: bool = False, published_only: bool = False) -> dict:
+                sensitivity: bool = False, published_only: bool = False, *, hold_reason: str | None = None) -> dict:
     """Run every step; return the brief. Never raises for a failing step.
 
     With `sensitivity`, every starter also goes through the what-ifs in
@@ -799,7 +824,10 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
         log(f"  [{name}] {steps[name]['status']}: {steps[name]['summary']}")
 
     run("freshness", freshness, conn, season, target, deadline, now)
-    run("champion", champion, context, players)
+    def select(ctx, player_rows):
+        return champion(ctx, player_rows, hold_reason=hold_reason) if hold_reason else champion(ctx, player_rows)
+
+    run("champion", select, context, players)
     chosen = steps["champion"]
     if chosen["status"] == "error":
         brief["headline"] = "No recommendation: " + chosen["summary"]
@@ -819,7 +847,7 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
             rebuilt = build_context(conn, state, now=now, players_out=context_players, published_only=published_only,
                                     confirmed_out=codes)
             rebuilt["free_transfers_confirmed"] = context.get("free_transfers_confirmed")
-            alternative = champion(rebuilt, players)
+            alternative = select(rebuilt, players)
             incoming_alt = [players[m["in_id"]]["player_code"] for m in alternative["moves"] if m["in_id"] in players]
             news_alt = news(conn, season, alternative, incoming_alt, now)
             verification = verify(rebuilt, alternative, now, news_alt)

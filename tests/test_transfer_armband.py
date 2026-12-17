@@ -2,7 +2,7 @@
 
 import pytest
 
-from fpl_nexus.advisor.model import decision_context
+from fpl_nexus.advisor.model import captain_order, decision_context
 
 POSITIONS = ["GKP"] * 2 + ["DEF"] * 5 + ["MID"] * 5 + ["FWD"] * 3
 
@@ -40,3 +40,15 @@ def test_selling_the_captain_loses_his_armband():
 def test_a_move_away_from_the_armband_is_unchanged():
     decision = decision_context(squad(captain_rating=10.0), {"MID": [player(100, "MID", 6.0)]}, 6, 0)
     assert option(decision, 8, 100)["horizon_gain"] == pytest.approx(4.0)
+
+
+def test_captain_preference_changes_both_the_pick_and_the_transfer_gain():
+    owned = squad(captain_rating=7.0)
+    owned[-1]["preferred_captain"] = True
+    bruno = player(100, "MID", 7.25)
+    result = decision_context(owned, {"MID": [bruno]}, 6, 0)
+    move = option(result, 8, 100)
+    assert move["captain_candidates"][:2] == [15, 100]
+    assert move["next_gameweek_gain"] == pytest.approx(2.25)
+    bruno["performance"]["rating"] = 8.25
+    assert captain_order([*owned, bruno], {15, 100}, 6)[0]["player_id"] == 100

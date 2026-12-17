@@ -3,6 +3,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 from importlib import resources
+from unittest.mock import MagicMock
 
 import psycopg
 import pytest
@@ -33,6 +34,7 @@ def test_bench_boost_counts_all_fifteen_without_substitutions():
     points = {i: 2 for i in POSITION} | {12: 9}
     out = monitor.score_brief(brief({"bench_boost": "x"}), points, ALL)
     assert out["recommended_points"] == 15 * 2 + 7 + 2           # all 15 (MID 12 scored 9), captain 13's 2 doubled
+    assert out["autosubs"] == []
     assert out["chip_hindsight"]["bench_boost"]["bench_points"] == 2 + 9 + 2 + 2
     plain = monitor.score_brief(brief(), points, ALL)
     assert plain["recommended_points"] == 11 * 2 + 2
@@ -108,6 +110,85 @@ def test_captain_regret_is_within_the_fielded_xi():
     out = monitor.score_brief(brief(), points, ALL)
     assert out["captain_regret"] == 7 - 2 and out["best_captain_in_xi"] == "P9"
     assert out["best_captain"] == "P12"                          # hindsight over all 15
+
+
+def test_matched_captain_preserves_vice_fallback_hits_and_chip_and_requires_a_starter():
+    points = {i: 2 for i in POSITION} | {13: 0, 14: 8, 9: 5}
+    minutes = ALL | {13: 0}
+    option = {"kind": "roll", "starters": STARTERS, "bench": BENCH, "captain": 9, "vice": 14}
+    value = brief({"triple_captain": "x"}, transfers=2, free=1, roll=option)
+    out = monitor.score_brief(value, points, minutes, actual_captain=9)
+    # P14 inherits the armband. Keep the hit for the plan and the same chip in both lineups.
+    assert out["recommended_net_points"] == 9 * 2 + 5 + 3 * 8 - 4
+    assert out["net_with_actual_captain"] == 9 * 2 + 3 * 5 + 8 - 4
+    roll = out["options_before_deadline"][0]
+    assert roll["net_with_actual_captain"] == roll["net"] == out["net_with_actual_captain"] + 4
+    # P12 came on, but could not have been named captain on the bench. P13 never played.
+    for player_id in (12, 13, 100):
+        out = monitor.score_brief(value, points, minutes, actual_captain=player_id)
+        assert out["net_with_actual_captain"] is None
+        assert out["options_before_deadline"][0]["net_with_actual_captain"] is None
+
+
+def test_autosub_and_bench_boost_reserves_cannot_be_named_captain_without_changing_the_xi():
+    points = {i: 2 for i in POSITION} | {13: 0, 12: 11}
+    for chips in ({}, {"bench_boost": "x"}):
+        out = monitor.score_brief(brief(chips), points, ALL | {13: 0})
+        assert out["best_captain"] == "P12"
+        assert out["best_captain_in_xi"] != "P12" and out["captain_regret"] == 0
+
+
+def test_hindsight_cannot_dodge_a_negative_auto_sub_or_suggest_unnecessary_changes():
+    points = {i: 2 for i in POSITION} | {1: 0, 2: -2}
+    out = team_points.best_xi(list(POSITION), POSITION, points, minutes=ALL | {1: 0}, preferred=tuple(STARTERS))
+    assert out["points"] == 10 * 2 + 2 - 2
+    assert set(out["xi"]) == set(STARTERS) - {1} | {2}
+
+
+def manager_picks(starters=STARTERS, captain=14):
+    roles = {name: role for role, name in monitor.POSITIONS.items()}
+    return [(i, 2 if i == captain else int(i in starters), roles[POSITION[i]], f"P{i}") for i in POSITION]
+
+
+def test_actual_lineup_separates_defender_and_captain_gains_and_checks_the_official_score():
+    starters = [1, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14]
+    points = dict(zip(starters, (1, 8, 3, 2, 3, 3, 3, 10, 2, 4, 6))) | {2: 0, 6: 6, 7: 4, 15: 2}
+    picks = manager_picks(starters)
+    out = monitor.actual_lineup(picks, points, ALL, 51)
+    assert out["base_points"] == 45 and out["armband_bonus"] == 6
+    assert out["hindsight_in"] == ["P6", "P7"] and out["hindsight_out"] == ["P5", "P12"]
+    assert out["hindsight_base_points"] == 51
+    assert out["hindsight_armband"] == "P11" and out["hindsight_armband_bonus"] == 10
+    assert out["hindsight_points"] == 61
+    assert monitor.actual_lineup(picks, points, ALL, 50)["status"] == "unavailable"
+    assert monitor.actual_lineup(picks[:-1], points, ALL, 51)["status"] == "unavailable"
+
+
+def test_review_keeps_conditional_results_separate_and_read_only(monkeypatch, capsys):
+    monkeypatch.setattr("fpl_nexus.advisor.context.get_team_id", lambda conn: 1)
+    roll = {"kind": "roll", "starters": STARTERS, "bench": BENCH, "captain": 14, "vice": 9}
+    value = brief(roll=roll)
+    value["steps"]["champion"].update(next_gameweek_gain=1.78, horizon_gain=9.66, horizon=4)
+    conn = MagicMock()
+    rows = [MagicMock() for _ in range(4)]
+    rows[0].fetchall.return_value = [(20, DEADLINE, value, None, DEADLINE, True)]
+    rows[1].fetchall.return_value = [(i, 6 if i == 14 else 2, 90) for i in POSITION]
+    rows[2].fetchone.return_value = (32, 0)
+    rows[3].fetchall.return_value = manager_picks()
+    conn.execute.side_effect = rows
+    result, = monitor.review_decisions(conn, "2099-00", 20)
+    assert result["status"] == "unavailable" and "recommended_points" not in result
+    assert result["actual_net_points"] == 32
+    score = result["last_technically_valid"]["score"]
+    assert score["recommended_net_points"] == 28 and score["net_with_actual_captain"] == 32
+    assert all(call.args[0].strip().startswith("select") for call in conn.execute.call_args_list)
+    conn.commit.assert_not_called()
+    monitor.print_review(result)
+    report = capsys.readouterr().out
+    assert "Conditional brief (counterfactual only)" in report
+    assert "+1.78 this week" in report and "+9.66 over 4 weeks" in report
+    assert "-4 with the saved captains, +0 with P14 captaining both" in report
+    assert "28 | 32 with P14 as captain" in report
 
 
 @pytest.mark.parametrize(("season", "expected_ft"), [("2023-24", 1), ("2024-25", 2)])

@@ -30,7 +30,7 @@ from statistics import mean
 from scipy.stats import spearmanr
 
 from fpl_nexus.advisor.gameweeks import COMPLETED
-from fpl_nexus.advisor.model import availability_risk
+from fpl_nexus.advisor.model import availability_risk, weekly_availability
 from fpl_nexus.evaluate import forecast_runs
 
 POSITIONS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
@@ -53,7 +53,7 @@ def open_deadline(conn, season: str) -> tuple[int, datetime] | None:
 
 
 def current_availability(conn, season: str) -> dict[int, float]:
-    """FPL's current playing chance per player code, as the advisor reads it."""
+    """FPL's current playing chance for a single next-round simulation."""
     rows = conn.execute(
         "select code, status, chance_of_playing_next_round from players where season = %s",
         (season,),
@@ -64,13 +64,37 @@ def current_availability(conn, season: str) -> dict[int, float]:
     }
 
 
+def forecast_availability(conn, season: str, target: int, last: int) -> dict[int, dict[int, float]]:
+    """FPL flags as of this deadline, scoped to the weeks they apply to.
+
+    Store FPL's information only. The advisor applies its own news and
+    booking-risk adjustments separately to the raw forecast.
+    """
+    fixtures = {}
+    for gw, home, away, kickoff in conn.execute(
+        "select gameweek, team_h, team_a, kickoff_time from fixtures "
+        "where season = %s and gameweek between %s and %s", (season, target, last)
+    ).fetchall():
+        for club in (home, away):
+            fixtures.setdefault(club, []).append({"gameweek": gw, "kickoff_time": kickoff})
+    result = {}
+    for code, status, chance, news, team in conn.execute(
+        "select code, status, chance_of_playing_next_round, news, team_id from players where season = %s",
+        (season,),
+    ).fetchall():
+        player = {"for_gameweek": target, "status": status, "chance_of_playing_next_round": chance,
+                  "news": news, "upcoming_fixtures": fixtures.get(team, [])}
+        result[code] = {gw: weekly_availability(player, gw) for gw in range(target, last + 1)}
+    return result
+
+
 def ledger_rows(
     season: str,
     deadline_gw: int,
     source: str,
     points: dict[int, dict[int, float]],
     p60: dict[int, dict[int, float]] | None = None,
-    availability: dict[int, float] | None = None,
+    availability: dict[int, dict[int, float] | float] | None = None,
 ) -> list[tuple]:
     """Rows for `ledger_predictions`; gameweeks before the deadline are dropped."""
     rows = []
@@ -83,6 +107,11 @@ def ledger_rows(
                 raise ValueError(f"non-finite prediction for player {code} in GW{gameweek}")
             chance = (p60 or {}).get(code, {}).get(gameweek)
             playing = None if availability is None else availability.get(code)
+            if isinstance(playing, dict):
+                playing = playing.get(gameweek)
+            elif gameweek != deadline_gw:
+                # A scalar is a next-round snapshot, never a whole schedule.
+                playing = None
             rows.append((
                 season, deadline_gw, source, gameweek, code, round(value, 4),
                 None if chance is None else round(float(chance), 4),
@@ -98,7 +127,7 @@ def record(
     points: dict[int, dict[int, float]],
     *,
     p60: dict[int, dict[int, float]] | None = None,
-    availability: dict[int, float] | None = None,
+    availability: dict[int, dict[int, float] | float] | None = None,
     model_version: str | None = None,
     trained_through: int | None = None,
     gate_passed: bool | None = None,
@@ -255,7 +284,7 @@ def record_published(conn, season: str) -> dict:
     inputs = forecast_runs.read_payload(conn, archive[3]) if archive else None
     return record(
         conn, season, "learned", points, p60=p60,
-        availability=current_availability(conn, season),
+        availability=forecast_availability(conn, season, target, max(max(p) for p in points.values())),
         model_version=version, trained_through=trained_through, gate_passed=passed,
         target=target, origin="availability-refresh", artifact_version=archive[1] if archive else None,
         configuration=archive[2] if archive else None, fixtures=(inputs or {}).get("fixtures"),

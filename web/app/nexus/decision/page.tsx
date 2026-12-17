@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep } from "@/lib/nexus-queries";
+import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep, type ChampionStep } from "@/lib/nexus-queries";
+import { BriefGains, LineupNotes, TransferOptions } from "@/components/BriefComparison";
+import { DecisionLedger } from "@/components/DecisionLedger";
 import { STEP_LABELS, SOURCE_LABELS, emphasisParts, points, stepTone, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
 import { money } from "@/lib/format";
@@ -26,26 +28,6 @@ function Opinion({ text }: { text: string }) {
   return <pre>{emphasisParts(text).map((part, index) => part.bold ? <strong key={index}>{part.text}</strong> : part.text)}</pre>;
 }
 
-interface ChampionStep extends BriefStep {
-  action?: string;
-  moves?: Array<{ player_out: string; player_in: string }>;
-  horizon?: number;
-  horizon_gain?: number;
-  next_gameweek_gain?: number;
-  bank_after?: number | null;
-  free_transfers?: number | null;
-  free_transfers_after?: number | null;
-  formation?: string;
-  starters?: BriefPlayer[];
-  bench?: BriefPlayer[];
-  captain?: BriefPlayer | null;
-  vice_captain?: BriefPlayer | null;
-  chips?: Record<string, string>;
-  roll?: { transfers: number; captain: number | null };
-  alternatives?: Array<{ kind: string; transfers: number; horizon_gain: number; moves: Array<{ player_out: string; player_in: string }> }>;
-  model?: string;
-}
-
 interface MoveValue { horizon_gain: number; next_gameweek_gain: number; clears_bar: boolean; unsupported: string[] }
 interface DecisionRow {
   source: string;
@@ -67,11 +49,12 @@ export default async function DecisionPage() {
     return <main className="page-container animate-fade-in">
       <NexusHeader active="/nexus/decision" kicker="GAMEWEEK BRIEF" title={<>No brief <em>saved yet.</em></>} description="The brief gathers the current model's recommendation and every check around it before a deadline." stats={[]} />
       <div className="card nx-empty mt-6"><strong>Run the decision pipeline</strong><code>python -m fpl_nexus.pipeline run deadline --state current-state.json</code></div>
+      <DecisionLedger record={record} />
     </main>;
   }
 
   const { brief, history, stale, ageHours } = data;
-  const champ = (brief.steps.champion ?? { status: "error", summary: "No decision" }) as ChampionStep;
+  const champ: ChampionStep = brief.steps.champion ?? { status: "error", summary: "No decision" };
   const flagged = ORDER.filter((name) => ["warn", "fail", "error"].includes(brief.steps[name]?.status ?? ""));
   const challengers = (brief.steps.challengers?.players as ChallengerRow[] | undefined) ?? [];
   const whatIfs = ((brief.steps.sensitivity?.scenarios as WhatIfRow[] | undefined) ?? []).filter((row) => typeof row.loss === "number");
@@ -95,6 +78,7 @@ export default async function DecisionPage() {
       {!!brief.to_check?.length && <section className="card workspace-panel mt-6">
         <ul>{brief.to_check.map((flag) => <li key={flag}>{flag}</li>)}</ul>
       </section>}
+      <DecisionLedger record={record} />
     </main>;
   }
 
@@ -117,14 +101,15 @@ export default async function DecisionPage() {
       <div className="card nx-call" aria-label="Recommendation">
         <div>
           <span className="section-label">{actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
-          <h2>{actionable || review ? brief.headline : "No actionable recommendation"}</h2>
+          <h2>{champ.moves?.length ? `Consider ${champ.moves.length} transfer${champ.moves.length === 1 ? "" : "s"}` : brief.headline}</h2>
+          <BriefGains champion={champ} gameweek={brief.gameweek} />
         </div>
         {!!champ.moves?.length && <div className="nx-moves">{champ.moves.map((m) => <span className="nx-move" key={`${m.player_out}-${m.player_in}`}><span className="out">{m.player_out}</span><span aria-hidden="true">→</span><span className="in">{m.player_in}</span></span>)}</div>}
         <div className="nx-facts">
-          <div className="nx-fact"><span>Gain, {champ.horizon ?? 4} GWs</span><strong>{champ.action === "roll" ? "Roll" : `+${points(champ.horizon_gain, 2)}`}</strong></div>
           <div className="nx-fact"><span>Free transfers left</span><strong>{champ.free_transfers_after ?? "?"}{brief.free_transfers_confirmed === false ? " *" : ""}</strong></div>
           <div className="nx-fact"><span>Bank after</span><strong>{champ.bank_after != null ? money(champ.bank_after) : "?"}</strong></div>
           <div className="nx-fact"><span>Captain</span><strong>{champ.captain?.player ?? "-"}</strong></div>
+          <div className="nx-fact"><span>Vice-captain</span><strong>{champ.vice_captain?.player ?? "-"}</strong></div>
         </div>
         {brief.free_transfers_confirmed === false && <p className="workspace-footnote">* The free-transfer count was not confirmed in the FPL app when this brief was made. Check it before acting.</p>}
         {champ.chips && Object.keys(champ.chips).length > 0 && <p className="workspace-footnote"><strong>Chip:</strong> {Object.entries(champ.chips).map(([name, reason]) => `${name.replace("_", " ")}: ${reason}`).join(" ")}</p>}
@@ -137,9 +122,12 @@ export default async function DecisionPage() {
           {lines.map((line, index) => <div className="nx-xi-row" key={index}>{line.map((p) => <XiPlayer key={p.player_id} player={p} role={p.player_id === champ.captain?.player_id ? "captain" : p.player_id === champ.vice_captain?.player_id ? "vice" : undefined} />)}</div>)}
           <div className="nx-xi-row nx-xi-bench" aria-label="Bench, in order">{(champ.bench ?? []).map((p, index) => <XiPlayer key={p.player_id} player={p} prefix={`${index + 1}. `} />)}</div>
         </div>
-        <p className="workspace-footnote">Numbers are the current model&apos;s predicted points for GW{brief.gameweek}. (C) captain, (V) vice-captain; the faded row is the bench in substitution order.</p>
+        <p className="workspace-footnote">Numbers are the model&apos;s projected points for GW{brief.gameweek}. (C) marks the captain and (V) the vice-captain. The faded row shows the bench in substitution order.</p>
+        <LineupNotes champion={champ} />
       </div>
     </section>
+
+    <TransferOptions champion={champ} gameweek={brief.gameweek} />
 
     {strategy.length > 0 && <section className="nx-section">
       <div className="nx-section-head"><div><h2>Squad outlook</h2><p>Published points estimates with the current fixture schedule and no further moves.</p></div></div>
@@ -193,14 +181,6 @@ export default async function DecisionPage() {
       <p className="workspace-footnote mt-3">{String(brief.steps.decisions?.summary ?? "")} The challengers spread their forecasts more widely, so compare a model&apos;s numbers with its own, not across models. A call every model values above zero is the robust one. &quot;Below the bar&quot; means it would not pass the advisor&apos;s 1.5 points a transfer. The challengers are in shadow: only the current model decides.</p>
     </section>}
 
-    {(champ.alternatives?.length ?? 0) > 0 && <section className="nx-section">
-      <div className="nx-section-head"><div><span className="section-label">ALTERNATIVES</span><h2>Other options that passed the bar</h2></div></div>
-      <div className="card overflow-x-auto"><table className="nx-table">
-        <thead><tr><th>Moves</th><th className="num">Transfers</th><th className="num">Gain, {champ.horizon ?? 4} GWs</th></tr></thead>
-        <tbody>{champ.alternatives!.map((alt, index) => <tr key={index}><td>{alt.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ")}</td><td className="num">{alt.transfers}</td><td className="num">+{points(alt.horizon_gain, 2)}</td></tr>)}</tbody>
-      </table></div>
-    </section>}
-
     {whatIfs.length > 0 && <section className="nx-section" id="what-if">
       <div className="nx-section-head"><div><span className="section-label">SENSITIVITY</span><h2>What if a starter drops out?</h2><p>Each starter put through three what-ifs, each re-running the full decision: misses GW{brief.gameweek} only, out long-term, or rotation risk (60% of normal output). The number is the predicted GW{brief.gameweek} points lost after the best response; the line under it is that response.</p></div></div>
       <div className="card overflow-x-auto"><table className="nx-table">
@@ -238,28 +218,7 @@ export default async function DecisionPage() {
       </table></div>
     </section>}
 
-    <section className="nx-section">
-      <div className="nx-section-head"><div><span className="section-label">DECISION LEDGER</span><h2>How past briefs turned out</h2><p>Each gameweek&apos;s last valid brief before the deadline (blocked briefs are skipped), scored once the gameweek is final. Recommended: the XI&apos;s points with automatic substitutions, the armband and any Bench Boost or Triple Captain, net of transfer costs. Best possible and the regrets are hindsight; &quot;vs options&quot; compares only the choices the brief had before the deadline. Your score is net of hits.</p></div></div>
-      {!record.length ? <div className="card nx-empty"><strong>The first score arrives after GW{brief.gameweek}</strong>Briefs are scored automatically by the daily monitoring run once their gameweek is final.</div> :
-      <div className="card overflow-x-auto"><table className="nx-table">
-        <caption className="sr-only">Decision ledger</caption>
-        <thead><tr><th>Gameweek</th><th>Moves</th><th>Captain</th><th className="num">Recommended (net)</th><th className="num">Best possible</th><th className="num">Lineup regret</th><th className="num">vs options</th><th className="num">Your score (net)</th></tr></thead>
-        <tbody>{record.map((row) => row.status !== "scored" ? <tr key={row.gameweek}>
-          <td>GW{row.gameweek}</td>
-          <td colSpan={6} style={{ whiteSpace: "normal" }}><span className="nx-chip" data-tone="warn">Not scored</span> {row.details.reason ?? "No valid brief before the deadline."}</td>
-          <td className="num">{row.actualNet ?? row.actualPoints ?? "-"}</td>
-        </tr> : <tr key={row.gameweek}>
-          <td>GW{row.gameweek}</td>
-          <td style={{ whiteSpace: "normal" }}>{row.details.moves?.length ? row.details.moves.map((m) => `${m.player_out} → ${m.player_in}`).join("; ") : "Roll"}</td>
-          <td>{row.details.captain ?? "-"} ({row.details.captain_points ?? 0}){row.details.best_captain && row.details.best_captain !== row.details.captain ? <small className="block text-fg-muted">best: {row.details.best_captain} ({row.details.best_captain_points})</small> : null}</td>
-          <td className="num"><span className="nx-points">{row.recommendedNet ?? row.recommendedPoints}</span>{row.recommendedHitCost ? <small className="block text-fg-muted">{row.recommendedPoints} − {row.recommendedHitCost} hit</small> : null}</td>
-          <td className="num">{row.hindsightPoints ?? "-"}</td>
-          <td className="num">{row.regret ?? "-"}</td>
-          <td className="num">{row.transferRegret == null ? "-" : row.transferRegret}</td>
-          <td className="num">{row.actualNet ?? row.actualPoints ?? "-"}</td>
-        </tr>)}</tbody>
-      </table></div>}
-    </section>
+    <DecisionLedger record={record} />
 
     <p className="workspace-footnote mt-6">Advice only: nothing here changes your FPL team. {deadline > new Date() ? "Make any transfer in the FPL app before the deadline." : "This deadline has passed."}</p>
   </main>;

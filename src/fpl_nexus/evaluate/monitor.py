@@ -2,6 +2,7 @@
 
     python -m fpl_nexus.evaluate.monitor run      # all three, stored (daily in CI)
     python -m fpl_nexus.evaluate.monitor health   # print the health checks only
+    python -m fpl_nexus.evaluate.monitor review --gameweek 15  # read-only decision review
 
 1. **Ledger scores.** Every ledger source's forecast for each finished gameweek is
    scored once the gameweek is complete (`ledger.score_gameweek`) and stored in
@@ -26,6 +27,7 @@ import json
 import math
 import os
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 
 from fpl_nexus.evaluate.team_points import (  # noqa: F401
@@ -52,23 +54,36 @@ STORAGE_MIB = (350, 450)
 # `valid_xi` stay importable from here).
 
 SQUAD_CHIPS = ("wildcard", "free_hit")
+SQUAD_COUNTS = {"GKP": 2, "DEF": 5, "MID": 5, "FWD": 3}
+
+
+def _with_captain(net: int | None, armband: int | None, multiplier: int, starters: list[int],
+                  actual_captain: int | None, points: dict[int, int], minutes: dict[int, int]) -> int | None:
+    """Hold the option's XI, chip and transfer costs fixed. Only a starter can wear the armband."""
+    if net is None or actual_captain not in starters or not minutes.get(actual_captain, 0):
+        return None
+    return net + (multiplier - 1) * (points.get(actual_captain, 0) - points.get(armband, 0))
 
 
 def _option_points(option: dict, position: dict[int, str], points: dict[int, int], minutes: dict[int, int],
-                   multiplier: int, bench_boost: bool, free_transfers: int | None) -> dict:
+                   multiplier: int, bench_boost: bool, free_transfers: int | None, actual_captain: int | None) -> dict:
     """Realised points of one option the brief had before the deadline (roll or an alternative)."""
     known = {**position, **{int(k): v for k, v in (option.get("positions") or {}).items()}}
     out = lineup_points(option["starters"], option["bench"], option.get("captain"), option.get("vice"),
                         known, points, minutes, multiplier, bench_boost)
     hit = hit_cost(option.get("transfers", 0), free_transfers)
+    net = None if hit is None else out["points"] - hit
     return {"kind": option.get("kind"), "transfers": option.get("transfers", 0),
             "moves": [f"{m['player_out']} -> {m['player_in']}" for m in option.get("moves", [])],
             "predicted_horizon_gain": option.get("horizon_gain"),
             "predicted_next_gameweek_gain": option.get("next_gameweek_gain"),
-            "gross": out["points"], "hit_cost": hit, "net": None if hit is None else out["points"] - hit}
+            "gross": out["points"], "hit_cost": hit, "net": net,
+            "net_with_actual_captain": _with_captain(net, out["armband"], multiplier, option["starters"],
+                                                      actual_captain, points, minutes)}
 
 
-def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) -> dict | None:
+def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int], *,
+                actual_captain: int | None = None) -> dict | None:
     """The recommendation's points, its hit cost and net, the options it rejected, and hindsight.
 
     Returns None when the brief holds no lineup, and a dict with status
@@ -94,6 +109,8 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
     multiplier = 3 if "triple_captain" in chips else 2
     bench_boost = "bench_boost" in chips
     position = {p["player_id"]: p["position"] for p in champ["starters"] + champ["bench"]}
+    if Counter(position.values()) != SQUAD_COUNTS or not valid_xi([position[i] for i in starters]):
+        return {"status": "unavailable", "reason": "invalid saved squad or starting formation"}
     names = {p["player_id"]: p["player"] for p in champ["starters"] + champ["bench"]}
     captain = (champ.get("captain") or {}).get("player_id")
     vice = (champ.get("vice_captain") or {}).get("player_id")
@@ -101,18 +118,21 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
     recommended = lineup_points(starters, bench, captain, vice, position, points, minutes, multiplier, bench_boost)
     hit = 0 if chip_squad else hit_cost(champ.get("transfers", 0), free)
     net = None if hit is None else recommended["points"] - hit
-    hindsight = best_xi(starters + bench, position, points, multiplier, bench_boost)
-    best_in_xi = max(recommended["xi"], key=lambda i: points.get(i, 0))     # captaincy regret: the XI fielded
-    best_captain = max(starters + bench, key=lambda i: points.get(i, 0))  # hindsight: anyone in the 15
+    hindsight = best_xi(starters + bench, position, points, multiplier, bench_boost,
+                        minutes=minutes, preferred=tuple(recommended["xi"]))
+    # A substitute can score, but could not have been named captain without changing the XI.
+    best_in_xi = max((i for i in starters if minutes.get(i, 0) > 0), key=lambda i: points.get(i, 0), default=None)
+    best_captain = hindsight["captain"]
     armband_points = points.get(recommended["armband"], 0) if recommended["armband"] is not None else 0
     options = [_option_points(o, position, points, minutes, 2 if chip_squad else multiplier,
-                              False if chip_squad else bench_boost, free)
+                              False if chip_squad else bench_boost, free, actual_captain)
                for o in [champ.get("roll")] + list(champ.get("alternatives") or [])
                if o and o.get("starters") and o.get("bench")]
     if chip_squad:
         for option in chip_squad.get("alternatives", []):
             if option.get("starters") and option.get("bench"):
-                options.append(_option_points(option, position, points, minutes, 2, False, option["transfers"]))
+                options.append(_option_points(option, position, points, minutes, 2, False,
+                                              option["transfers"], actual_captain))
     scored = [o for o in options if o["net"] is not None]
     best_option = max(scored, key=lambda o: o["net"], default=None)
     result = {
@@ -120,6 +140,11 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
         "recommended_points": recommended["points"],          # gross: before any transfer cost
         "recommended_hit_cost": hit,
         "recommended_net_points": net,
+        "net_with_actual_captain": _with_captain(net, recommended["armband"], multiplier, starters,
+                                                 actual_captain, points, minutes),
+        "predicted_next_gameweek_gain": champ.get("next_gameweek_gain"),
+        "predicted_horizon_gain": champ.get("horizon_gain"),
+        "horizon": champ.get("horizon"),
         "hindsight_points": hindsight["points"],
         "regret": hindsight["points"] - recommended["points"],  # lineup regret, same 15, hindsight
         "captain_regret": (multiplier - 1) * (points.get(best_in_xi, 0) - armband_points),
@@ -138,7 +163,7 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int]) ->
         "options_before_deadline": options,
         "options_note": ("Roll and alternatives as the brief had them before the deadline."
                          if options else "This brief did not store its alternatives' lineups (saved before 6 Dec 2026)."),
-        "autosubs": [names[i] for i in recommended["xi"] if i not in starters],
+        "autosubs": [] if bench_boost else [names[i] for i in recommended["xi"] if i not in starters],
         "hindsight_formation": hindsight.get("formation"),
     }
     if chip_squad:
@@ -183,25 +208,62 @@ def subsequent_chip_points(conn, season: str, gameweek: int, chip: dict) -> list
     return results
 
 
-def score_decisions(conn, season: str) -> list[dict]:
-    """Score final actionable decisions and keep earlier decisions as counterfactuals."""
+def actual_lineup(picks: list[tuple], points: dict[int, int], minutes: dict[int, int], gross: int | None) -> dict:
+    """Decompose the official score using FPL's final multipliers, including autosubs and chips.
+
+    Only draw conclusions if the 15 picks reproduce the manager's points. A
+    partial refresh could otherwise make a player look like a zero or a sub.
+    """
+    squad = [pid for pid, *_ in picks]
+    position = {pid: POSITIONS.get(role) for pid, _, role, _ in picks}
+    names = {pid: name for pid, _, _, name in picks}
+    fielded = [pid for pid, mult, _, _ in picks if mult > 0]
+    captains = [(pid, mult) for pid, mult, _, _ in picks if mult > 1]
+    boost = len(fielded) == 15
+    if (not points or len(squad) != 15 or Counter(position.values()) != SQUAD_COUNTS
+            or not (boost or valid_xi([position[i] for i in fielded]))
+            or len(captains) > 1 or any(mult not in (0, 1, 2, 3) for _, mult, _, _ in picks)
+            or sum(points.get(pid, 0) * mult for pid, mult, _, _ in picks) != gross):
+        return {"status": "unavailable", "reason": "The recorded picks do not reconcile with the official score."}
+    captain, multiplier = captains[0] if captains else (None, 2)
+    best = best_xi(squad, position, points, multiplier, boost, minutes=minutes, preferred=tuple(fielded))
+    return {
+        "status": "scored",
+        "base_points": sum(points.get(i, 0) for i in fielded),
+        "armband": names.get(captain),
+        "armband_id": captain,
+        "armband_bonus": (multiplier - 1) * points.get(captain, 0),
+        "hindsight_points": best["points"],
+        "hindsight_base_points": sum(points.get(i, 0) for i in best["xi"]),
+        "hindsight_armband": names.get(best["captain"]),
+        "hindsight_armband_bonus": (multiplier - 1) * points.get(best["captain"], 0),
+        "hindsight_in": [names[i] for i in best["xi"] if i not in fielded],
+        "hindsight_out": [names[i] for i in fielded if i not in best["xi"]],
+    }
+
+
+def review_decisions(conn, season: str, target: int | None = None) -> list[dict]:
+    """Read-only review. Only the final actionable revision can count towards performance."""
     from fpl_nexus.advisor.context import get_team_id
     from fpl_nexus.advisor.gameweeks import COMPLETED
 
     rows = conn.execute(
-        f"""select b.gameweek, b.generated_at, b.brief, d.detail, b.recorded_at
+        f"""select b.gameweek, b.generated_at, b.brief, d.detail, b.recorded_at, g.finished
             from gameweek_briefs b join gameweeks g on g.season = b.season and g.id = b.gameweek
             left join brief_decision_details d on d.season = b.season and d.gameweek = b.gameweek
               and d.generated_at = b.generated_at
-            where b.season = %s
+            where b.season = %s and (%s::integer is null or b.gameweek = %s)
               and b.generated_at < coalesce(nullif(b.brief->>'deadline', '')::timestamptz, g.deadline_time)
               and coalesce(b.recorded_at, b.generated_at)
                   < coalesce(nullif(b.brief->>'deadline', '')::timestamptz, g.deadline_time)
-              and b.generated_at < g.deadline_time and {COMPLETED}
+              and b.generated_at < g.deadline_time and coalesce(b.recorded_at, b.generated_at) < g.deadline_time
+              and {COMPLETED}
             order by b.gameweek, coalesce(b.recorded_at, b.generated_at) desc, b.generated_at desc""",
-        (season,)).fetchall()
+        (season, target, target)).fetchall()
     by_week: dict[int, list] = {}
-    for gameweek, generated_at, brief, detail, recorded_at in rows:
+    final = {}
+    for gameweek, generated_at, brief, detail, recorded_at, finished in rows:
+        final[gameweek] = finished
         if detail and "chip_squad" in detail:
             brief["steps"]["champion"]["chip_squad"] = detail["chip_squad"]
         by_week.setdefault(gameweek, []).append((generated_at, brief, recorded_at))
@@ -216,9 +278,21 @@ def score_decisions(conn, season: str) -> list[dict]:
                where season = %s and gameweek = %s group by player_id""", (season, gameweek)).fetchall()
         points = {r[0]: int(r[1]) for r in stats}
         minutes = {r[0]: int(r[2]) for r in stats}
-        result, generated_at, last_valid, revisions = None, briefs[0][0], None, []
+        actual = conn.execute(
+            """select points, event_transfers_cost from manager_gameweek_history
+               where team_id = %s and season = %s and gameweek = %s""", (team_id, season, gameweek)).fetchone() if team_id else None
+        played = {}
+        if actual:
+            picks = conn.execute(
+                """select k.player_id, k.multiplier, p.element_type, p.web_name from manager_picks k
+                   join players p on p.season = k.season and p.id = k.player_id
+                   where k.team_id = %s and k.season = %s and k.gameweek = %s order by k.squad_position""",
+                (team_id, season, gameweek)).fetchall()
+            played = actual_lineup(picks, points, minutes, actual[0])
+        result, last_valid, revisions = None, None, []
         for index, (when, brief, recorded_at) in enumerate(briefs):
-            attempt = score_brief(brief, points, minutes)
+            attempt = (score_brief(brief, points, minutes, actual_captain=played.get("armband_id"))
+                       if stats else {"status": "unavailable", "reason": "no player results available"})
             valid = attempt is not None and attempt["status"] == "scored"
             if valid and last_valid is None:
                 last_valid = {"generated_at": when, "score": attempt}
@@ -240,13 +314,20 @@ def score_decisions(conn, season: str) -> list[dict]:
                               "reason": attempt.get("reason") if attempt else "no lineup in the brief"})
         if result is None:
             result = {"status": "unavailable", "reason": f"final brief: {revisions[0]['status']}"}
-        result = {**result, "last_technically_valid": last_valid, "revisions": revisions}
-        actual = conn.execute(
-            """select points, event_transfers_cost from manager_gameweek_history
-               where team_id = %s and season = %s and gameweek = %s""", (team_id, season, gameweek)).fetchone() if team_id else None
+        result = {**result, "last_technically_valid": last_valid, "revisions": revisions,
+                  "actual_lineup": played or None, "final": final[gameweek]}
         result["actual_points"] = None if actual is None else actual[0]          # FPL's gameweek points are gross
         result["actual_hit_cost"] = None if actual is None else actual[1]
-        result["actual_net_points"] = None if actual is None else actual[0] - (actual[1] or 0)
+        result["actual_net_points"] = None if actual is None or None in actual else actual[0] - actual[1]
+        scored.append({"gameweek": gameweek, **result})
+    return scored
+
+
+def score_decisions(conn, season: str) -> list[dict]:
+    """Store the read-only review while keeping counterfactuals out of headline metrics."""
+    scored = review_decisions(conn, season)
+    for result in scored:
+        gameweek, generated_at = result["gameweek"], result["revisions"][0]["generated_at"]
         conn.execute(
             """insert into decision_scores (season, gameweek, brief_generated_at, recommended_points, hindsight_points,
                    regret, actual_points, details, status, recommended_hit_cost, recommended_net_points,
@@ -263,7 +344,6 @@ def score_decisions(conn, season: str) -> list[dict]:
              result.get("regret"), result["actual_points"], json.dumps(result, default=str), result["status"],
              result.get("recommended_hit_cost"), result.get("recommended_net_points"), result["actual_hit_cost"],
              result["actual_net_points"], result.get("captain_regret"), result.get("transfer_regret")))
-        scored.append({"gameweek": gameweek, **result})
     conn.commit()
     return scored
 
@@ -439,18 +519,80 @@ def run(conn, season: str) -> dict:
             "decisions": [d["gameweek"] for d in decisions], "checks": checks}
 
 
+def print_review(result: dict) -> None:
+    """Separate the manager's score, saved options and hindsight in the read-only report."""
+    def show(value):
+        return "unknown" if value is None else value
+
+    state = "final" if result["final"] else "provisional"
+    print(f"GW{result['gameweek']} ({state}) | Your score {show(result['actual_points'])} gross, "
+          f"{show(result['actual_hit_cost'])} hit cost, {show(result['actual_net_points'])} net")
+    played = result.get("actual_lineup") or {}
+    if played.get("status") == "scored":
+        print(f"  Fielded players {played['base_points']} + armband {played['armband'] or '-'} "
+              f"({played['armband_bonus']:+})")
+        print(f"  Best possible in hindsight | {played['hindsight_points']} gross "
+              f"({played['hindsight_base_points']} + armband {played['hindsight_armband'] or '-'} "
+              f"{played['hindsight_armband_bonus']:+})")
+        if played["hindsight_in"]:
+            print(f"  In | {', '.join(played['hindsight_in'])}. Out | {', '.join(played['hindsight_out'])}.")
+    elif played:
+        print(f"  {played['reason']}")
+    revision = result["revisions"][0]["status"]
+    if revision not in ("final_actionable", "conditional"):
+        print(f"Final brief {revision}. No actionable score.")
+        return
+    score = result["last_technically_valid"]["score"]
+    print("Conditional brief (counterfactual only)" if revision == "conditional" else "Final actionable brief")
+    if all(score.get(k) is not None for k in ("predicted_next_gameweek_gain", "predicted_horizon_gain", "horizon")):
+        print(f"  Forecast vs roll | {score['predicted_next_gameweek_gain']:+.2f} this week, "
+              f"{score['predicted_horizon_gain']:+.2f} over {score['horizon']} weeks.")
+    roll = next((o for o in score["options_before_deadline"] if o["kind"] == "roll"), None)
+    if roll and roll["net"] is not None and score["recommended_net_points"] is not None:
+        delta = score["recommended_net_points"] - roll["net"]
+        matched = ""
+        if score["net_with_actual_captain"] is not None and roll["net_with_actual_captain"] is not None:
+            fixed = score["net_with_actual_captain"] - roll["net_with_actual_captain"]
+            matched = f", {fixed:+} with {played['armband']} captaining both"
+        print(f"  Result vs roll   | {delta:+} with the saved captains{matched}.")
+    print("  Net points using each saved XI and chip")
+
+    def option(label, net, adjusted):
+        total = "" if adjusted is None else f" | {adjusted} with {played['armband']} as captain"
+        print(f"  {label} | {show(net)}{total}")
+
+    option(f"Brief ({score['captain']} as captain)", score["recommended_net_points"],
+           score["net_with_actual_captain"])
+    for row in score["options_before_deadline"]:
+        option(", ".join(row["moves"]) or row["kind"], row["net"], row["net_with_actual_captain"])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FPL Nexus monitoring.")
-    parser.add_argument("command", choices=("run", "health"))
+    parser.add_argument("command", choices=("run", "health", "review"))
+    parser.add_argument("--gameweek", type=int, help="completed gameweek to review")
+    parser.add_argument("--season", help="season to review, e.g. 2026-27")
     args = parser.parse_args()
+    if args.command == "review" and args.gameweek is None:
+        parser.error("review requires --gameweek")
+    if args.command != "review" and (args.gameweek is not None or args.season):
+        parser.error("--gameweek and --season are for review only")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     from fpl_nexus.config import current_season
     from fpl_nexus.db.connection import get_connection
 
-    season = current_season()
+    season = args.season or current_season()
     with get_connection() as conn:
+        if args.command == "review":
+            conn.execute("set transaction read only")
+            rows = review_decisions(conn, season, args.gameweek)
+            if rows:
+                print_review(rows[0])
+            else:
+                print(f"No completed gameweek with a pre-deadline brief for {season} GW{args.gameweek}.")
+            return
         if args.command == "health":
             checks = health(conn, season)
             annotate(checks)

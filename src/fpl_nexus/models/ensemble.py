@@ -273,7 +273,7 @@ def record_forecast(conn, result: dict) -> dict:
     return ledger.record(
         conn, result["season"], "ensemble", {code: row["points"] for code, row in players.items()},
         p60={code: row["p60"] for code, row in players.items()},
-        availability=ledger.current_availability(conn, result["season"]),
+        availability=ledger.forecast_availability(conn, result["season"], result["target"], result["last"]),
         model_version=f"{ENSEMBLE_VERSION} ({result['config']})", trained_through=result["trained_through"],
         gate_passed=None,
         target=result["target"], configuration=result["configuration"], fixtures=result["fixtures"],

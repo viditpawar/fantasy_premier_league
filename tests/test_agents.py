@@ -66,6 +66,21 @@ def test_near_ties_go_to_fewer_transfers():
     assert pick["kind"] == "plan" and pick["transfers"] == 2
 
 
+def test_each_extra_transfer_has_to_clear_the_tie_margin():
+    pick = brief.choose(decision([option(3, 50, 4.0)], [plan(4.8, 2), plan(6.0, 3)]))
+    assert pick["transfers"] == 1
+    assert {o["transfers"] for o in pick["alternatives"]} == {2, 3}
+
+
+def test_close_lineup_calls_preserve_formation_and_captain():
+    players = [{**p, "predicted": 4.0, "chance": None} for p in squad()]
+    starters = [p for p in players if p["player_id"] in LINEUP["starters"]]
+    bench = [p for p in players if p["player_id"] in LINEUP["bench"]]
+    result = brief.close_calls(starters, bench, 1)
+    assert any(row["reserve"] == "P7" for row in result)
+    assert all(row["starter"] != "P1" and row["reserve"] != "P2" for row in result)
+
+
 def context(free=1, deadline=NOW + timedelta(days=2)):
     return {"squad": squad(), "transfer_candidates": {}, "for_gameweek": 15, "free_transfers": free,
             "deadline": deadline.isoformat(), "state_verified": True, "budget": {"bank": 0},
@@ -83,6 +98,15 @@ def test_a_legal_recommendation_passes_verification():
     assert chosen["moves"][0]["in_id"] == 60 and chosen["captain"]["player"] == "P14"
     result = brief.verify(ctx, chosen, NOW)
     assert result["status"] == "ok", result
+
+
+def test_reviewed_hold_keeps_the_model_transfer_as_an_alternative():
+    ctx = context()
+    chosen = brief.champion(ctx, incoming(), hold_reason="The projected gain is small.")
+    assert chosen["action"] == "roll" and not chosen["moves"]
+    assert chosen["free_transfers_after"] == 1
+    assert chosen["alternatives"][0]["moves"][0]["in_id"] == 60
+    assert brief.verify(ctx, chosen, NOW)["status"] == "ok"
 
 
 def test_verification_blocks_hits_bans_and_a_fourth_player_from_a_club():

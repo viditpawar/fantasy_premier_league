@@ -253,6 +253,35 @@ export interface BriefStep {
   [key: string]: unknown;
 }
 
+interface BriefMove { player_out: string; player_in: string }
+interface BriefOption {
+  kind: string;
+  transfers: number;
+  horizon_gain?: number;
+  next_gameweek_gain?: number;
+  moves: BriefMove[];
+}
+
+export interface ChampionStep extends BriefStep {
+  action?: string;
+  moves?: BriefMove[];
+  horizon?: number;
+  horizon_gain?: number;
+  next_gameweek_gain?: number;
+  bank_after?: number | null;
+  free_transfers_after?: number | null;
+  formation?: string;
+  starters?: BriefPlayer[];
+  bench?: BriefPlayer[];
+  captain?: BriefPlayer | null;
+  vice_captain?: BriefPlayer | null;
+  captain_note?: string;
+  close_calls?: Array<{ starter: string; reserve: string; gap: number }>;
+  chips?: Record<string, string>;
+  roll?: BriefOption | null;
+  alternatives?: BriefOption[];
+}
+
 export interface Brief {
   generated_at: string;
   status: string;
@@ -265,7 +294,7 @@ export interface Brief {
   free_transfers_confirmed: boolean | null;
   strategy?: string;
   to_check?: string[];
-  steps: Record<string, BriefStep>;
+  steps: Record<string, BriefStep> & { champion?: ChampionStep };
   critique?: { model: string; text: string } | null;
   debate?: { against: { model: string; text: string } | null; for: { model: string; text: string } | null } | null;
 }
@@ -682,11 +711,31 @@ export async function getMonitor(sb: SupabaseClient, season: string): Promise<{ 
   return data ? { checkedAt: data.checked_at, status: data.status, checks: (data.checks ?? []) as HealthCheck[] } : null;
 }
 
-export interface DecisionOption { kind?: string; moves?: string[]; gross?: number; hit_cost?: number | null; net?: number | null }
+export interface DecisionOption {
+  kind?: string;
+  moves?: string[];
+  gross?: number;
+  hit_cost?: number | null;
+  net?: number | null;
+  net_with_actual_captain?: number | null;
+}
+
+interface BriefResult {
+  status?: string;
+  captain?: string;
+  captain_points?: number;
+  best_captain?: string;
+  best_captain_points?: number;
+  moves?: BriefMove[];
+  autosubs?: string[];
+  recommended_net_points?: number | null;
+  net_with_actual_captain?: number | null;
+  options_before_deadline?: DecisionOption[];
+}
 
 export interface DecisionScore {
   gameweek: number;
-  /** "scored", or "unavailable" when no valid brief existed before the deadline. */
+  /** Only an actionable final pre-deadline brief counts as scored. */
   status: string;
   /** Gross points of the recommended XI (before any transfer cost). */
   recommendedPoints: number | null;
@@ -699,10 +748,23 @@ export interface DecisionScore {
   /** FPL's gameweek points (gross) and the net after the transfer cost. */
   actualPoints: number | null;
   actualNet: number | null;
-  details: { captain?: string; captain_points?: number; best_captain?: string; best_captain_points?: number; moves?: Array<{ player_out: string; player_in: string }>; autosubs?: string[]; reason?: string; options_before_deadline?: DecisionOption[] };
+  details: BriefResult & {
+    reason?: string;
+    final?: boolean;
+    revisions?: Array<{ generated_at: string; status: string }>;
+    last_technically_valid?: { generated_at: string; score: BriefResult } | null;
+    actual_lineup?: {
+      status: string;
+      armband?: string | null;
+      hindsight_points?: number;
+      hindsight_armband?: string | null;
+      hindsight_in?: string[];
+      hindsight_out?: string[];
+    } | null;
+  };
 }
 
-/** The decision ledger: each gameweek's last valid pre-deadline brief against what happened. */
+/** Each gameweek's final pre-deadline assessment, including excluded conditional calls. */
 export async function getDecisionScores(sb: SupabaseClient, season: string): Promise<DecisionScore[]> {
   const { data } = await sb.from("decision_scores")
     .select("gameweek, status, recommended_points, recommended_net_points, recommended_hit_cost, hindsight_points, regret, captain_regret, transfer_regret, actual_points, actual_net_points, details")

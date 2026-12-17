@@ -119,8 +119,10 @@ def compare_week(case: dict) -> dict:
                            "now_cost": int(price), "selling_price": int(s),
                            "performance": {"predicted_points": dict(zip(weeks, values))}}
                           for c, club, price, s, values in zip(ids, clubs, prices, sell, mean)]
+            # The champion makes one set of transfers for the same horizon as
+            # the advanced solver. Only the first week's XI earns points here.
             squad = solve_squad([p for p, own in zip(candidates, owned) if own],
-                                [p for p, own in zip(candidates, owned) if not own], weeks[:1], start.bank,
+                                [p for p, own in zip(candidates, owned) if not own], weeks, start.bank,
                                 start.free_transfers)
             selection = [p["player_id"] for p in squad] if squad else start.squad
             lineup = backtest.pick_lineup(selection, pos, dict(zip(ids, mean[:, 0])))
