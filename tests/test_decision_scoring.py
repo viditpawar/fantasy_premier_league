@@ -260,3 +260,17 @@ def test_a_blocked_final_brief_cannot_promote_an_earlier_valid_brief(conn):
     assert scored[21]["status"] == "unavailable"
     rows = dict(conn.execute("select gameweek, status from decision_scores where season = '2099-00'").fetchall())
     assert rows == {20: "unavailable", 21: "unavailable"}
+
+
+def test_policy_review_scores_only_the_preselected_date_and_finalized_prefix():
+    week = {"positions": POSITION, "starters": STARTERS, "bench": BENCH, "captain": 13, "vice": 14,
+            "chip": None, "hits": 0}
+    path = [dict(week, gameweek=gw) for gw in range(17, 21)]
+    policy = {"confirmed": False, "selected_dates": {"roll": 19}, "scenarios": [
+        {"free_hit": 18, "policy": "roll", "weeks": [dict(w, chip="3xc") for w in path]},
+        {"free_hit": 19, "policy": "roll", "weeks": path}]}
+    conn = MagicMock()
+    conn.execute.return_value = [(gw, pid, 2, 90) for gw in (17, 19) for pid in POSITION]
+    out = monitor.score_transfer_policy(conn, "2026-27", policy)
+    assert "g.finished" in conn.execute.call_args.args[0]
+    assert out["paths"]["roll"] == {"weekly_net": [24], "first_week": 24, "four_weeks": None}

@@ -177,10 +177,8 @@ def ledger_frame(conn, season: str, gameweeks: list[int]) -> pd.DataFrame:
 
 
 def complete_weeks(conn, season: str) -> list[int]:
-    from fpl_nexus.advisor.gameweeks import COMPLETED
-
     return [int(g) for (g,) in conn.execute(
-        f"select g.id from gameweeks g where g.season = %s and g.id >= %s and {COMPLETED} order by g.id",
+        "select g.id from gameweeks g where g.season = %s and g.id >= %s and g.finished order by g.id",
         (season, FIRST_LEDGER_GW)).fetchall()]
 
 

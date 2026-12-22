@@ -64,6 +64,7 @@ jobs:
       - name: Train, evaluate, publish and record (pipeline)
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FPL_TEAM_ID: ${{ secrets.FPL_TEAM_ID }}
           FPL_QUERY_CACHE: ${{ runner.temp }}/query-cache
           IF_STALE: ${{ github.event_name != 'workflow_dispatch' && '--if-stale' || '' }}
         run: python -m fpl_nexus.pipeline run train $IF_STALE

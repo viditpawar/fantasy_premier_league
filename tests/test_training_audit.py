@@ -208,3 +208,29 @@ def test_failed_challenger_can_only_fall_back_to_a_gated_incumbent(monkeypatch, 
     assert calls == ["smoother", "regularized"]
     assert bundle["report"]["gate"]["passed"] is incumbent_passes
     assert bundle["meta"]["config"]["name"] == ("regularized" if incumbent_passes else "smoother")
+
+
+def test_correction_to_any_points_or_minutes_invalidates_same_week_fit(monkeypatch):
+    rows = [(100, 8, 90), (101, 4, 62)]
+    signature = learned.outcome_digest(reversed(rows))
+    conn = MagicMock()
+    monkeypatch.setattr(learned, "next_gameweek", lambda *_: 17)
+    conn.execute.return_value.fetchone.side_effect = [
+        ("2026-27",), (16,), (learned.LEARNED_VERSION, 16, 17, None, True, signature, True), (True,)]
+    conn.execute.return_value.fetchall.return_value = [(100, 8, 89), (101, 4, 63)]
+    current, reason = learned.published_is_current(conn)
+    assert not current and "outcomes changed" in reason
+
+
+def test_provisional_week_can_train_but_cannot_change_activation_metrics(monkeypatch):
+    raw = {season: dict(zip(("rows", "fixtures"), season_data(season, weeks=4)))
+           for season in ("2024-25", "2025-26", "2026-27")}
+    for row in raw["2026-27"]["rows"]:
+        row["outcome_final"] = row["gameweek"] < 4
+    data = prepare(raw)
+    monkeypatch.setattr(learned, "fit", lambda *_: {})
+    monkeypatch.setattr(learned, "predict", lambda _, rows: [(0.0, None)] * len(rows))
+    result = learned.evaluate(data, "2025-26", "2026-27")
+    examples = data["2026-27"]["examples"]
+    assert any(e["gameweek"] == 4 for e in examples)
+    assert result["current"]["examples"] == sum(e["gameweek"] < 4 for e in examples)

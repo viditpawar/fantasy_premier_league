@@ -41,6 +41,10 @@ function DecisionRows({ row }: { row: DecisionScore }) {
           {" "}Points missed through lineup and captain choices {row.regret ?? "—"}.
           {" "}Points behind the best saved option {row.transferRegret ?? "—"}.</p>}
       </> : <p>{row.details.reason ?? "No actionable final brief."}</p>}
+      {Object.entries(row.details.transfer_policy?.paths ?? {}).map(([policy, scores]) =>
+        <p key={policy}><strong>{policy === "roll" ? "Roll" : "Transfer"} plan</strong>
+          {" / "}First week {scores.first_week ?? "pending"} / Four weeks {scores.four_weeks ?? "pending"}
+          {row.details.transfer_policy?.confirmed === false && " (conditional squad inputs)"}</p>)}
       {played?.hindsight_points != null && <p>
         In hindsight, your squad could score {played.hindsight_points} gross
         {!!played.hindsight_in?.length && !!played.hindsight_out?.length &&

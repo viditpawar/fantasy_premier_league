@@ -249,3 +249,16 @@ def test_ownership_tilt_chooses_players_but_not_the_armband():
     result = solve(problem, tilt=1.0, freeze=True)
     assert all(w.captain == 22 for w in result.weeks)
     assert legal.check(problem, result) == []
+
+
+def test_fixed_first_permanent_squad_with_a_free_hit():
+    problem = build(chips={"freehit": 17})
+    owned = set(problem.start.squad)
+    moved = (owned - {120}) | {123}
+    assert solve(problem, first_squad=moved, pinned={"freehit": 15}) is None
+    transfer = solve(problem, first_squad=moved, pinned={"freehit": 16})
+    assert not legal.check(problem, transfer)
+    assert set(problem.player_id[transfer.weeks[0].squad]) == moved
+    assert transfer.weeks[1].chip == "freehit" and not transfer.weeks[1].buy
+    roll = solve(problem, first_squad=owned, pinned={"freehit": 16})
+    assert roll.weeks[1].free_transfers == transfer.weeks[1].free_transfers + 1

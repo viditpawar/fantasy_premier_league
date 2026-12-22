@@ -45,6 +45,10 @@ def render(brief: dict) -> str:
                          f"{option['horizon_gain']:+.2f} over the transfer horizon).")
     for name, s in brief["steps"].items():
         lines.append(f"- {name}: {s['status']}. {s['summary']}")
+        if name == "transfer_policy":
+            for row in s.get("scenarios", []):
+                date = f"Free Hit GW{row['free_hit']}" if row["free_hit"] else "ordinary schedule"
+                lines.append(f"    {date}, {row['policy']}: {row['expected_net']:.2f} expected net points.")
         for flag in s.get("flags", []) + s.get("failures", []) + s.get("warnings", []):
             lines.append(f"    · {flag}")
     if brief.get("critique"):
@@ -126,6 +130,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     brief_cmd = sub.add_parser("brief", help="run every check and print the gameweek brief")
     brief_cmd.add_argument("--state", metavar="FILE", help="confirmed current-squad JSON (see the README)")
+    brief_cmd.add_argument("--hold-reason", help="reviewed reason to roll instead of the model transfer")
     brief_cmd.add_argument("--save", action="store_true", help="store the brief for the website")
     brief_cmd.add_argument("--critique", action="store_true", help="add a model's critique (opinion only)")
     brief_cmd.add_argument("--json", action="store_true", help="print the brief as JSON")
@@ -145,7 +150,8 @@ def main() -> None:
     state = json.loads(Path(args.state).read_text(encoding="utf-8-sig")) if args.state else None
     run_id = os.environ.get("FPL_PIPELINE_RUN_ID")
     with get_connection() as conn:
-        brief = build_brief(conn, state, sensitivity=args.sensitivity, published_only=bool(run_id))
+        brief = build_brief(conn, state, sensitivity=args.sensitivity, published_only=bool(run_id),
+                            hold_reason=args.hold_reason)
         if args.critique and brief.get("gameweek"):
             brief["critique"] = critique(brief)
         if args.debate and brief.get("gameweek"):

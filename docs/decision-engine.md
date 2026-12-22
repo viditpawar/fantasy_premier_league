@@ -123,3 +123,14 @@ For a read-only review, run `python -m fpl_nexus.evaluate.monitor review --gamew
 - Challenger forecasts come from the ledger, which CI records daily. A brief run before that day's run compares with the previous day's forecasts.
 - Market odds appear on Tuesday and Friday afternoons. Earlier briefs show the market step as `skipped`.
 - Gains are predicted points with real error (about 1 point per player per gameweek). A gain under 2 points over four weeks is small.
+
+## Transfer policy comparison
+
+Each brief with a current squad and gated points forecasts records the original transfer selection. A reviewed hold supplied with `--hold-reason` keeps the original move, its immediate and horizon gains, and the reason alongside the final action.
+
+The four-week planning comparison freezes the candidate pool, points forecasts, prices, bank and free transfers at the decision time. It fixes the first permanent squad to the transfer or the roll and lets the balanced optimizer choose later moves independently for each policy, with zero paid hits. When the Free Hit expires within the horizon it compares every playable date. On an immediate Free Hit the permanent squad is fixed to the original. With no eligible transfer, the best legal single alternative is an exploratory comparison. Inferred transfer balances are marked conditional.
+
+The net totals include the XI, armband and chips using current prices and expected points. They exclude the optimizer's bench and saved-transfer preferences from the reported score. Full scenarios and frozen inputs are kept in private brief details when saved. The decision review scores the preselected dates using finalized results and automatic substitutions after one and four weeks. Short horizons cannot produce a four-week result. These comparisons are separate from model promotion.
+
+
+The website shows the current deadline's transfer comparison on the overview, transfers and decision pages. The training workflow refreshes a separate conditional preview from locked public FPL picks after the champion stage. It reconstructs selling prices and banked transfers, restores the permanent squad after a Free Hit, and assumes no unpublished moves. Only scenario totals and their assumptions are written to `web_transfer_previews`. Automatic previews do not enter the decision ledger. Pages check the deadline and snapshot age, and refresh every five minutes while open.

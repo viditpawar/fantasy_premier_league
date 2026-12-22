@@ -1,3 +1,4 @@
+import { TransferOutlook } from "@/components/TransferOutlook";
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
 import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep, type ChampionStep } from "@/lib/nexus-queries";
@@ -47,8 +48,9 @@ export default async function DecisionPage() {
 
   if (!data) {
     return <main className="page-container animate-fade-in">
-      <NexusHeader active="/nexus/decision" kicker="GAMEWEEK BRIEF" title={<>No brief <em>saved yet.</em></>} description="The brief gathers the current model's recommendation and every check around it before a deadline." stats={[]} />
-      <div className="card nx-empty mt-6"><strong>Run the decision pipeline</strong><code>python -m fpl_nexus.pipeline run deadline --state current-state.json</code></div>
+      <NexusHeader active="/nexus/decision" kicker="GAMEWEEK BRIEF" title={<>Gameweek decision</>} description="The brief gathers the current model's recommendation and every check around it before a deadline." stats={[]} />
+      <p className="workspace-copy mt-4">The reviewed brief for this deadline is pending.</p>
+      <TransferOutlook />
       <DecisionLedger record={record} />
     </main>;
   }
@@ -75,6 +77,7 @@ export default async function DecisionPage() {
         title={<>No actionable recommendation</>}
         description={<>Last assessment {formatWhen(brief.generated_at)}. Deadline {formatWhen(brief.deadline)}.</>}
         stats={[]} />
+      <TransferOutlook />
       {!!brief.to_check?.length && <section className="card workspace-panel mt-6">
         <ul>{brief.to_check.map((flag) => <li key={flag}>{flag}</li>)}</ul>
       </section>}
@@ -89,7 +92,7 @@ export default async function DecisionPage() {
       title={<>GW{brief.gameweek} <em>decision</em></>}
       description={<>Generated {formatWhen(brief.generated_at)}. Deadline {formatWhen(brief.deadline)}.</>}
       stats={[
-        { value: <span className="nx-chip" data-tone={stepTone(actionable || review ? brief.status : "blocked")} style={{ fontSize: 13 }}>{actionable || review ? STATUS_TEXT[brief.status] : "Unverified"}</span>, label: "pipeline readiness" },
+        { value: <span className="nx-chip" data-tone={stepTone(actionable || review ? brief.status : "blocked")} style={{ fontSize: 13 }}>{stale ? "Older assessment" : actionable || review ? STATUS_TEXT[brief.status] : "Unverified"}</span>, label: "pipeline readiness" },
         { value: champ.moves?.length ?? 0, label: "transfers" },
         { value: flagged.length, label: "checks to look at" },
       ]}
@@ -100,7 +103,7 @@ export default async function DecisionPage() {
     <section className="nx-section nx-grid-2">
       <div className="card nx-call" aria-label="Recommendation">
         <div>
-          <span className="section-label">{actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
+          <span className="section-label">{stale ? "Earlier recommendation" : actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
           <h2>{champ.moves?.length ? `Consider ${champ.moves.length} transfer${champ.moves.length === 1 ? "" : "s"}` : brief.headline}</h2>
           <BriefGains champion={champ} gameweek={brief.gameweek} />
         </div>
@@ -127,6 +130,7 @@ export default async function DecisionPage() {
       </div>
     </section>
 
+    <TransferOutlook brief={brief} />
     <TransferOptions champion={champ} gameweek={brief.gameweek} />
 
     {strategy.length > 0 && <section className="nx-section">

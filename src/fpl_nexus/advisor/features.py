@@ -443,7 +443,7 @@ def build_examples(
 
 
 STATS_QUERY = """
-    select s.season, s.player_code, s.gameweek, s.team_id, s.fixture_id,
+    select s.season, s.player_code, s.gameweek, g.finished as outcome_final, s.team_id, s.fixture_id,
         s.was_home, s.minutes, s.total_points, s.goals_scored, s.assists,
         s.expected_goals, s.expected_assists, s.bps, s.bonus, s.saves,
         s.ict_index, s.threat, s.creativity, s.value, s.yellow_cards, s.red_cards,

@@ -15,7 +15,14 @@ function horizonLabel({ champion, gameweek }: ComparisonProps) {
 
 export function BriefGains(props: ComparisonProps) {
   const { champion, gameweek } = props;
-  if (!champion.moves?.length) return null;
+  if (!champion.moves?.length) {
+    const original = champion.model_pick;
+    if (!original?.moves?.length) return null;
+    return <p className="workspace-footnote mt-2">Original model pick <strong>
+      {original.moves.map(m => m.player_out + " to " + m.player_in).join(", ")}</strong>
+      {" "}({signed(original.next_gameweek_gain)} in GW{gameweek}, {signed(original.horizon_gain)} over {horizonLabel(props)}).
+      {champion.decision_reason && <> Reviewed hold: {champion.decision_reason}</>}</p>;
+  }
   const single = champion.action === "free_hit" || champion.horizon === 1 || gameweek === 38;
   return <p className="workspace-footnote mt-2">
     Compared with keeping your squad, the model projects
@@ -46,7 +53,7 @@ export function TransferOptions(props: ComparisonProps) {
       <tbody>
         <tr><td>Roll</td><td className="num">0</td><td className="num">0.00</td>{!single && <td className="num">0.00</td>}</tr>
         {options.map((alt, index) => <tr key={index}>
-          <td>{index === 0 && !!champion.moves?.length && <strong>Model pick</strong>}
+          <td>{index === 0 && !!champion.moves?.length && <strong>Published pick</strong>}
             {alt.moves.map(m => <div key={m.player_out}>{m.player_out} → {m.player_in}</div>)}</td>
           <td className="num">{alt.transfers}</td>
           <td className="num">{signed(alt.next_gameweek_gain ?? (single ? alt.horizon_gain : undefined))}</td>

@@ -256,7 +256,9 @@ def evaluate(data: dict, holdout: str, current: str, config: dict | None = None)
         ),
     }
     past = [e for s in seasons if s < current for e in data[s]["examples"]]
-    examples = data[current]["examples"]
+    final_rows = [r for r in data[current]["rows"] if r.get("outcome_final", True)]
+    final_weeks = {r["gameweek"] for r in final_rows}
+    examples = [e for e in data[current]["examples"] if e["gameweek"] in final_weeks]
     walk, walk_examples, walk_preds, walk_full = {}, [], [], []
     for gameweek in sorted({e["gameweek"] for e in examples}):
         week = [e for e in examples if e["gameweek"] == gameweek]
@@ -273,7 +275,7 @@ def evaluate(data: dict, holdout: str, current: str, config: dict | None = None)
         "method": "retrain before each gameweek on past seasons plus earlier weeks",
         **_errors(walk_examples, walk_preds),
         **_diagnostics(walk_examples, walk_full),
-        "ranking": _ranking(data[current]["rows"], walk),
+        "ranking": _ranking(final_rows, walk),
     }
     return {"holdout": holdout_report, "current": current_report}
 
@@ -336,6 +338,12 @@ def select_config(data: dict, holdout: str) -> tuple[dict, dict]:
                                "method": "Highest validation ranking lift among models beating naive RMSE; no test/current-season tuning."}
 
 
+def outcome_digest(rows):
+    """Stable signature of player identities, points and minutes used in a fit."""
+    ordered = sorted((int(code), int(points), int(minutes)) for code, points, minutes in rows)
+    return hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+
+
 def train(conn, model_dir: Path | str | None = None) -> dict:
     """Evaluate, then fit on every finished gameweek and save artifact + report."""
     import joblib
@@ -378,6 +386,10 @@ def train(conn, model_dir: Path | str | None = None) -> dict:
         "version": LEARNED_VERSION,
         "season": current,
         "trained_through": trained_through,
+        "latest_final": all(r.get("outcome_final", True) for r in data[current]["rows"]
+                            if r["gameweek"] == trained_through),
+        "latest_outcomes": outcome_digest((r["player_code"], r["total_points"], r["minutes"])
+                                         for r in data[current]["rows"] if r["gameweek"] == trained_through),
         "trained_at": datetime.now(UTC).isoformat(),
         "seasons": seasons,
         "features": bundle["features"],
@@ -432,6 +444,8 @@ def summary(report: dict) -> dict:
         "current": part(report["current"]),
         "gate": report["gate"],
         "selection": report.get("selection"),
+        "latest_outcomes": report.get("latest_outcomes"),
+        "latest_final": report.get("latest_final"),
         "data_fingerprint": report.get("data_fingerprint"),
     }
 
@@ -588,17 +602,28 @@ def published_is_current(conn) -> tuple[bool, str]:
     latest = conn.execute(LATEST_COMPLETED, (season,)).fetchone()[0]
     target = next_gameweek(conn, season)
     run = conn.execute(
-        "select model_version, trained_through, from_gameweek, generated_at, gate_passed from prediction_runs"
+        "select model_version, trained_through, from_gameweek, generated_at, gate_passed,"
+        " summary->>'latest_outcomes', (summary->>'latest_final')::boolean from prediction_runs"
         " where season = %s",
         (season,),
     ).fetchone()
     if run is None:
         return False, "no published run"
-    version, trained_through, from_gameweek, generated_at, passed = run
+    version, trained_through, from_gameweek, generated_at, passed, trained_outcomes, trained_final = run
     if version != LEARNED_VERSION:
         return False, f"published by {version}"
     if trained_through != latest:
         return False, f"trained through GW{trained_through}, GW{latest} has finished"
+    final = conn.execute("select finished from gameweeks where season=%s and id=%s", (season, latest)).fetchone()
+    if final and final[0] != trained_final:
+        return False, f"GW{latest} finalization changed; refresh the evaluation gate"
+    outcomes = conn.execute(
+        """select s.player_code, s.total_points, s.minutes from player_gameweek_stats s
+           join players p on p.season=s.season and p.code=s.player_code
+           where s.season=%s and s.gameweek=%s and p.element_type between 1 and 4""",
+        (season, latest)).fetchall()
+    if trained_outcomes != outcome_digest(outcomes):
+        return False, f"GW{latest} player outcomes changed or the previous fit has no outcome signature"
     if from_gameweek != target:
         return False, f"published from GW{from_gameweek}, next deadline is GW{target}"
     if not passed or not schedule_is_current(conn, season, target):

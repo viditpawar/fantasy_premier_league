@@ -179,6 +179,33 @@ def score_brief(brief: dict, points: dict[int, int], minutes: dict[int, int], *,
     return result
 
 
+def score_transfer_policy(conn, season, policy):
+    """Score only the paths chosen at publication, through consecutive finalized weeks."""
+    paths = {s["policy"]: s["weeks"] for s in policy["scenarios"]
+             if s["policy"] in policy["selected_dates"] and s["free_hit"] == policy["selected_dates"][s["policy"]]}
+    weeks = sorted({w["gameweek"] for path in paths.values() for w in path})
+    results = {}
+    for gw, pid, points, minutes in conn.execute(
+        """select g.id,s.player_id,sum(s.total_points),sum(s.minutes) from gameweeks g
+           join player_gameweek_stats s on s.season=g.season and s.gameweek=g.id
+           where g.season=%s and g.id=any(%s) and g.finished group by g.id,s.player_id""", (season, weeks)):
+        scores, played = results.setdefault(gw, ({}, {}))
+        scores[pid], played[pid] = int(points), int(minutes)
+    output = {}
+    for name, path in paths.items():
+        net = []
+        for w in path:
+            if w["gameweek"] not in results:
+                break
+            pos = {int(pid): position for pid, position in w["positions"].items()}
+            value = lineup_points(w["starters"], w["bench"], w["captain"], w["vice"], pos, *results[w["gameweek"]],
+                                  3 if w["chip"] == "3xc" else 2, w["chip"] == "bboost")["points"]
+            net.append(value - 4 * w["hits"])
+        output[name] = {"weekly_net": net, "first_week": net[0] if net else None,
+                        "four_weeks": sum(net) if len(net) == 4 else None}
+    return {"confirmed": policy["confirmed"], "paths": output}
+
+
 def subsequent_chip_points(conn, season: str, gameweek: int, chip: dict) -> list[dict]:
     """Score the fixed post-chip and roll lineups stored before the chip deadline."""
     from fpl_nexus.advisor.gameweeks import COMPLETED
@@ -266,6 +293,8 @@ def review_decisions(conn, season: str, target: int | None = None) -> list[dict]
         final[gameweek] = finished
         if detail and "chip_squad" in detail:
             brief["steps"]["champion"]["chip_squad"] = detail["chip_squad"]
+        if detail and "transfer_policy" in detail:
+            brief["steps"]["transfer_policy"] = detail["transfer_policy"]
         by_week.setdefault(gameweek, []).append((generated_at, brief, recorded_at))
     try:
         team_id = get_team_id(conn)
@@ -316,6 +345,9 @@ def review_decisions(conn, season: str, target: int | None = None) -> list[dict]
             result = {"status": "unavailable", "reason": f"final brief: {revisions[0]['status']}"}
         result = {**result, "last_technically_valid": last_valid, "revisions": revisions,
                   "actual_lineup": played or None, "final": final[gameweek]}
+        policy = briefs[0][1]["steps"].get("transfer_policy", {})
+        if policy.get("scenarios"):
+            result["transfer_policy"] = score_transfer_policy(conn, season, policy)
         result["actual_points"] = None if actual is None else actual[0]          # FPL's gameweek points are gross
         result["actual_hit_cost"] = None if actual is None else actual[1]
         result["actual_net_points"] = None if actual is None or None in actual else actual[0] - actual[1]
@@ -416,11 +448,14 @@ def health(conn, season: str, now: datetime | None = None) -> list[dict]:
     refresh = conn.execute("select completed_at from data_refresh_status where season = %s", (season,)).fetchone()
     age = _age(now, refresh[0] if refresh else None)
     add("FPL ingest age (hours)", level(age, INGEST_HOURS) if age is not None else "fail", age, INGEST_HOURS)
-    run = conn.execute("select generated_at, trained_through, gate_passed from prediction_runs where season = %s",
+    run = conn.execute("select generated_at, trained_through, gate_passed, summary->>'latest_final' "
+                       "from prediction_runs where season = %s",
                        (season,)).fetchone()
     age = _age(now, run[0] if run else None)
+    outcome_state = {"true": "final outcomes", "false": "provisional outcomes"}.get(
+        run[3] if run else None, "fit finality unrecorded")
     add("Champion predictions age (hours)", level(age, PREDICTION_HOURS) if age is not None else "fail", age,
-        PREDICTION_HOURS, None if run is None else f"trained through GW{run[1]}, gate {'passed' if run[2] else 'failed'}")
+        PREDICTION_HOURS, None if run is None else f"trained through GW{run[1]}, {outcome_state}, gate {'passed' if run[2] else 'failed'}")
     if run and not run[2]:
         add("Champion gate", "fail", detail="the published model did not pass its gate")
     storage = conn.execute("select pg_database_size(current_database())").fetchone()[0] / (1024 ** 2)
@@ -538,6 +573,11 @@ def print_review(result: dict) -> None:
             print(f"  In | {', '.join(played['hindsight_in'])}. Out | {', '.join(played['hindsight_out'])}.")
     elif played:
         print(f"  {played['reason']}")
+    policy = result.get("transfer_policy", {})
+    for label, scores in policy.get("paths", {}).items():
+        qualifier = "confirmed" if policy["confirmed"] else "conditional"
+        print(f"  Frozen {label} plan ({qualifier}) | first week {show(scores['first_week'])}, "
+              f"four weeks {show(scores['four_weeks'])} net.")
     revision = result["revisions"][0]["status"]
     if revision not in ("final_actionable", "conditional"):
         print(f"Final brief {revision}. No actionable score.")

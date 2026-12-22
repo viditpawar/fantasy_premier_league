@@ -65,6 +65,8 @@ def train_stages(if_stale: bool) -> list[Stage]:
         Stage("schema", ("fpl_nexus.db.connection", "--check"), mandatory=True, timeout_minutes=5),
         Stage("champion", train, mandatory=True, depends=("schema",), timeout_minutes=25,
               note="retrain if stale, gate, publish"),
+        Stage("web_preview", ("fpl_nexus.agents.web_preview",), depends=("champion",),
+              note="refresh the conditional website comparison from the last locked squad"),
         Stage("news", ("fpl_nexus.news", "collect"), retries=1, note="RSS and FPL status"),
         Stage("match_ledger", ("fpl_nexus.models.match", "predict", "--save"), note="shadow forecast to the ledger"),
         Stage("nexus_ledger", ("fpl_nexus.models.nexus", "predict", "--save"), note="shadow forecast to the ledger"),

@@ -37,15 +37,14 @@ def signature(fixtures: list[dict], weeks: list[int]) -> tuple:
 
 def load_cases(conn, season: str, *, include_pending: bool = False, preview: bool = False) -> tuple[list[dict], dict]:
     """Find same-run forecast archives, schedules and verified original squad state."""
-    from fpl_nexus.advisor.gameweeks import COMPLETED
 
     candidates = conn.execute(
-        f"""select distinct on (p.gameweek) p.run_id,p.gameweek,d.brief->'decision_state',
-                   p.detail->>'verdict',({COMPLETED}) as results_complete
+        """select distinct on (p.gameweek) p.run_id,p.gameweek,d.brief->'decision_state',
+                   p.detail->>'verdict',g.finished as results_complete
             from pipeline_runs p left join pipeline_brief_drafts d on d.run_id = p.run_id
             join gameweeks g on g.season = p.season and g.id = p.gameweek
             where p.season = %s and p.pipeline = any(%s) and p.finished_at < p.deadline
-              and p.deadline = g.deadline_time and (%s or {COMPLETED})
+              and p.deadline = g.deadline_time and (%s or g.finished)
             order by p.gameweek, p.finished_at desc""", (season, ["preview"] if preview else ["deadline", "private_deadline"],
                                                         include_pending)).fetchall()
     cases, excluded = [], {}

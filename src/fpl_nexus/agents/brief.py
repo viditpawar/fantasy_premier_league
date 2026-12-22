@@ -166,6 +166,7 @@ def new_squad(context: dict, pick: dict, players: dict[int, dict]) -> list[dict]
 def champion(context: dict, players: dict[int, dict], *, hold_reason: str | None = None) -> dict:
     decision = context["decision"]
     pick = choose(decision)
+    original_pick = pick
     if hold_reason and pick["kind"] != "roll":
         pick = {**pick["roll"], "roll": None, "alternatives": [pick, *pick["alternatives"]]}
     plans = (decision.get("squad_plans") or {}).get("plans", [])
@@ -209,6 +210,10 @@ def champion(context: dict, players: dict[int, dict], *, hold_reason: str | None
         headline = "Roll the free transfer" + ("s" if (free or 0) > 1 else "") + "."
         if hold_reason:
             headline += " " + hold_reason
+            if original_pick["moves"]:
+                moves = ", ".join(f"{m['player_out']} to {m['player_in']}" for m in original_pick["moves"])
+                headline += (f" The model selected {moves} ({original_pick['next_gameweek_gain']:+.2f} in GW{target}, "
+                             f"{original_pick['horizon_gain']:+.2f} over {decision['horizon']} weeks).")
     else:
         moves = "; ".join(f"{m['player_out']} → {m['player_in']}" for m in pick["moves"])
         estimate = f"{pick['next_gameweek_gain']:+.2f} in GW{target}"
@@ -269,6 +274,8 @@ def champion(context: dict, players: dict[int, dict], *, hold_reason: str | None
         "ok", headline,
         model=context.get("ranking_policy", {}).get("learned_version") or context.get("model_version"),
         score_units=decision.get("score_units"),
+        model_pick=stored_option(original_pick, players, known),
+        decision_reason=(next(iter(chips.values())).get("reason") if chip_plan else hold_reason),
         action=pick["kind"], transfers=pick["transfers"], moves=pick["moves"],
         horizon=horizon, horizon_gain=pick["horizon_gain"],
         next_gameweek_gain=pick["next_gameweek_gain"],
@@ -866,6 +873,10 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     run("market", market, conn, season, target, now, chosen)
     run("minutes", minutes, conn, season, target, chosen)
     run("verify", verify, context, chosen, now, steps.get("news"))
+    if state and steps["verify"]["status"] in ("ok", "warn"):
+        from .transfer_policy import compare
+
+        run("transfer_policy", compare, context, state, context_players)
     if published_only and steps["verify"]["status"] in ("ok", "warn"):
         run("strategy", fixed_squad_outlook, conn, context, chosen, context_players)
     if sensitivity:
@@ -879,6 +890,9 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     flags = [s for s in STEPS if steps.get(s, {}).get("status") in ("warn", "error", "fail")]
     brief["status"] = "blocked" if verdict in ("fail", "error") else "check" if flags else "ready"
     brief["headline"] = chosen["summary"]
+    policy = steps.get("transfer_policy", {})
+    if policy.get("scenarios"):
+        brief["headline"] += " Four-week planning comparison. " + policy["summary"]
     brief["to_check"] = [f"{name}: {steps[name]['summary']}" for name in flags if name != "champion"]
     return brief
 
@@ -893,6 +907,12 @@ def save(conn, brief: dict, *, commit: bool = True) -> None:
     if champion.get("chip_squad"):
         private["chip_squad"] = champion["chip_squad"]
         public["steps"]["champion"] = {k: v for k, v in champion.items() if k != "chip_squad"}
+    policy = public["steps"].get("transfer_policy", {})
+    if policy.get("scenarios"):
+        private["transfer_policy"] = policy
+        from .transfer_policy import public_comparison
+
+        public["steps"]["transfer_policy"] = public_comparison(policy)
     if brief.get("news_recovery"):
         private["news_recovery"] = brief["news_recovery"]
         public["news_recovery"] = {"status": brief["news_recovery"]["status"]}

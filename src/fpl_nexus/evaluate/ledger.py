@@ -29,7 +29,6 @@ from statistics import mean
 
 from scipy.stats import spearmanr
 
-from fpl_nexus.advisor.gameweeks import COMPLETED
 from fpl_nexus.advisor.model import availability_risk, weekly_availability
 from fpl_nexus.evaluate import forecast_runs
 
@@ -375,7 +374,7 @@ def score_gameweek(conn, season: str, gameweek: int, lead: int = 0) -> dict:
     deadlines earlier (0 = the forecast for that very deadline)."""
     deadline_gw = gameweek - lead
     finished = conn.execute(
-        f"select {COMPLETED} from gameweeks g where g.season = %s and g.id = %s",
+        "select g.finished from gameweeks g where g.season = %s and g.id = %s",
         (season, gameweek),
     ).fetchone()
     players, names = {}, {}

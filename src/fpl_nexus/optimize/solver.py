@@ -178,7 +178,7 @@ def chip_weeks(problem: Problem, pinned: dict[str, int] | None = None, auto: boo
 def solve(problem: Problem, mode: Mode = MODES["balanced"], *, max_hits: int = 0, tilt: float = 0.0,
           freeze: bool = False, pinned: dict[str, int] | None = None, auto_chips: bool = True,
           exclude: list[frozenset] = (), name: str | None = None,
-          time_limit: float = TIME_LIMIT) -> Plan | None:
+          time_limit: float = TIME_LIMIT, first_squad: set[int] | None = None) -> Plan | None:
     """Best plan for `mode`; `freeze` makes no moves and plays only pinned chips (the baseline).
 
     `tilt` lowers each player's value by tilt x ownership share for choosing
@@ -196,6 +196,12 @@ def solve(problem: Problem, mode: Mode = MODES["balanced"], *, max_hits: int = 0
 
     prog = _Program()
     X = prog.grid((n, T))                                            # in the squad after the week's moves
+    if first_squad is not None:
+        if len(first_squad) != 15 or not first_squad <= set(problem.player_id):
+            raise ValueError("The fixed first permanent squad must contain 15 players from the pool.")
+        for j, pid in enumerate(problem.player_id):
+            keep = int(pid in first_squad)
+            prog.add([(X[j, 0], 1)], keep, keep)
     B = prog.grid((n, T), 0.0 if freeze else (~problem.owned).astype(float)[:, None])   # bought
     D = prog.grid((n, T), 0.0 if freeze else 1.0)                    # sold
     S, C = prog.grid((n, T)), prog.grid((n, T))                      # starter, captain

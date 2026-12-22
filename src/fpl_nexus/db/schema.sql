@@ -1133,6 +1133,19 @@ BEGIN
     END LOOP;
 END $$;
 
+CREATE TABLE IF NOT EXISTS web_transfer_previews (
+    season TEXT NOT NULL,
+    gameweek INT NOT NULL,
+    deadline TIMESTAMPTZ NOT NULL,
+    generated_at TIMESTAMPTZ NOT NULL,
+    comparison JSONB NOT NULL,
+    PRIMARY KEY (season, gameweek)
+);
+ALTER TABLE web_transfer_previews ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS public_read ON web_transfer_previews;
+CREATE POLICY public_read ON web_transfer_previews FOR SELECT TO anon USING (true);
+GRANT SELECT ON web_transfer_previews TO anon;
+
 -- Public football data is readable by signed-in sessions too (10 December 2026).
 -- A Supabase session runs as `authenticated`, not `anon`, so the anon-only
 -- public_read policies above returned nothing to the signed-in owner. This

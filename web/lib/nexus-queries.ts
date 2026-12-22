@@ -263,6 +263,8 @@ interface BriefOption {
 }
 
 export interface ChampionStep extends BriefStep {
+  model_pick?: BriefOption;
+  decision_reason?: string | null;
   action?: string;
   moves?: BriefMove[];
   horizon?: number;
@@ -322,6 +324,29 @@ export async function getLatestBrief(sb: SupabaseClient, season: string): Promis
     championModel: latest.champion_model,
     history: (history ?? []).map((row) => ({ generatedAt: row.generated_at, status: row.status, headline: row.headline })),
   };
+}
+
+type Scenario = { free_hit: number | null; policy: "roll" | "transfer"; expected_net: number; solver_status: string };
+type Comparison = {
+  rows: Scenario[]; moves: string; horizon: number; confirmed: boolean; free_transfers: number;
+  missing: unknown[]; summary: string;
+};
+
+export async function getTransferOutlook(sb: SupabaseClient, season: string, brief?: Brief) {
+  const now = Date.now();
+  const { data: open } = await sb.from("gameweeks").select("id, deadline_time").eq("season", season)
+    .gt("deadline_time", new Date(now).toISOString()).order("deadline_time").limit(1).maybeSingle();
+  if (!open) return null;
+  const { data } = await sb.from("web_transfer_previews").select("comparison, deadline, generated_at")
+    .eq("season", season).eq("gameweek", open.id).maybeSingle();
+  const preview = data && briefForDeadline(data, open.deadline_time, now) ? data : null;
+  const reviewed = brief?.steps.transfer_policy as Comparison | undefined;
+  const useBrief = brief && reviewed?.rows?.length && brief.status !== "blocked" &&
+    briefForDeadline(brief, open.deadline_time, now) &&
+    (!preview || currentBrief(brief, open.deadline_time, now) || Date.parse(brief.generated_at) >= Date.parse(preview.generated_at));
+  const comparison: Comparison | undefined = useBrief ? reviewed : preview?.comparison;
+  const stamp = useBrief ? brief : preview;
+  return { open, comparison, stamp, useBrief, stale: stamp ? !currentBrief(stamp, open.deadline_time, now) : true };
 }
 
 // --- Start chances -----------------------------------------------------------------------------------------
@@ -751,6 +776,7 @@ export interface DecisionScore {
   details: BriefResult & {
     reason?: string;
     final?: boolean;
+    transfer_policy?: { confirmed: boolean; paths: Record<string, { first_week: number | null; four_weeks: number | null }> };
     revisions?: Array<{ generated_at: string; status: string }>;
     last_technically_valid?: { generated_at: string; score: BriefResult } | null;
     actual_lineup?: {

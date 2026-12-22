@@ -104,6 +104,9 @@ def test_reviewed_hold_keeps_the_model_transfer_as_an_alternative():
     ctx = context()
     chosen = brief.champion(ctx, incoming(), hold_reason="The projected gain is small.")
     assert chosen["action"] == "roll" and not chosen["moves"]
+    assert chosen["model_pick"]["moves"][0]["in_id"] == 60
+    assert chosen["decision_reason"] == "The projected gain is small."
+    assert "+0.50 in GW15, +2.00 over 4 weeks" in chosen["summary"]
     assert chosen["free_transfers_after"] == 1
     assert chosen["alternatives"][0]["moves"][0]["in_id"] == 60
     assert brief.verify(ctx, chosen, NOW)["status"] == "ok"
