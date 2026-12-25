@@ -25,7 +25,12 @@ from .model import (
     week_score,
 )
 from .news import apply_news, validate_news
-from .optimizer import DIFFERENTIAL_TILT, ranked_transfers, squad_plans
+from .optimizer import (
+    DIFFERENTIAL_TILT,
+    doubtful_targets,
+    ranked_transfers,
+    squad_plans,
+)
 from .rules import (
     CHIPS,
     POSITIONS,
@@ -802,6 +807,11 @@ def build_context(
         free_hit_available="freehit" in chips_now and not (state or {}).get("active_chip")
         and bool(transfers is not None and transfers.get("made") == 0),
     )
+    # A fitness flag blocks a purchase; show the strongest blocked ones, so late team news can settle them.
+    decision["doubtful_targets"] = doubtful_targets(
+        squad, players, list(range(target, target + min(4, 39 - target))), bank,
+        frozenset(p["team_id"] for p in players if p.get("team") in avoid_clubs),
+    ) if transfers and transfers["remaining"] and not (state or {}).get("active_chip") else []
     selected_ids = {option["in_id"] for option in decision["transfer_options"]}
     for position, pool in candidates.items():
         candidates[position] = [p for index, p in enumerate(pool) if index < 12 or p["player_id"] in selected_ids]

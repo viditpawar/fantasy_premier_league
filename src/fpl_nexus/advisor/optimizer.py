@@ -25,7 +25,7 @@ from .model import (
     reliable_minutes,
     week_score,
 )
-from .rules import available
+from .rules import available, legal_swap
 
 SQUAD_SHAPE = {"GKP": 2, "DEF": 5, "MID": 5, "FWD": 3}
 START_LIMITS = {"GKP": (1, 1), "DEF": (3, 5), "MID": (2, 5), "FWD": (1, 3)}
@@ -65,6 +65,51 @@ def buyable(player: dict, target: int) -> bool:
         and (profile.get("recent_minutes") or 0) >= 60
         and (player.get("evidence") or {}).get("supported", True)
     )
+
+
+def doubtful_targets(squad: list[dict], players: list[dict], weeks: list[int], bank: int | None,
+                     avoid_clubs: frozenset[int] = frozenset(), limit: int = 5) -> list[dict]:
+    """Single moves for players whom only a 50-99% fitness flag keeps out of the search.
+
+    `gain_if_fit` clears the coming week's flag; `gain_with_flag` keeps its
+    discount. These are prompts to check late team news, never recommendations.
+    """
+    if bank is None:
+        return []
+    owned = {p["player_id"] for p in squad}
+
+    def total(group):
+        by_id = {p["player_id"]: p for p in group}
+        lines = [best_lineup(group, gw) for gw in weeks]
+        return sum(line["score"] + armband(by_id, line, gw) for line, gw in zip(lines, weeks))
+
+    base, found = None, []
+    for player in players:
+        chance = player.get("chance_of_playing_next_round")
+        profile = player.get("performance") or {}
+        if (player["player_id"] in owned or player["team_id"] in avoid_clubs or player.get("news_override")
+                or player.get("status") != "d" or chance is None or not 50 <= chance < 100
+                or "predicted_points" not in profile):
+            continue
+        points = dict(profile["predicted_points"])
+        points[weeks[0]] = points.get(weeks[0], 0.0) * 100 / chance
+        fit = {**player, "status": "a", "chance_of_playing_next_round": 100,
+               "performance": {**profile, "predicted_points": points}}
+        if not buyable(fit, weeks[0]):
+            continue
+        base = total(squad) if base is None else base
+        best = None
+        for out in squad:
+            if legal_swap(squad, out, fit, bank):
+                gain = total([fit if p is out else p for p in squad]) - base
+                if best is None or gain > best[0]:
+                    best = gain, out
+        if best and best[0] >= MIN_GAIN:
+            gain, out = best
+            found.append({"player_in": player["player"], "in_id": player["player_id"], "player_out": out["player"],
+                          "out_id": out["player_id"], "chance": chance, "gain_if_fit": round(gain, 3),
+                          "gain_with_flag": round(total([player if p is out else p for p in squad]) - base, 3)})
+    return sorted(found, key=lambda row: -row["gain_if_fit"])[:limit]
 
 
 def candidate_pool(
@@ -324,7 +369,12 @@ def ranked_transfers(decision: dict) -> list[dict]:
             continue
         (variants if option["transfers"] in seen else ranked).append(option)
         seen.add(option["transfers"])
-    return ranked + variants[:max(0, PLAN_ALTERNATIVES + 1 - len(ranked))]
+    ranked += variants[:max(0, PLAN_ALTERNATIVES + 1 - len(ranked))]
+    # A near-tie settled by the other models (agents/brief.py `agreed_moves`).
+    agreed = decision.get("agreed_moves")
+    if agreed:
+        ranked.sort(key=lambda o: {(m["out_id"], m["in_id"]) for m in o["moves"]} != set(agreed))
+    return ranked
 
 
 def squad_plans(

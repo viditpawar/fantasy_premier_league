@@ -293,6 +293,7 @@ def champion(context: dict, players: dict[int, dict], *, hold_reason: str | None
         alternatives=[stored_option(o, players, known) for o in pick["alternatives"]],
         roll=None if pick.get("roll") is None else stored_option(pick["roll"], players, known),
         squad=squad, lineup=lineup,
+        doubtful_targets=decision.get("doubtful_targets", []),
     )
 
 
@@ -502,6 +503,56 @@ def decisions(conn, state: dict | None, context: dict, context_players: list[dic
                    "and captain.")
     status = "warn" if differ else "error" if len(done) < len(rows) else "ok"
     return step(status, summary, decisions=rows, champion_moves=_words(base["moves"]))
+
+
+def agreed_moves(conn, state: dict | None, context: dict, context_players: list[dict], now: datetime,
+                 sources: tuple[str, ...] = DECISION_SOURCES) -> dict | None:
+    """Settle a near-tie between eligible transfers with the shadow models.
+
+    The champion still decides which moves are eligible and how many to make.
+    Only when every challenger expects its first choice to lose points, and
+    every challenger expects a gain from another eligible move of the same size
+    inside the champion's own tie margin, does that move go first. A missing
+    challenger, or any split between them, changes nothing.
+    """
+    from fpl_nexus.advisor.context import build_context
+    from fpl_nexus.advisor.model import TRANSFER_TIE_MARGIN
+    from fpl_nexus.advisor.optimizer import ranked_transfers
+
+    ranked = ranked_transfers(context["decision"])
+    if len(ranked) < 2 or context.get("active_chip"):
+        return None
+    top = ranked[0]
+    close = [o for o in ranked[1:] if o["transfers"] == top["transfers"]
+             and o["horizon_gain"] >= top["horizon_gain"] - TRANSFER_TIE_MARGIN]
+    if not close:
+        return None
+    views = []
+    for source in sources:
+        forecasts = ledger_forecasts(conn, context["season"], context["for_gameweek"], source)
+        if not forecasts:
+            return None
+        their_players: list[dict] = []
+        theirs = build_context(conn, state, now=now, forecasts=forecasts, forecast_source=source,
+                               players_out=their_players)
+        views.append((theirs, their_players))
+
+    def gains(option):
+        values = [value_moves(theirs, their_players, option["moves"]) for theirs, their_players in views]
+        return None if any(v is None for v in values) else [v["horizon_gain"] for v in values]
+
+    against = gains(top)
+    if against is None or max(against) >= 0:
+        return None
+    backed = [(o, g) for o in close if (g := gains(o)) is not None and min(g) > 0]
+    if not backed:
+        return None
+    best, support = max(backed, key=lambda pair: pair[0]["horizon_gain"])
+    named = lambda values: ", ".join(f"{s} {v:+.2f}" for s, v in zip(sources, values))
+    return {"moves": [(m["out_id"], m["in_id"]) for m in best["moves"]],
+            "note": f"Near-tie: {_words(top['moves'])} projects {top['horizon_gain'] - best['horizon_gain']:.2f} more, but "
+                    f"the other models expect it to lose points ({named(against)}). They back "
+                    f"{_words(best['moves'])} ({named(support)})."}
 
 
 def _gain(value: dict | None) -> str:
@@ -834,8 +885,19 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     def select(ctx, player_rows):
         return champion(ctx, player_rows, hold_reason=hold_reason) if hold_reason else champion(ctx, player_rows)
 
+    tie = None
+    if not hold_reason:
+        try:
+            tie = agreed_moves(conn, state, context, context_players, now)
+        except Exception as exc:  # noqa: BLE001 - without the tie-break the champion's own order stands
+            conn.rollback()
+            log(f"  [tie-break] skipped: {type(exc).__name__}: {exc}")
+    if tie:
+        context["decision"]["agreed_moves"] = tie["moves"]
     run("champion", select, context, players)
     chosen = steps["champion"]
+    if tie and _move_key(chosen.get("moves", [])) == frozenset(tie["moves"]):
+        chosen["tie_break"] = tie["note"]
     if chosen["status"] == "error":
         brief["headline"] = "No recommendation: " + chosen["summary"]
         return brief
@@ -894,6 +956,12 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     if policy.get("scenarios"):
         brief["headline"] += " Four-week planning comparison. " + policy["summary"]
     brief["to_check"] = [f"{name}: {steps[name]['summary']}" for name in flags if name != "champion"]
+    brief["to_check"] += [
+        f"fitness flag: {t['player_in']} ({t['chance']}%) for {t['player_out']} is blocked by the flag. If passed fit it "
+        f"projects {t['gain_if_fit']:+.2f} over the horizon ({t['gain_with_flag']:+.2f} with the flag)."
+        for t in chosen.get("doubtful_targets", [])]
+    if chosen.get("tie_break"):
+        brief["to_check"].insert(0, chosen["tie_break"])
     return brief
 
 

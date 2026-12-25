@@ -53,6 +53,9 @@ MIN_CURRENT_WEEKS = 6
 MIN_CURRENT_LIFT = 0.0
 MAX_STALE_GAMEWEEKS = 2
 MAX_PREDICTION_AGE_HOURS = 24
+# Refresh well before predictions expire: scheduled runs start hours late, so a
+# run that skips at 23 hours can leave the advisor without a model for half a day.
+REFRESH_AGE_HOURS = 12
 # Conservative defaults. select_config compares a fixed, small candidate set
 # on an earlier validation season; test/current results never select settings.
 PARAMS = {
@@ -628,7 +631,7 @@ def published_is_current(conn) -> tuple[bool, str]:
         return False, f"published from GW{from_gameweek}, next deadline is GW{target}"
     if not passed or not schedule_is_current(conn, season, target):
         return False, "published gate or forecast schedule needs refreshing"
-    if (datetime.now(UTC) - generated_at).total_seconds() > MAX_PREDICTION_AGE_HOURS * 3600:
+    if (datetime.now(UTC) - generated_at).total_seconds() > REFRESH_AGE_HOURS * 3600:
         return False, "predictions need their daily fixture refresh"
     return True, f"already trained through GW{latest} and published from GW{target}"
 

@@ -141,3 +141,15 @@ Report paired net points and gameweek-resampled 95% intervals. B?A, D?C and F?E 
 For squad-changing chips, the next-gameweek bank and free transfers are part of the counterfactual. Free Hit restores the pre-window squad and bank. Saved free transfers reset under pre-2024?25 rules and carry through the chip from 2024?25 onward. The subsequent comparison scores precommitted lineups with no further moves. [Pre-2024?25 Free Hit rules](https://www.premierleague.com/en/news/1095382) ? [2024?25 rule change](https://www.premierleague.com/en/news/4058895)
 
 The fit may consume provisionally completed fixtures. Its current-season deployment evaluation and prospective comparisons use finalized gameweeks. Each new fit records whether its latest week was final and a signature of that week's player identities, points and minutes. A revised signature or a change to final status triggers the next scheduled refresh even if the gameweek number is unchanged.
+
+#### Bagged boosting and extra trees (25 December 2026)
+
+Six candidates were compared on 2023-24 and 2024-25 only: the champion's settings, a committee of its five candidate settings, five column-sampled boosting fits averaged, a two-stage 60-minute model, extra trees, and the average of the bagged fits and extra trees. The last had the lowest error on regular players and was tested once on 2025-26 and on this season's first 16 gameweeks, refitted each week. 2025-26 has served as a test season before.
+
+| Test | Regular-player RMSE, champion → blend | Top five per position, champion → blend |
+| --- | --- | --- |
+| 2025-26 | 3.1017 → 3.0951 | 4.354 → 4.358 |
+| 2026-27, GW1-16 | 3.1581 → 3.1511 | 4.497 → 4.372 |
+| Pooled difference (95%) | squared error −0.042 (−0.067 to −0.018) | −0.034 (−0.153 to +0.081) |
+
+The rule, fixed before any result, needed lower error and a top five that did not fall. Error passed; the top five did not. **Rejected: the champion is unchanged.**

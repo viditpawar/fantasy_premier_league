@@ -134,3 +134,9 @@ The net totals include the XI, armband and chips using current prices and expect
 
 
 The website shows the current deadline's transfer comparison on the overview, transfers and decision pages. The training workflow refreshes a separate conditional preview from locked public FPL picks after the champion stage. It reconstructs selling prices and banked transfers, restores the permanent squad after a Free Hit, and assumes no unpublished moves. Only scenario totals and their assumptions are written to `web_transfer_previews`. Automatic previews do not enter the decision ledger. Pages check the deadline and snapshot age, and refresh every five minutes while open.
+
+## Targets blocked by a fitness flag
+
+A player with any fitness flag is never bought. Players flagged at 50-99% who would otherwise clear the transfer bar are listed under the checks, with the gain if passed fit and the gain with the flag's discount. They are prompts to read late team news, not recommendations. The discount itself is unchanged: in GW15-16, five of the ten relevant players flagged at 75% played, too few cases to retune it and no sign that it is too harsh.
+
+Champion predictions are refreshed once they are 12 hours old and expire at 24, because scheduled runs can start many hours late.
