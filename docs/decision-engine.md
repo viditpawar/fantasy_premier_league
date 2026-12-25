@@ -140,3 +140,7 @@ The website shows the current deadline's transfer comparison on the overview, tr
 A player with any fitness flag is never bought. Players flagged at 50-99% who would otherwise clear the transfer bar are listed under the checks, with the gain if passed fit and the gain with the flag's discount. They are prompts to read late team news, not recommendations. The discount itself is unchanged: in GW15-16, five of the ten relevant players flagged at 75% played, too few cases to retune it and no sign that it is too harsh.
 
 Champion predictions are refreshed once they are 12 hours old and expire at 24, because scheduled runs can start many hours late.
+
+## Near-ties between transfers
+
+The challengers are not promoted and cannot make a move eligible. They may only settle a near-tie. When Nexus and the ensemble both expect the first choice to lose points over the horizon, and both expect a gain from another eligible move with the same number of transfers inside the champion's 1.5-point tie margin, that move goes first and the brief says why. Any split, or a missing forecast, leaves the champion's order unchanged. This rule has not been backtested; the decision ledger keeps both options so it can be scored.
