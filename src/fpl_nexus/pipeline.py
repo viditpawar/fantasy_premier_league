@@ -44,6 +44,7 @@ from importlib import resources
 ERROR_TAIL = 1500
 LOCK_OWNER = (1302614092, 1)
 LOCK_STAGE = (1302614092, 2)
+LOCK_POLL_SECONDS = 20
 
 
 @dataclass(frozen=True)
@@ -414,6 +415,21 @@ def run(conn_factory, pipeline: str, stages: list[Stage], *, season: str, trigge
         return run_locked(conn_factory, guard, pipeline, stages, season, trigger, runner, log)
 
 
+def run_when_free(attempt, wait_minutes: float, *, sleep=time.sleep, clock=time.monotonic, log=print) -> dict:
+    """Call `attempt` until it is not refused, for up to `wait_minutes`; the last refusal is returned.
+
+    Each attempt opens its own connections, so a waiting run holds no transaction.
+    """
+    limit = clock() + wait_minutes * 60
+    result = attempt()
+    if result["status"] == "refused" and clock() < limit:
+        log(f"Waiting up to {wait_minutes:g} minutes: {result['reason']}.")
+    while result["status"] == "refused" and (left := limit - clock()) > 0:
+        sleep(min(LOCK_POLL_SECONDS, left))
+        result = attempt()
+    return result
+
+
 def run_locked(conn_factory, guard, pipeline: str, stages: list[Stage], season: str, trigger: str, runner, log) -> dict:
     now = datetime.now(UTC)
     run_id = uuid.uuid4().hex[:16]
@@ -503,6 +519,8 @@ def main() -> None:
     visibility.add_argument("--private", dest="deadline_mode", action="store_const", const="private_deadline",
                             help="deadline: render locally and keep the brief private")
     go.add_argument("--quick", action="store_true", help="deadline: skip challenger forecasts and extra analyses")
+    go.add_argument("--wait-minutes", type=float, default=0,
+                    help="wait this long for another pipeline to finish before refusing (default: refuse at once)")
     sub.add_parser("show", help="the latest runs and their stages")
     args = parser.parse_args()
     if args.command == "run" and (args.deadline_mode or args.quick) and args.pipeline != "deadline":
@@ -547,7 +565,8 @@ def main() -> None:
         trigger = f"github {os.environ['GITHUB_RUN_ID']} attempt {os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
     started = time.time()
     mode = args.deadline_mode or args.pipeline
-    result = run(get_connection, mode, stages, season=season, trigger=trigger)
+    result = run_when_free(lambda: run(get_connection, mode, stages, season=season, trigger=trigger),
+                           args.wait_minutes)
     if result["status"] == "refused":
         print(f"Refused: {result['reason']}")
         sys.exit(2)

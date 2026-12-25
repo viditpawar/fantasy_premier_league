@@ -17,6 +17,8 @@ jobs:
       - name: Build ingest image
         run: docker build -t fpl-ingest .
 
+      # A retrain or deadline run may hold the warehouse lock: wait for it. The
+      # job still fails if the lock is not free in time, or if the ingest fails.
       - name: Run ingest
         run: |
           docker run --rm \
@@ -26,4 +28,4 @@ jobs:
             -e GITHUB_RUN_ATTEMPT="${{ github.run_attempt }}" \
             -e GITHUB_ACTIONS=true \
             -e GITHUB_SHA="${{ github.sha }}" \
-            fpl-ingest python -m fpl_nexus.pipeline run ingest
+            fpl-ingest python -m fpl_nexus.pipeline run ingest --wait-minutes 30
