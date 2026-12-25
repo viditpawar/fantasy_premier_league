@@ -1,8 +1,10 @@
 import { TransferOutlook } from "@/components/TransferOutlook";
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
-import { getDecisionScores, getLatestBrief, type BriefPlayer, type BriefStep, type ChampionStep } from "@/lib/nexus-queries";
+import { getDecisionScores, getLatestBrief, getXiOutlook, type BriefPlayer, type BriefStep, type ChampionStep } from "@/lib/nexus-queries";
 import { BriefGains, LineupNotes, TransferOptions } from "@/components/BriefComparison";
+import { CaptainComparison } from "@/components/CaptainComparison";
+import { XiRisk } from "@/components/XiRisk";
 import { DecisionLedger } from "@/components/DecisionLedger";
 import { STEP_LABELS, SOURCE_LABELS, emphasisParts, points, stepTone, type LedgerSource } from "@/lib/nexus";
 import { NexusHeader, formatWhen } from "@/components/NexusHeader";
@@ -11,7 +13,7 @@ import { money } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Gameweek decision" };
 
-const ORDER = ["freshness", "champion", "challengers", "decisions", "market", "news", "minutes", "verify"];
+const ORDER = ["freshness", "champion", "challengers", "decisions", "captaincy", "market", "news", "minutes", "verify"];
 const WHAT_IF_ORDER = ["misses_week", "out_long", "rotation"] as const;
 const WHAT_IF_LABELS: Record<(typeof WHAT_IF_ORDER)[number], string> = { misses_week: "Misses the week", out_long: "Out long-term", rotation: "Rotation risk" };
 interface WhatIfRow { player: string; scenario: string; loss?: number; changes?: string[] }
@@ -85,6 +87,9 @@ export default async function DecisionPage() {
     </main>;
   }
 
+  const outlook = await getXiOutlook(sb, season, brief.gameweek,
+    (champ.starters ?? []).flatMap((p) => p.player_code == null ? [] : [p.player_code])).catch(() => []);
+
   return <main className="page-container animate-fade-in">
     <NexusHeader
       active="/nexus/decision"
@@ -130,8 +135,11 @@ export default async function DecisionPage() {
       </div>
     </section>
 
+    <CaptainComparison step={brief.steps.captaincy} gameweek={brief.gameweek} />
     <TransferOutlook brief={brief} />
     <TransferOptions champion={champ} gameweek={brief.gameweek} />
+
+    <XiRisk starters={champ.starters ?? []} outlook={outlook} captain={champ.captain?.player_code} gameweek={brief.gameweek} />
 
     {strategy.length > 0 && <section className="nx-section">
       <div className="nx-section-head"><div><h2>Squad outlook</h2><p>Published points estimates with the current fixture schedule and no further moves.</p></div></div>

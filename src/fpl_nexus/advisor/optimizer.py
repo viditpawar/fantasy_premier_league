@@ -211,7 +211,8 @@ def solve_squad(
         for i, player in enumerate(players):
             if player.get("preferred_captain") and reliable_minutes(player, weeks[w]):
                 close = [(armband + j, 1) for j in range(n) if j != i
-                         and forecasts[j, w] <= forecasts[i, w] + CAPTAIN_DIFFERENTIAL_MARGIN]
+                         and forecasts[j, w] <= forecasts[i, w]
+                         + player.get("captain_margin", CAPTAIN_DIFFERENTIAL_MARGIN)]
                 add([(base + i, 1), *close], 0, 1)
 
     matrix = coo_matrix((vals, (rows, cols)), shape=(len(lower), size)).tocsr()

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getPlayers } from "./queries";
 import type { PlayerSeasonRow } from "./types";
-import { afterAvailability, briefForDeadline, combineClaims, currentBrief, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
+import { afterAvailability, briefForDeadline, combineClaims, currentBrief, type CaptaincyStep, type LedgerSource, type NewsClaim, type NewsVerdict, type OutlookRow, type ScoredPrediction } from "./nexus";
 
 /** Supabase returns NUMERIC columns as numbers or strings depending on size; read both. */
 const num = (value: unknown): number | null => (value == null || value === "" ? null : Number(value));
@@ -231,6 +231,19 @@ export async function getNexusTopPicks(sb: SupabaseClient, season: string, limit
   };
 }
 
+export interface XiOutlook { playerCode: number; mean: number; p10: number; p90: number; blank: number; haul: number; fixture: string | null }
+
+/** Simulated ranges for a brief's starters; empty when the simulation is for another gameweek. */
+export async function getXiOutlook(sb: SupabaseClient, season: string, gameweek: number, codes: number[]): Promise<XiOutlook[]> {
+  if (!codes.length) return [];
+  const { data } = await sb.from("nexus_outlook").select("player_code, mean, p10, p90, blank, haul, fixture")
+    .eq("season", season).eq("gameweek", gameweek).in("player_code", codes);
+  return (data ?? []).map((row) => ({
+    playerCode: row.player_code as number, mean: num(row.mean) ?? 0, p10: num(row.p10) ?? 0, p90: num(row.p90) ?? 0,
+    blank: num(row.blank) ?? 0, haul: num(row.haul) ?? 0, fixture: (row.fixture as string) ?? null,
+  }));
+}
+
 // --- Gameweek brief ----------------------------------------------------------------------------------------
 
 export interface BriefPlayer {
@@ -296,7 +309,7 @@ export interface Brief {
   free_transfers_confirmed: boolean | null;
   strategy?: string;
   to_check?: string[];
-  steps: Record<string, BriefStep> & { champion?: ChampionStep };
+  steps: Record<string, BriefStep> & { champion?: ChampionStep; captaincy?: BriefStep & CaptaincyStep };
   critique?: { model: string; text: string } | null;
   debate?: { against: { model: string; text: string } | null; for: { model: string; text: string } | null } | null;
 }

@@ -7,6 +7,7 @@ import { compactNumber, money, rankDelta } from "@/lib/format";
 import { getLatestBrief, getNexusTopPicks } from "@/lib/nexus-queries";
 import { NexusMark } from "./Brand";
 import { BriefGains } from "./BriefComparison";
+import { CaptainForecasts, CaptainLegend } from "./CaptainComparison";
 import { SquadView, FieldLines } from "./SquadView";
 import { PerformanceChart } from "./charts/PerformanceChart";
 import { GameweekPrep } from "./GameweekPrep";
@@ -33,6 +34,7 @@ export async function HomeOverview() {
   const ready = brief?.status === "ready" && brief.readiness === "READY";
   const conditional = brief?.status === "check" && brief.readiness === "CHECK FIRST";
   const champion = ready || conditional ? brief?.steps.champion : undefined;
+  const captaincy = champion ? brief?.steps.captaincy : undefined;
   const latest = analytics.rows.at(-1), previous = analytics.rows.at(-2);
   const delta = rankDelta(latest?.overallRank, previous?.overallRank);
   const isLive = !!meta.current && !meta.current.finished && live?.gameweek === meta.current.id;
@@ -85,6 +87,11 @@ export async function HomeOverview() {
         {latestBrief?.stale && <p className="availability-note"><IconClock />Generated {latestBrief.ageHours} hours ago. Refresh before acting.</p>}
         {!!brief.to_check?.length && <p className="availability-note"><IconShield />{brief.to_check.length} item{brief.to_check.length === 1 ? "" : "s"} to check before acting.</p>}
         <Link href="/nexus/decision" className="text-link mt-5">Full advice, alternatives and checks <IconArrowRight /></Link>
+        {captaincy?.players && captaincy.players.length > 1 && <div className="nx-home-captain">
+          <div className="nx-panel-head"><h3>Captain check</h3><CaptainLegend players={captaincy.players} /></div>
+          <CaptainForecasts players={captaincy.players} />
+          <Link href="/nexus/decision#captain" className="text-link mt-4">Compare the captains <IconArrowRight /></Link>
+        </div>}
       </section>
       : <section className="card next-move-card"><div className="flex items-center justify-between"><span className="section-label">THE NEXT MOVE</span><span className="workspace-badge"><IconSparkles />ADVISOR</span></div><h2>{transfer ? "An option worth considering." : suggestion?.isCurrent ? "Patience is a decision, too." : "A considered second opinion."}</h2><p className="workspace-copy">{suggestion?.reviewNote || (suggestion?.isCurrent ? suggestion.summary : null) || "Bring your current squad, budget and fixture run together before deciding on a transfer."}</p>{transfer && <div className="transfer-mini"><div><small>Out</small><strong>{transfer.player_out}</strong></div><IconSwap className="h-4 w-4 text-fg-muted" /><div><small>In</small><strong className="text-accent">{transfer.player_in}</strong></div></div>}{flags.length > 0 && <p className="availability-note"><IconShield />{flags.length} player{flags.length === 1 ? " needs" : "s need"} a team-news check.</p>}<Link href="/transfers" className="text-link mt-5">Review your saved advice <IconArrowRight /></Link></section>}
       <section className="card fixture-preview"><div className="panel-heading"><div><span className="section-label">ON THE HORIZON</span><h2 className="mt-2">Your next opponents</h2></div><Link href="/fixtures" aria-label="Open fixture ticker" className="icon-button"><IconArrowRight /></Link></div><div className="fixture-preview-list">{ownedClubs.map(p => { const fixtures = p.upcomingFixtures.filter(f => f.gameweek === target); return <Link key={p.teamId} href={`/fixtures?team=${p.teamId}`}><span className="fixture-club"><PlayerKit code={p.teamCode} className="h-8 w-8" /><strong>{p.team}</strong></span><span>{fixtures.length ? fixtures.map(f => `${f.opponent} (${f.wasHome ? "H" : "A"})`).join(" / ") : "No assigned match"}</span><IconArrowRight className="h-3 w-3" /></Link>; })}</div></section>

@@ -723,6 +723,27 @@ h1, h2, h3, .large-title, .metric-value, .overview-title, .brand-name, .hero-sta
 .nx-kpi small { display: block; margin-top: 6px; font-size: 11px; line-height: 1.6; color: var(--fg-muted); }
 .nx-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: var(--fg-muted); }
 .nx-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.nx-grid-even { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.nx-panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 14px; }
+.nx-panel-head h3 { font-size: 14px; font-weight: 700; color: var(--fg); }
+.nx-dots { display: grid; gap: 14px; }
+.nx-dots-row { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto; align-items: center; gap: 14px; font-size: 12px; color: var(--fg-muted); }
+.nx-dots-track { position: relative; height: 14px; }
+.nx-dots-track::before { content: ""; position: absolute; left: 0; right: 0; top: 6px; height: 2px; background: var(--grid); }
+.nx-dots-link { position: absolute; top: 6px; height: 2px; background: var(--fg-subtle); }
+.nx-dots-mark { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface-1); }
+.nx-dots-values { display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+.nx-dots-values > span { display: inline-flex; align-items: center; gap: 5px; min-width: 34px; }
+.nx-dots-values i { width: 7px; height: 7px; border-radius: 50%; }
+.nx-dots-values b { font-weight: 500; color: var(--fg-muted); } .nx-dots-values b[data-best="true"] { font-weight: 800; color: var(--fg); }
+.nx-range-tight { min-width: 130px; }
+.nx-exposure { display: grid; gap: 16px; list-style: none; padding: 0; margin: 0; }
+.nx-exposure div { display: flex; justify-content: space-between; font-size: 13px; color: var(--fg); margin-bottom: 7px; font-variant-numeric: tabular-nums; }
+.nx-exposure .nx-bar { background: transparent; }
+.nx-exposure small { display: block; margin-top: 6px; font-size: 11px; color: var(--fg-muted); }
+.nx-home-captain { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
+.nx-home-captain .nx-dots-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+.nx-home-captain .nx-dots-track { grid-column: 1 / -1; grid-row: 2; }
 .nx-home-band { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 18px; padding: 18px 22px; margin-bottom: 26px; border-radius: 18px; background: var(--hero-bg); color: var(--hero-fg); position: relative; overflow: hidden; }
 .nx-home-band::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--nx-spectrum); }
 .nx-home-band svg.nx-band-mark { width: 44px; height: 44px; }
@@ -732,6 +753,8 @@ h1, h2, h3, .large-title, .metric-value, .overview-title, .brand-name, .hero-sta
 .nx-home-picks a { display: inline-flex; align-items: baseline; gap: 6px; padding: 8px 12px; border-radius: 999px; background: var(--hero-glass); border: 1px solid var(--hero-line); font-size: 11px; color: var(--hero-fg); }
 .nx-home-picks a b { font-family: var(--font-display), sans-serif; color: var(--nx-volt); font-size: 13px; }
 .nx-home-picks a:hover { border-color: #00ff8566; }
+@media (max-width: 1050px) { .nx-grid-even { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .nx-range-tight { min-width: 112px; gap: 4px; } .nx-dots-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; } .nx-dots-track { grid-column: 1 / -1; grid-row: 2; } }
 @media (max-width: 1050px) { .nx-hero-grid, .nx-grid-2 { grid-template-columns: minmax(0, 1fr); } .nx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .nx-home-band { grid-template-columns: auto minmax(0, 1fr); } .nx-home-picks { grid-column: 1 / -1; justify-content: flex-start; } }
 @media (max-width: 767px) { .nx-hero { padding: 24px 20px; border-radius: 20px; } .nx-hero-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .nx-hero-stat { padding: 10px; } .nx-hero-stat strong { font-size: 20px; } .nx-table th, .nx-table td { padding: 10px 9px; } .nx-hide-sm { display: none; } .nx-match { padding: 14px 12px; gap: 8px; } .nx-score { min-width: 70px; font-size: 16px; } .nx-kpi strong { font-size: 24px; } .app-topbar::after { height: 2px; } }
 

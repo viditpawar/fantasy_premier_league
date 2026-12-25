@@ -156,6 +156,7 @@ def test_clean_sheet_from_the_opponents_rate():
 
 def test_confirmed_absence_reruns_the_champion_and_keeps_the_original_choice(monkeypatch):
     from fpl_nexus.advisor import context as advisor_context
+    from fpl_nexus.agents import captaincy
     from fpl_nexus.news import extract
 
     report = {"player_code": 114, "status": "out", "kind": "injury", "confirmed": True,
@@ -179,6 +180,7 @@ def test_confirmed_absence_reruns_the_champion_and_keeps_the_original_choice(mon
     monkeypatch.setattr(brief, "news", lambda *args: brief.step("ok", "club report", signals=[report]))
     for name in ("freshness", "challengers", "decisions", "market", "minutes"):
         monkeypatch.setattr(brief, name, lambda *args: brief.step("ok", "covered"))
+    monkeypatch.setattr(captaincy, "compare", lambda *args: brief.step("ok", "covered"))
     recovered = brief.build_brief(None, {}, now=NOW, log=lambda *_: None)
     assert recovered["news_recovery"]["status"] == "verified"
     assert recovered["news_recovery"]["original"]["captain"]["player_id"] == 14

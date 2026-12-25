@@ -187,6 +187,7 @@ export const STEP_LABELS: Record<string, string> = {
   champion: "Champion decision",
   challengers: "Challenger models",
   decisions: "Decision by model",
+  captaincy: "Captain check",
   market: "Market vs model",
   news: "Team news",
   minutes: "Start chances",
@@ -337,4 +338,60 @@ export function combineClaims(claims: NewsClaim[]): NewsVerdict | null {
     newerThanOfficial,
     evidence: [...ofStatus, ...ordered.filter((c) => c.status !== status)].slice(0, 5),
   };
+}
+
+// --- Captain check and XI risk ------------------------------------------------------------------------------
+
+export interface CaptainPlayer {
+  player: string;
+  player_code: number;
+  team: string | null;
+  role: "captain" | "vice" | "option";
+  models: Partial<Record<LedgerSource, number>>;
+  range: { mean: number; p10: number; p50: number; p90: number; blank: number; haul: number } | null;
+  fixture: string | null;
+  p_start: number | null;
+  club_goals: number | null;
+  form: Array<{ gameweek: number; points: number }>;
+  season: { matches: number; average: number; returns: number; blanks: number; xgi90: number | null } | null;
+}
+
+export interface CaptaincyStep {
+  status: string;
+  summary: string;
+  note?: string | null;
+  opinion?: string | null;
+  players?: CaptainPlayer[];
+}
+
+/** Both players' points by gameweek; null marks a week without a recorded match. */
+export function captainForm(first: Pick<CaptainPlayer, "form">, second: Pick<CaptainPlayer, "form">) {
+  const a = new Map(first.form.map((row) => [row.gameweek, row.points]));
+  const b = new Map(second.form.map((row) => [row.gameweek, row.points]));
+  return [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => x - y)
+    .map((gameweek) => ({ gameweek, first: a.get(gameweek) ?? null, second: b.get(gameweek) ?? null }));
+}
+
+interface ExposurePlayer { name: string; team: string | null; fixture: string | null; predicted: number | null; captain: boolean }
+
+/** The share of the XI's projected points that rests on each match (home v away), captain counted twice.
+ *  A player with two matches is split evenly between them. */
+export function matchExposure(players: ExposurePlayer[]): Array<{ match: string; share: number; players: string[] }> {
+  const matches = new Map<string, { value: number; players: string[] }>();
+  let total = 0;
+  for (const player of players) {
+    const games = [...(player.fixture ?? "").matchAll(/([A-Z]{3}) \((H|A)\)/g)];
+    if (!games.length || !player.team) continue;
+    const value = Math.max(0, player.predicted ?? 0) * (player.captain ? 2 : 1);
+    total += value;
+    for (const [, opponent, venue] of games) {
+      const match = venue === "H" ? `${player.team} v ${opponent}` : `${opponent} v ${player.team}`;
+      const entry = matches.get(match) ?? { value: 0, players: [] };
+      entry.value += value / games.length;
+      entry.players.push(player.captain ? `${player.name} (C)` : player.name);
+      matches.set(match, entry);
+    }
+  }
+  return [...matches].map(([match, entry]) => ({ match, share: total ? entry.value / total : 0, players: entry.players }))
+    .sort((a, b) => b.share - a.share);
 }

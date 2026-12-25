@@ -222,6 +222,8 @@ def confirmed_state(
             raise ValueError("The preferred captain must be in the confirmed squad.")
         for player in squad:
             player["preferred_captain"] = player["player_id"] == preferred
+            if player["preferred_captain"] and state.get("captain_margin") is not None:
+                player["captain_margin"] = float(state["captain_margin"])
     transfers = state.get("transfers")
     if (
         not isinstance(transfers, dict)

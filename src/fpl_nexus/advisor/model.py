@@ -624,7 +624,8 @@ def captain_order(squad: list[dict], starters: set[int], target: int) -> list[di
     order = reliable if len(reliable) >= 2 else captains
     for p in order:
         if (p.get("preferred_captain") and reliable_minutes(p, target)
-                and week_score(order[0], target) - week_score(p, target) <= CAPTAIN_DIFFERENTIAL_MARGIN):
+                and week_score(order[0], target) - week_score(p, target)
+                <= p.get("captain_margin", CAPTAIN_DIFFERENTIAL_MARGIN)):
             return [p, *(other for other in order if other is not p)]
     return order
 

@@ -4,7 +4,8 @@ How a gameweek recommendation is made, checked and stored. Status: **implemented
 
 ```bash
 python -m fpl_nexus.agents brief --state current-state.json             # print the brief
-python -m fpl_nexus.agents brief --state current-state.json --save      # store it (website: /nexus/decision)
+python -m fpl_nexus.agents brief --state current-state.json --save      # store it as a draft: the website shows no recommendation
+python -m fpl_nexus.pipeline run deadline --state current-state.json   # publish: sets the readiness the website requires
 python -m fpl_nexus.agents brief --state current-state.json --critique  # add a model's critique (opinion only)
 python -m fpl_nexus.agents brief --state current-state.json --sensitivity  # what-ifs for every starter (~3 min)
 python -m fpl_nexus.agents brief --state current-state.json --debate       # a two-sided model debate (opinion only)
@@ -22,6 +23,7 @@ A supervisor (`agents/brief.py`) runs eight steps in order. Each step returns a 
 | champion | The advisor's decision (`advisor.context.build_context`): transfers, XI, bench, captain, vice-captain, chips | **Yes** |
 | challengers | Nexus, the ensemble and FPL's own forecast for the same 15 players, from the ledger | No: flags gaps of 1.5+ points and captain disagreements |
 | decisions | Nexus's and the ensemble's forecasts through the champion's own decision rules: the call each would make, and both calls valued under both forecasts (audit R9) | No: flags a different transfer or captain |
+| captaincy | The captain, the vice-captain and the next best starter side by side: every forecast, the simulated range, start chance, bookmakers' club goals and the season record | No: `warn` when the forecasts do not all rank the captain first |
 | market | Bookmaker odds (deadline-checked) against the match model for each starter's fixture | No: flags gaps of 10+ percentage points |
 | news | Stored news signals (last 4 days) for the squad and incoming players | No: flags out or doubt on a starter or incoming player, and contradictions |
 | minutes | The start model's chances for the 15 players | No: flags starters below 60% |
@@ -37,7 +39,7 @@ The same rules as the advisor, applied without a chat model:
    The evidence check has already removed unsupported buys, and points hits are never proposed. A gain is the best XI plus the captain's second score, summed over the horizon, against keeping the squad: selling the captain loses his armband, and buying a better captain gains one. (Before 6 Dec, single transfers left the armband out while plans counted it, so selling the captain looked about 3.8 points better over four weeks than it was.)
 2. Compare the candidates across transfer counts. Each extra transfer must add more than the existing 1.5-point margin to justify using it. This ranking rule leaves the reported forecast unchanged. The four-week comparison holds both squads fixed and gives no projected value to making later transfers, so the brief shows the gain for the coming gameweek separately.
 3. With no candidate, roll the free transfers.
-4. The XI, bench and captain are the advisor's for the chosen squad. Chips are the advisor's chip advice.
+4. The XI, bench and captain are the advisor's for the chosen squad. A preferred captain set in the state file keeps the armband unless both challengers also rate the rival higher (then the usual 1.0-point margin applies) or the current model puts the rival more than 2.0 points ahead. This is a judgment rule, not a backtested one: in 2023-26 deadline forecasts the current model under-forecast the usual premium captain by about 1.3 points a match, but the samples of close calls are small. Chips are the advisor's chip advice.
 
 ## What verification checks
 

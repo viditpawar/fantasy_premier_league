@@ -34,7 +34,7 @@ from fpl_nexus.advisor.model import (
 from fpl_nexus.advisor.optimizer import ranked_transfers
 from fpl_nexus.advisor.rules import available, validate_lineup, validate_squad
 
-STEPS = ("freshness", "champion", "challengers", "decisions", "market", "news", "minutes", "verify")
+STEPS = ("freshness", "champion", "challengers", "decisions", "captaincy", "market", "news", "minutes", "verify")
 SENSITIVITY_SCENARIOS = ("misses_week", "out_long", "rotation")
 CHALLENGERS = ("nexus", "ensemble", "fpl-ep")
 # FPL's own forecast covers one gameweek, too short for the four-week decision, so only these make whole decisions.
@@ -555,6 +555,28 @@ def agreed_moves(conn, state: dict | None, context: dict, context_players: list[
                     f"{_words(best['moves'])} ({named(support)})."}
 
 
+def captain_margin(conn, context: dict) -> tuple[float | None, str | None]:
+    """A wider margin for the preferred captain when the other models do not back his rival."""
+    from .captaincy import forecasts, held_margin
+
+    pick = choose(context["decision"])
+    by_id = {p["player_id"]: p for p in context["squad"]}
+    preferred = next((p for p in context["squad"] if p.get("preferred_captain")), None)
+    order = [by_id[i] for i in pick["captain_candidates"] if i in by_id]
+    if preferred is None or not order or order[0] is preferred or preferred not in order:
+        return None, None
+    rival, target = order[0], context["for_gameweek"]
+    known = forecasts(conn, context["season"], target, [preferred["player_code"], rival["player_code"]])
+    margin = held_margin(known, preferred["player_code"], rival["player_code"])
+    gap = week_score(rival, target) - week_score(preferred, target)
+    if margin is None or gap > margin:
+        return None, (f"{rival['player']} takes the armband from {preferred['player']}: "
+                      f"{gap:.2f} higher in the current model"
+                      + (", and higher in both challengers." if margin is None else "."))
+    return margin, (f"The current model rates {rival['player']} {gap:.2f} higher, but the challengers do not both agree. "
+                    f"{preferred['player']}, your usual captain, keeps the armband.")
+
+
 def _gain(value: dict | None) -> str:
     return "?" if value is None else f"{value['horizon_gain']:+.2f}"
 
@@ -885,6 +907,17 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
     def select(ctx, player_rows):
         return champion(ctx, player_rows, hold_reason=hold_reason) if hold_reason else champion(ctx, player_rows)
 
+    captain_note = None
+    try:
+        margin, captain_note = captain_margin(conn, context)
+        if margin is not None:
+            state = {**state, "captain_margin": margin}
+            context_players = []
+            context = build_context(conn, state, now=now, players_out=context_players, published_only=published_only)
+            context["free_transfers_confirmed"] = state.get("free_transfers_confirmed", True)
+    except Exception as exc:  # noqa: BLE001 - without the comparison the champion's own margin stands
+        conn.rollback()
+        log(f"  [captain margin] skipped: {type(exc).__name__}: {exc}")
     tie = None
     if not hold_reason:
         try:
@@ -932,6 +965,11 @@ def build_brief(conn, state: dict | None = None, now: datetime | None = None, lo
             brief["news_recovery"]["reason"] = f"{type(exc).__name__}: {exc}"
     run("challengers", challengers, conn, season, target, chosen)
     run("decisions", decisions, conn, state, context, context_players, chosen, players, now)
+    if chosen.get("captain"):
+        from .captaincy import compare as compare_captains
+
+        run("captaincy", compare_captains, conn, season, target, chosen["starters"], chosen["captain"],
+            chosen.get("vice_captain"), captain_note)
     run("market", market, conn, season, target, now, chosen)
     run("minutes", minutes, conn, season, target, chosen)
     run("verify", verify, context, chosen, now, steps.get("news"))
