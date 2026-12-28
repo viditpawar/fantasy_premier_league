@@ -1,3 +1,4 @@
+import { ReviewedAdvice } from "@/components/ReviewedAdvice";
 import { TransferOutlook } from "./TransferOutlook";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -65,13 +66,14 @@ export async function HomeOverview() {
       <Metric label="Bank snapshot" value={money(budget.bank)} icon={<IconSwap />} hint={suggestion?.isCurrent && suggestion.freeTransfers != null ? `${suggestion.freeTransfers} free transfer${suggestion.freeTransfers === 1 ? "" : "s"} in confirmed advice` : `GW${gameweek} · check current funds in FPL`} />
     </div>
 
+    <ReviewedAdvice brief={brief} stale={latestBrief?.stale} />
     <TransferOutlook brief={brief} />
     <div className="workspace-section-heading"><div><span className="section-label">THE BIGGER PICTURE</span><h2>A season is built one gameweek at a time.</h2></div><Link href="/dashboard" className="text-link">All analytics <IconArrowRight /></Link></div>
     <div className="command-grid"><div className="command-primary"><PerformanceChart rows={analytics.rows} /><SquadView starting={squad.filter(p => p.squadPosition <= 11)} bench={squad.filter(p => p.squadPosition > 11).sort((a, b) => a.squadPosition - b.squadPosition)} liveByCode={isLive && live ? new Map(live.players.map(p => [p.playerCode, p.livePoints])) : undefined} /><Link href="/lineup" className="lineup-callout"><span className="tool-link-icon"><IconPitch /></span><span><strong>A new shape for the next gameweek?</strong><small>Draft your XI, set the armbands and test your bench.</small></span><IconArrowRight className="ml-auto h-5 w-5" /></Link></div>
     <aside className="command-aside"><GameweekPrep season={season} teamId={teamId} gameweek={target} compact />
       {brief ? <section className="card next-move-card">
         <div className="flex items-center justify-between">
-          <span className="section-label">GW{brief.gameweek} ADVICE</span>
+          <span className="section-label">GW{brief.gameweek} {brief.reviewed_plan ? "MODEL ALTERNATIVE" : "ADVICE"}</span>
           <span className="workspace-badge"><IconSparkles />{latestBrief?.stale ? "Older assessment" : ready ? "Ready" : conditional ? "Check first" : "Not ready"}</span>
         </div>
         {champion ? <>

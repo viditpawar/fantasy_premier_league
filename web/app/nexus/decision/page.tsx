@@ -1,3 +1,4 @@
+import { ReviewedAdvice } from "@/components/ReviewedAdvice";
 import { TransferOutlook } from "@/components/TransferOutlook";
 import type { Metadata } from "next";
 import { getWorkspace } from "@/lib/workspace";
@@ -98,17 +99,19 @@ export default async function DecisionPage() {
       description={<>Generated {formatWhen(brief.generated_at)}. Deadline {formatWhen(brief.deadline)}.</>}
       stats={[
         { value: <span className="nx-chip" data-tone={stepTone(actionable || review ? brief.status : "blocked")} style={{ fontSize: 13 }}>{stale ? "Older assessment" : actionable || review ? STATUS_TEXT[brief.status] : "Unverified"}</span>, label: "pipeline readiness" },
-        { value: champ.moves?.length ?? 0, label: "transfers" },
+        { value: champ.moves?.length ?? 0, label: brief.reviewed_plan ? "model transfers" : "transfers" },
         { value: flagged.length, label: "checks to look at" },
       ]}
     />
 
+    <ReviewedAdvice brief={brief} stale={stale} full />
+    {brief.reviewed_plan && <h2 className="mt-8 text-xl font-semibold">Automated alternative and model checks</h2>}
     {stale && <section className="card workspace-panel mt-6" role="status"><strong>This advice is {ageHours} hours old.</strong> News, prices and odds may have changed since. Run the deadline pipeline again before acting.</section>}
 
     <section className="nx-section nx-grid-2">
       <div className="card nx-call" aria-label="Recommendation">
         <div>
-          <span className="section-label">{stale ? "Earlier recommendation" : actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
+          <span className="section-label">{brief.reviewed_plan ? "Model alternative" : stale ? "Earlier recommendation" : actionable ? "Verified recommendation" : review ? "Conditional recommendation" : "Saved assessment"}</span>
           <h2>{champ.moves?.length ? `Consider ${champ.moves.length} transfer${champ.moves.length === 1 ? "" : "s"}` : brief.headline}</h2>
           <BriefGains champion={champ} gameweek={brief.gameweek} />
         </div>
@@ -125,7 +128,7 @@ export default async function DecisionPage() {
         {review && brief.to_check?.length ? <ul className="workspace-footnote">{brief.to_check.map((flag) => <li key={flag}>{flag}</li>)}</ul> : null}
       </div>
       <div className="card nx-call" aria-label="Starting XI">
-        <div><span className="section-label">STARTING XI · {champ.formation}</span></div>
+        <div><span className="section-label">{brief.reviewed_plan ? "MODEL XI" : "STARTING XI"} · {champ.formation}</span></div>
         <div className="nx-xi">
           {lines.map((line, index) => <div className="nx-xi-row" key={index}>{line.map((p) => <XiPlayer key={p.player_id} player={p} role={p.player_id === champ.captain?.player_id ? "captain" : p.player_id === champ.vice_captain?.player_id ? "vice" : undefined} />)}</div>)}
           <div className="nx-xi-row nx-xi-bench" aria-label="Bench, in order">{(champ.bench ?? []).map((p, index) => <XiPlayer key={p.player_id} player={p} prefix={`${index + 1}. `} />)}</div>

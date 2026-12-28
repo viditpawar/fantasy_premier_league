@@ -10,7 +10,7 @@ export async function TransferOutlook({ brief }: { brief?: Brief }) {
   if (!result) return null;
   const { open, comparison, stamp, useBrief, stale } = result;
   if (!comparison?.rows?.length || !stamp) {
-    return <section className="card workspace-panel my-6"><h2>GW{open.id} transfer outlook</h2>
+    return <section className="card workspace-panel my-6"><h2>GW{open.id} {brief?.reviewed_plan ? "model comparison" : "transfer outlook"}</h2>
       <p className="workspace-copy">Waiting for a comparison for this deadline.</p><AutoRefresh seconds={300} /></section>;
   }
   const dates = [...new Set(comparison.rows.map(row => row.free_hit))];

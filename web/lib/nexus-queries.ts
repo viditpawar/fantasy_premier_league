@@ -297,7 +297,17 @@ export interface ChampionStep extends BriefStep {
   alternatives?: BriefOption[];
 }
 
+export interface ReviewedPlan {
+  title: string;
+  summary: string;
+  facts: [string, string][];
+  notes: string[];
+  tables: { title: string; columns: string[]; rows: string[][] }[];
+  sources: [string, string][];
+}
+
 export interface Brief {
+  reviewed_plan?: ReviewedPlan;
   generated_at: string;
   status: string;
   season: string;

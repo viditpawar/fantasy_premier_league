@@ -1,3 +1,4 @@
+import { ReviewedAdvice } from "@/components/ReviewedAdvice";
 import { TransferOutlook } from "@/components/TransferOutlook";
 import { getLatestBrief } from "@/lib/nexus-queries";
 import type { Metadata } from "next";
@@ -23,13 +24,14 @@ export default async function TransfersPage() {
     getAdvisorSuggestion(sb, teamId, season),
     getPlayers(sb, season, new Set(), { withFixtures: true }), getLatestBrief(sb, season),
   ]);
-  const suggestion = saved?.isCurrent ? saved : null;
+  const suggestion = !latest?.brief.reviewed_plan && saved?.isCurrent ? saved : null;
   const byName = new Map(players.map((p) => [p.player.toLowerCase(), p]));
   const captain = suggestion ? byName.get(suggestion.captain.toLowerCase()) : null;
   return <main className="page-container animate-fade-in">
     <Hero title="Your next move, considered." eyebrow={suggestion ? `Your AI advisor · GW${suggestion.forGameweek}` : "Your AI advisor"} icon={<IconSparkles />} subtitle="A thoughtful second opinion. Grounded in your squad, recent form and the fixtures ahead." stats={suggestion ? [{ label: "Free transfers in this snapshot", value: suggestion.unlimitedTransfers ? "Unlimited" : suggestion.freeTransfers ?? "Unconfirmed", accent: true }, suggestion.transferPlan ? { label: suggestion.transferPlan.kind === "wildcard" ? "Wildcard moves" : "Moves to make", value: suggestion.transferPlan.moves.length } : { label: "Transfer ideas", value: suggestion.recommendedTransfers.length }, { label: "Captain pick", value: suggestion.captain }] : undefined} />
+    <ReviewedAdvice brief={latest?.brief} stale={latest?.stale} full />
     <TransferOutlook brief={latest?.brief} />
-    {!suggestion ? <EmptyState title="Reviewed transfer advice is pending.">Check the latest squad comparison above while the reviewed advice is being prepared.<div className="mt-5 flex justify-center gap-5"><Link href="/players" className="text-link">Explore players<IconArrowRight /></Link><Link href="/fixtures" className="text-link">Look ahead<IconArrowRight /></Link></div></EmptyState> : <>
+    {latest?.brief.reviewed_plan ? <Link className="text-link mt-5" href="/nexus/decision">See the automated alternative and checks</Link> : !suggestion ? <EmptyState title="Reviewed transfer advice is pending.">Check the latest squad comparison above while the reviewed advice is being prepared.<div className="mt-5 flex justify-center gap-5"><Link href="/players" className="text-link">Explore players<IconArrowRight /></Link><Link href="/fixtures" className="text-link">Look ahead<IconArrowRight /></Link></div></EmptyState> : <>
       {suggestion.reviewNote && <p role="status" className="mb-7 rounded-2xl border border-warning/20 bg-warning/5 px-6 py-5 text-[12px] leading-6 text-fg-muted">{suggestion.reviewNote}</p>}
       {suggestion.decision && <AdvisorEvidence decision={suggestion.decision} players={players} transfers={suggestion.recommendedTransfers} />}
       <section className="mb-7 rounded-2xl border border-accent/15 bg-accent/5 px-6 py-5"><div className="mb-2 flex items-center gap-2 text-[10px] font-medium text-accent"><IconSparkles className="h-3.5 w-3.5" />THE THINKING BEHIND THE PICKS</div><p className="text-[13px] leading-7 text-fg-muted">{suggestion.summary}</p></section>
